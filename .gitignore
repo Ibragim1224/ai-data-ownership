@@ -1,0 +1,9 @@
+# Swift Package Manager build output and local state
+.build/
+.swiftpm/
+Package.resolved
+# Xcode user files
+xcuserdata/
+DerivedData/
+# macOS clutter
+.DS_Store
