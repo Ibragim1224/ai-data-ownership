@@ -1,0 +1,22 @@
+# Build and test the Swift package on Linux for every push and pull request.
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  build-and-test:
+    runs-on: ubuntu-latest
+    # Official Swift image from Docker Hub, pinned to Swift 6.4.
+    container: swift:6.4
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build
+        run: swift build
+      - name: Test
+        run: swift test
