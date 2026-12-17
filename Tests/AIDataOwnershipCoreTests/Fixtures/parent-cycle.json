@@ -1,0 +1,155 @@
+[
+  {
+    "id": "conv-parent-cycle",
+    "title": "Fake chat where two nodes are each other's parent",
+    "current_node": "x",
+    "mapping": {
+      "x": {
+        "id": "x",
+        "message": {
+          "id": "x",
+          "author": {
+            "role": "assistant"
+          },
+          "create_time": 1700004020,
+          "content": {
+            "content_type": "text",
+            "parts": [
+              "Fake reply X."
+            ]
+          },
+          "metadata": {}
+        },
+        "parent": "y",
+        "children": [
+          "y"
+        ]
+      },
+      "y": {
+        "id": "y",
+        "message": {
+          "id": "y",
+          "author": {
+            "role": "user"
+          },
+          "create_time": 1700004010,
+          "content": {
+            "content_type": "text",
+            "parts": [
+              "Fake question Y."
+            ]
+          },
+          "metadata": {}
+        },
+        "parent": "x",
+        "children": [
+          "x"
+        ]
+      }
+    }
+  },
+  {
+    "id": "conv-children-cycle",
+    "title": "Fake chat with a loop in children and no current_node",
+    "mapping": {
+      "root": {
+        "id": "root",
+        "message": null,
+        "parent": null,
+        "children": [
+          "a"
+        ]
+      },
+      "a": {
+        "id": "a",
+        "message": {
+          "id": "a",
+          "author": {
+            "role": "user"
+          },
+          "create_time": 1700004110,
+          "content": {
+            "content_type": "text",
+            "parts": [
+              "Fake question A."
+            ]
+          },
+          "metadata": {}
+        },
+        "parent": "root",
+        "children": [
+          "b"
+        ]
+      },
+      "b": {
+        "id": "b",
+        "message": {
+          "id": "b",
+          "author": {
+            "role": "assistant"
+          },
+          "create_time": 1700004120,
+          "content": {
+            "content_type": "text",
+            "parts": [
+              "Fake reply B."
+            ]
+          },
+          "metadata": {}
+        },
+        "parent": "a",
+        "children": [
+          "a"
+        ]
+      }
+    }
+  },
+  {
+    "id": "conv-only-cycle",
+    "title": "Fake chat that is only a loop (no root, no current_node)",
+    "mapping": {
+      "p": {
+        "id": "p",
+        "message": {
+          "id": "p",
+          "author": {
+            "role": "user"
+          },
+          "create_time": 1700004210,
+          "content": {
+            "content_type": "text",
+            "parts": [
+              "Fake P."
+            ]
+          },
+          "metadata": {}
+        },
+        "parent": "q",
+        "children": [
+          "q"
+        ]
+      },
+      "q": {
+        "id": "q",
+        "message": {
+          "id": "q",
+          "author": {
+            "role": "user"
+          },
+          "create_time": 1700004220,
+          "content": {
+            "content_type": "text",
+            "parts": [
+              "Fake Q."
+            ]
+          },
+          "metadata": {}
+        },
+        "parent": "p",
+        "children": [
+          "p"
+        ]
+      }
+    }
+  }
+]

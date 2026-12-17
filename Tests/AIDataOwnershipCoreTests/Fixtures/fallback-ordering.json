@@ -1,0 +1,117 @@
+[
+  {
+    "id": "conv-ordering",
+    "title": "Fake edited chat without current_node",
+    "mapping": {
+      "root": {
+        "id": "root",
+        "message": null,
+        "parent": null,
+        "children": [
+          "new",
+          "old",
+          "untimed"
+        ]
+      },
+      "new": {
+        "id": "new",
+        "message": {
+          "id": "new",
+          "author": {
+            "role": "user"
+          },
+          "create_time": 1700005100,
+          "content": {
+            "content_type": "text",
+            "parts": [
+              "Edited question (newest)."
+            ]
+          },
+          "metadata": {}
+        },
+        "parent": "root",
+        "children": [
+          "new-reply"
+        ]
+      },
+      "new-reply": {
+        "id": "new-reply",
+        "message": {
+          "id": "new-reply",
+          "author": {
+            "role": "assistant"
+          },
+          "create_time": 1700005110,
+          "content": {
+            "content_type": "text",
+            "parts": [
+              "Reply to the edited question."
+            ]
+          },
+          "metadata": {}
+        },
+        "parent": "new",
+        "children": []
+      },
+      "old": {
+        "id": "old",
+        "message": {
+          "id": "old",
+          "author": {
+            "role": "user"
+          },
+          "create_time": 1700005000,
+          "content": {
+            "content_type": "text",
+            "parts": [
+              "Original question."
+            ]
+          },
+          "metadata": {}
+        },
+        "parent": "root",
+        "children": [
+          "old-reply"
+        ]
+      },
+      "old-reply": {
+        "id": "old-reply",
+        "message": {
+          "id": "old-reply",
+          "author": {
+            "role": "assistant"
+          },
+          "create_time": 1700005010,
+          "content": {
+            "content_type": "text",
+            "parts": [
+              "Reply to the original question."
+            ]
+          },
+          "metadata": {}
+        },
+        "parent": "old",
+        "children": []
+      },
+      "untimed": {
+        "id": "untimed",
+        "parent": "root",
+        "children": [],
+        "message": {
+          "id": "untimed",
+          "author": {
+            "role": "user"
+          },
+          "create_time": null,
+          "content": {
+            "content_type": "text",
+            "parts": [
+              "Edit with no time."
+            ]
+          },
+          "metadata": {}
+        }
+      }
+    }
+  }
+]

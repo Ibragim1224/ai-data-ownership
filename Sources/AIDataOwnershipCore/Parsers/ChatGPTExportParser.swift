@@ -18,22 +18,88 @@ public enum ChatGPTExportParserError: Error, Equatable {
 /// (`{ id, message?, parent?, children[] }`). Editing a message creates a new
 /// branch. The visible thread is found by starting at `current_node` and
 /// walking `parent` links back to the root, then reversing.
+///
+/// Memory: exports can be hundreds of MB. Instead of turning the whole file
+/// into Foundation objects at once, the parser finds where each conversation
+/// starts and ends (`JSONArraySplitter`) and decodes **one conversation at a
+/// time**, so only one conversation's objects are in memory at once.
+/// For files, use `forEachConversation(contentsOf:)`: the file is memory-mapped
+/// instead of copied into RAM.
 public enum ChatGPTExportParser {
 
+    /// Parses the whole export and returns every conversation.
     public static func parse(data: Data) throws -> [Conversation] {
-        let json: Any
+        var conversations: [Conversation] = []
+        try forEachConversation(in: data) { conversations.append($0) }
+        return conversations
+    }
+
+    /// Parses an export file and returns every conversation.
+    public static func parse(contentsOf url: URL) throws -> [Conversation] {
+        var conversations: [Conversation] = []
+        try forEachConversation(contentsOf: url) { conversations.append($0) }
+        return conversations
+    }
+
+    /// Calls `body` once per conversation, in file order, without keeping
+    /// earlier conversations around. Use this for very large exports.
+    ///
+    /// The file is memory-mapped, so its bytes are read from disk as needed
+    /// instead of being copied into RAM. Errors reading the file are rethrown.
+    public static func forEachConversation(
+        contentsOf url: URL,
+        _ body: (Conversation) throws -> Void
+    ) throws {
+        let data = try Data(contentsOf: url, options: .alwaysMapped)
+        try forEachConversation(in: data, body)
+    }
+
+    /// Calls `body` once per conversation, in file order.
+    ///
+    /// Note: if the file is broken near the end, `body` may already have been
+    /// called for the conversations before the broken part when
+    /// `ChatGPTExportParserError.invalidJSON` is thrown.
+    public static func forEachConversation(
+        in data: Data,
+        _ body: (Conversation) throws -> Void
+    ) throws {
+        let elementRanges: [Range<Data.Index>]
         do {
-            json = try JSONSerialization.jsonObject(with: data)
+            elementRanges = try JSONArraySplitter.elementRanges(in: data)
+        } catch JSONArraySplitter.SplitError.notAnArray {
+            // Tell "valid JSON, but not a list" apart from "not JSON at all".
+            if (try? JSONSerialization.jsonObject(with: data)) != nil {
+                throw ChatGPTExportParserError.notAConversationList
+            }
+            throw ChatGPTExportParserError.invalidJSON
         } catch {
             throw ChatGPTExportParserError.invalidJSON
         }
-        guard let items = json as? [Any] else {
-            throw ChatGPTExportParserError.notAConversationList
+
+        for range in elementRanges {
+            let conversation: Conversation? = try withObjectPool {
+                let element: Any
+                do {
+                    element = try JSONSerialization.jsonObject(with: data[range], options: .fragmentsAllowed)
+                } catch {
+                    throw ChatGPTExportParserError.invalidJSON
+                }
+                // Skip entries that are not objects instead of failing the whole file.
+                return (element as? [String: Any]).map(parseConversation)
+            }
+            if let conversation { try body(conversation) }
         }
-        // Skip entries that are not objects instead of failing the whole file.
-        return items.compactMap { item in
-            (item as? [String: Any]).map(parseConversation)
-        }
+    }
+
+    /// On Apple platforms, Foundation objects can stay alive until the
+    /// surrounding autorelease pool is drained. Draining a pool per
+    /// conversation keeps memory flat. Linux has no autorelease pools.
+    private static func withObjectPool<T>(_ work: () throws -> T) throws -> T {
+        #if canImport(ObjectiveC)
+        return try autoreleasepool(invoking: work)
+        #else
+        return try work()
+        #endif
     }
 
     // MARK: - Conversations
@@ -78,7 +144,7 @@ public enum ChatGPTExportParser {
         }
 
         // Fallback when current_node is missing: start at a root (a node with
-        // no parent) and keep following the newest (last) child.
+        // no parent) and keep following the newest child (see `newestChild`).
         let roots = mapping.keys.sorted().filter { id in
             guard let parent = node(id)?["parent"] as? String else { return true }
             return node(parent) == nil
@@ -90,9 +156,27 @@ public enum ChatGPTExportParser {
         while let id = cursor, let current = node(id), !visited.contains(id) {
             visited.insert(id)
             path.append(id)
-            cursor = (current["children"] as? [Any])?.compactMap { $0 as? String }.last
+            cursor = newestChild(of: current, mapping: mapping)
         }
         return path
+    }
+
+    /// The child whose message has the highest `create_time` (the latest edit).
+    /// Children without a time count as oldest. On a tie, the one listed last wins.
+    private static func newestChild(of node: [String: Any], mapping: [String: Any]) -> String? {
+        let childIDs = ((node["children"] as? [Any]) ?? []).compactMap { $0 as? String }
+        var best: String?
+        var bestTime = -Double.infinity
+        for id in childIDs {
+            guard let child = mapping[id] as? [String: Any] else { continue }
+            let message = child["message"] as? [String: Any]
+            let time = date(message?["create_time"])?.timeIntervalSince1970 ?? -Double.infinity
+            if best == nil || time >= bestTime {
+                best = id
+                bestTime = time
+            }
+        }
+        return best
     }
 
     // MARK: - Messages
