@@ -1,0 +1,100 @@
+[
+  {
+    "id": "conv-branch",
+    "title": "Fake edited chat",
+    "create_time": 1700001000,
+    "update_time": 1700001200,
+    "current_node": "b2",
+    "mapping": {
+      "root": {
+        "id": "root",
+        "message": null,
+        "parent": null,
+        "children": [
+          "a1",
+          "b1"
+        ]
+      },
+      "a1": {
+        "id": "a1",
+        "message": {
+          "id": "a1",
+          "author": {
+            "role": "user"
+          },
+          "create_time": 1700001010,
+          "content": {
+            "content_type": "text",
+            "parts": [
+              "What is 2 + 2?"
+            ]
+          },
+          "metadata": {}
+        },
+        "parent": "root",
+        "children": [
+          "a2"
+        ]
+      },
+      "a2": {
+        "id": "a2",
+        "message": {
+          "id": "a2",
+          "author": {
+            "role": "assistant"
+          },
+          "create_time": 1700001020,
+          "content": {
+            "content_type": "text",
+            "parts": [
+              "2 + 2 = 4."
+            ]
+          },
+          "metadata": {}
+        },
+        "parent": "a1",
+        "children": []
+      },
+      "b1": {
+        "id": "b1",
+        "message": {
+          "id": "b1",
+          "author": {
+            "role": "user"
+          },
+          "create_time": 1700001100,
+          "content": {
+            "content_type": "text",
+            "parts": [
+              "What is 3 + 3?"
+            ]
+          },
+          "metadata": {}
+        },
+        "parent": "root",
+        "children": [
+          "b2"
+        ]
+      },
+      "b2": {
+        "id": "b2",
+        "message": {
+          "id": "b2",
+          "author": {
+            "role": "assistant"
+          },
+          "create_time": 1700001110,
+          "content": {
+            "content_type": "text",
+            "parts": [
+              "3 + 3 = 6."
+            ]
+          },
+          "metadata": {}
+        },
+        "parent": "b1",
+        "children": []
+      }
+    }
+  }
+]

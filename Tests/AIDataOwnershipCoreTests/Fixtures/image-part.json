@@ -1,0 +1,89 @@
+[
+  {
+    "id": "conv-image",
+    "title": "Fake chat with an image",
+    "create_time": 1700002000,
+    "update_time": 1700002100,
+    "current_node": "i3",
+    "mapping": {
+      "root": {
+        "id": "root",
+        "message": null,
+        "parent": null,
+        "children": [
+          "i1"
+        ]
+      },
+      "i1": {
+        "id": "i1",
+        "parent": "root",
+        "children": [
+          "i2"
+        ],
+        "message": {
+          "id": "i1",
+          "author": {
+            "role": "user"
+          },
+          "create_time": 1700002010,
+          "content": {
+            "content_type": "multimodal_text",
+            "parts": [
+              {
+                "content_type": "image_asset_pointer",
+                "asset_pointer": "file-service://fake-image",
+                "width": 100,
+                "height": 100
+              },
+              "What is in this picture?"
+            ]
+          },
+          "metadata": {}
+        }
+      },
+      "i2": {
+        "id": "i2",
+        "parent": "i1",
+        "children": [
+          "i3"
+        ],
+        "message": {
+          "id": "i2",
+          "author": {
+            "role": "user"
+          },
+          "create_time": 1700002020,
+          "content": {
+            "content_type": "multimodal_text",
+            "parts": [
+              {
+                "content_type": "image_asset_pointer",
+                "asset_pointer": "file-service://fake-image-2"
+              }
+            ]
+          },
+          "metadata": {}
+        }
+      },
+      "i3": {
+        "id": "i3",
+        "message": {
+          "id": "i3",
+          "author": {
+            "role": "assistant"
+          },
+          "create_time": 1700002030,
+          "content": {
+            "content_type": "text",
+            "parts": [
+              "A fake cat."
+            ]
+          },
+          "metadata": {}
+        },
+        "parent": "i2",
+        "children": []
+      }
+    }
+  }
+]
