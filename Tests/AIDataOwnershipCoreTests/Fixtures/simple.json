@@ -1,0 +1,82 @@
+[
+  {
+    "id": "conv-simple",
+    "title": "Fake simple chat",
+    "create_time": 1700000000,
+    "update_time": 1700000100.5,
+    "current_node": "n3",
+    "mapping": {
+      "root": {
+        "id": "root",
+        "message": null,
+        "parent": null,
+        "children": [
+          "n1"
+        ]
+      },
+      "n1": {
+        "id": "n1",
+        "message": {
+          "id": "n1",
+          "author": {
+            "role": "system"
+          },
+          "create_time": null,
+          "content": {
+            "content_type": "text",
+            "parts": [
+              ""
+            ]
+          },
+          "metadata": {
+            "is_visually_hidden_from_conversation": true
+          }
+        },
+        "parent": "root",
+        "children": [
+          "n2"
+        ]
+      },
+      "n2": {
+        "id": "n2",
+        "message": {
+          "id": "n2",
+          "author": {
+            "role": "user"
+          },
+          "create_time": 1700000010,
+          "content": {
+            "content_type": "text",
+            "parts": [
+              "Hello! This is a fake test message."
+            ]
+          },
+          "metadata": {}
+        },
+        "parent": "n1",
+        "children": [
+          "n3"
+        ]
+      },
+      "n3": {
+        "id": "n3",
+        "message": {
+          "id": "n3",
+          "author": {
+            "role": "assistant"
+          },
+          "create_time": 1700000020.25,
+          "content": {
+            "content_type": "text",
+            "parts": [
+              "Hi! This is a fake reply."
+            ]
+          },
+          "metadata": {}
+        },
+        "parent": "n2",
+        "children": []
+      }
+    }
+  }
+]
