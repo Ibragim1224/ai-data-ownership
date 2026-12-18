@@ -110,15 +110,37 @@ struct CreditCardDetectorTests {
 
     // MARK: Performance
 
-    @Test(arguments: [5_000, 20_000])
-    func longRunOfSpacedDigitsIsFast(count: Int) {
-        // "1 2 3 4 5 6 7 8 9 0 1 2 ..." used to take cubic time.
-        let text = (0..<count).map { String(($0 + 1) % 10) }.joined(separator: " ")
-        let start = Date()
-        let found = detector.detect(in: text)
-        let seconds = Date().timeIntervalSince(start)
-        #expect(seconds < 1, "took \(seconds) s for \(count) digits")
-        #expect(found.isEmpty) // a list of single digits is not a card
+    /// "1 2 3 4 5 6 7 8 9 0 1 2 ..." with `count` digits.
+    private func spacedDigits(_ count: Int) -> String {
+        (0..<count).map { String(($0 + 1) % 10) }.joined(separator: " ")
+    }
+
+    /// Fastest of a few runs, in seconds. Taking the minimum filters out
+    /// one-off pauses on busy CI machines.
+    private func bestTime(_ text: String, runs: Int = 3) -> Double {
+        (0..<runs).map { _ in
+            let start = Date()
+            _ = detector.detect(in: text)
+            return Date().timeIntervalSince(start)
+        }.min() ?? 0
+    }
+
+    @Test func longRunOfSpacedDigitsIsFoundQuicklyAndNotACard() {
+        // The old code was cubic: 4.4 s at only 1,000 digits on a Mac.
+        // A generous absolute limit still catches that, even on slow CI.
+        let text = spacedDigits(20_000)
+        let seconds = bestTime(text)
+        #expect(seconds < 5, "took \(seconds) s for 20,000 digits")
+        #expect(detector.detect(in: text).isEmpty) // a list of single digits is not a card
+    }
+
+    @Test func runTimeGrowsLinearly() {
+        // Machine-independent check: 10x more digits should take about 10x
+        // longer. Cubic code would take ~1000x. Allow up to 30x for noise.
+        // A small floor stops a very fast small run from making the ratio jumpy.
+        let small = max(bestTime(spacedDigits(2_000)), 0.002)
+        let large = bestTime(spacedDigits(20_000))
+        #expect(large < small * 30, "2,000 digits: \(small) s, 20,000 digits: \(large) s")
     }
 
     @Test func longRunStillFindsACardAtTheEnd() {
