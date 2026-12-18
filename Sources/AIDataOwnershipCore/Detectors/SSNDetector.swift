@@ -5,7 +5,9 @@ import Foundation
 /// A number is reported only when **all** of these are true:
 /// 1. It looks like `123-45-6789`, `123 45 6789`, or `123456789`
 ///    (the same separator between all three parts).
-/// 2. It is not part of a longer run of digits (phone numbers, order IDs, ...).
+/// 2. It is not part of a longer number: no digit directly before or after
+///    it, and no digit group joined to it with a dash (like `1-123-45-6789`).
+///    A digit after a *space* is fine ("SSN 123-45-6789 2 times").
 /// 3. A context word ("SSN", "social security", "soc sec") appears within
 ///    `contextWindow` characters before or after it. Nine random digits are
 ///    very common, so the context word keeps false alarms down.
@@ -25,10 +27,11 @@ public struct SSNDetector: Detector {
     static let knownFakes: Set<String> = ["078051120", "219099999"]
 
     // 3 digits, optional separator, 2 digits, the SAME separator, 4 digits.
-    // The lookarounds stop matches inside longer digit runs such as
-    // "1-123-45-6789" or "1234567890".
+    // The lookarounds stop matches inside longer numbers such as
+    // "1234567890" (extra digit) or "1-123-45-6789" (dash-joined group).
+    // Only a dash counts as "joined": a space followed by a digit is a new word.
     private static let numberPattern = try! NSRegularExpression(
-        pattern: #"(?<!\d)(?<!\d[- ])(\d{3})([- ]?)(\d{2})\2(\d{4})(?!\d)(?![- ]\d)"#
+        pattern: #"(?<!\d)(?<!\d-)(\d{3})([- ]?)(\d{2})\2(\d{4})(?!\d)(?!-\d)"#
     )
 
     // Context words, as whole words, any case: SSN / SSNs, social security, soc sec / soc. sec.

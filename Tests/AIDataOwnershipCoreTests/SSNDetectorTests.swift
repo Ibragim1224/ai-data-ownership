@@ -25,6 +25,8 @@ struct SSNDetectorTests {
         ("update the social\nsecurity number to 665-12-3456", "665-12-3456"), // line break in context
         ("ssn=899-99-9999", "899-99-9999"),                   // highest valid area
         ("(SSN) 123-45-6789.", "123-45-6789"),                // punctuation around it
+        ("SSN 123-45-6789 2 times", "123-45-6789"),           // digit after a space is a new word
+        ("SSN #2 123-45-6789", "123-45-6789"),                // digit before a space is a new word
     ])
     func findsSSN(text: String, expected: String) {
         #expect(matches(text) == [expected])
@@ -40,11 +42,14 @@ struct SSNDetectorTests {
         "SSN 078-05-1120",                                 // famous Woolworth example
         "SSN 219-09-9999",                                 // famous ad example
         "SSN order id 1234567890123",                      // inside a longer digit run
-        "SSN phone 1-123-45-6789",                         // part of a longer number
+        "SSN phone 1-123-45-6789",                         // dash-joined group before it
+        "SSN 123-45-6789-1",                               // dash-joined group after it
+        "SSN call 555-123-4567",                           // US phone number shape
         "SSN 123-45-67890",                                // extra digit at the end
         "SSN 123-456-789",                                 // wrong grouping
         "SSN 123-45 6789",                                 // mixed separators
         "lesson plan 123-45-6789",                         // "ssn" inside another word
+        "xssn 123-45-6789",                                // "ssn" with a letter in front
         "SSN" + String(repeating: ".", count: 60) + " 123-45-6789", // context word too far away
     ])
     func ignoresNonSSN(text: String) {
@@ -65,14 +70,20 @@ struct SSNDetectorTests {
         #expect(matches("👋 🎉 my SSN: 123-45-6789") == ["123-45-6789"])
     }
 
-    @Test func worksWithTheScannerAndIsMasked() {
-        let message = Message(id: "m1", role: .user, text: "my ssn is 123-45-6789", createdAt: nil)
+    @Test(arguments: [
+        "my ssn is 123-45-6789", // dashed
+        "my ssn is 123 45 6789", // spaced
+        "my ssn is 123456789",   // 9 digits
+    ])
+    func worksWithTheScannerAndIsMasked(text: String) {
+        let message = Message(id: "m1", role: .user, text: text, createdAt: nil)
         let conversation = Conversation(id: "c1", title: "Fake", createdAt: nil, updatedAt: nil, messages: [message])
         let findings = Scanner(detectors: [SSNDetector()]).scan([conversation])
 
         #expect(findings.count == 1)
         #expect(findings.first?.kind == .ssn)
         #expect(findings.first?.severity == .danger)
+        // Same mask for every format: only the last 4 digits are shown.
         #expect(findings.first?.maskedValue == "***-**-6789")
     }
 }
