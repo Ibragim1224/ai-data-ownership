@@ -33,3 +33,15 @@ jobs:
         run: swift build
       - name: Test
         run: swift test
+      # iPhone app (App/). Linux can't build it, so it is checked here only.
+      - name: Test app helpers (unzip + scan)
+        run: swift test --package-path App/ExportImportKit
+      - name: Build iPhone app (simulator, no signing)
+        run: |
+          xcodebuild -version
+          xcodebuild build \
+            -project App/AIDataOwnership.xcodeproj \
+            -scheme AIDataOwnership \
+            -destination 'generic/platform=iOS Simulator' \
+            -derivedDataPath build/DerivedData \
+            CODE_SIGNING_ALLOWED=NO

@@ -22,8 +22,20 @@ swift build   # compile the package
 swift test    # run the tests (Swift Testing)
 ```
 
+### iPhone app
+The SwiftUI app lives in `App/` (needs a Mac with Xcode 16 or newer):
+
+- `App/AIDataOwnership.xcodeproj`: the app (welcome, import guide, file picker, scan, results).
+- `App/ExportImportKit`: small package used by the app. It unzips the export on the
+  device (no third-party code) and runs the core scanner. Test it with
+  `swift test --package-path App/ExportImportKit`.
+
+Open the project in Xcode and run it on an iPhone simulator. No network code,
+no analytics, and nothing from your export is logged.
+
 CI runs the same two commands on every push and pull request
-(see `.github/workflows/ci.yml`).
+(see `.github/workflows/ci.yml`). The macOS job also tests `ExportImportKit` and
+builds the iPhone app.
 
 ## License
 MIT

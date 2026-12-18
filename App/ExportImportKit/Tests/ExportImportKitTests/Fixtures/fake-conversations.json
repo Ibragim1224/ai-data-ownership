@@ -1,0 +1,194 @@
+[
+  {
+    "id": "conv-tax",
+    "title": "Fake tax form help",
+    "create_time": 1709251200,
+    "update_time": 1709251800,
+    "current_node": "m1",
+    "mapping": {
+      "root": {
+        "id": "root",
+        "message": null,
+        "parent": null,
+        "children": [
+          "m0"
+        ]
+      },
+      "m0": {
+        "id": "m0",
+        "message": {
+          "id": "m0",
+          "author": {
+            "role": "user"
+          },
+          "create_time": 1709251200,
+          "content": {
+            "content_type": "text",
+            "parts": [
+              "Can you fill this form? My SSN is 123-45-6789."
+            ]
+          },
+          "metadata": {}
+        },
+        "parent": "root",
+        "children": [
+          "m1"
+        ]
+      },
+      "m1": {
+        "id": "m1",
+        "message": {
+          "id": "m1",
+          "author": {
+            "role": "assistant"
+          },
+          "create_time": 1709251260,
+          "content": {
+            "content_type": "text",
+            "parts": [
+              "Please don't share your SSN 123-45-6789 here."
+            ]
+          },
+          "metadata": {}
+        },
+        "parent": "m0",
+        "children": []
+      }
+    }
+  },
+  {
+    "id": "conv-recipe",
+    "title": "Fake pasta recipe",
+    "create_time": 1711929600,
+    "update_time": 1711930200,
+    "current_node": "m1",
+    "mapping": {
+      "root": {
+        "id": "root",
+        "message": null,
+        "parent": null,
+        "children": [
+          "m0"
+        ]
+      },
+      "m0": {
+        "id": "m0",
+        "message": {
+          "id": "m0",
+          "author": {
+            "role": "user"
+          },
+          "create_time": 1711929600,
+          "content": {
+            "content_type": "text",
+            "parts": [
+              "How long do I boil pasta?"
+            ]
+          },
+          "metadata": {}
+        },
+        "parent": "root",
+        "children": [
+          "m1"
+        ]
+      },
+      "m1": {
+        "id": "m1",
+        "message": {
+          "id": "m1",
+          "author": {
+            "role": "assistant"
+          },
+          "create_time": 1711929660,
+          "content": {
+            "content_type": "text",
+            "parts": [
+              "About 10 minutes."
+            ]
+          },
+          "metadata": {}
+        },
+        "parent": "m0",
+        "children": []
+      }
+    }
+  },
+  {
+    "id": "conv-bank",
+    "title": "Fake bank letter",
+    "create_time": 1714521600,
+    "update_time": 1714522200,
+    "current_node": "m2",
+    "mapping": {
+      "root": {
+        "id": "root",
+        "message": null,
+        "parent": null,
+        "children": [
+          "m0"
+        ]
+      },
+      "m0": {
+        "id": "m0",
+        "message": {
+          "id": "m0",
+          "author": {
+            "role": "user"
+          },
+          "create_time": 1714521600,
+          "content": {
+            "content_type": "text",
+            "parts": [
+              "Draft a letter. social security 234-56-7890, thanks"
+            ]
+          },
+          "metadata": {}
+        },
+        "parent": "root",
+        "children": [
+          "m1"
+        ]
+      },
+      "m1": {
+        "id": "m1",
+        "message": {
+          "id": "m1",
+          "author": {
+            "role": "assistant"
+          },
+          "create_time": 1714521660,
+          "content": {
+            "content_type": "text",
+            "parts": [
+              "Here is a draft."
+            ]
+          },
+          "metadata": {}
+        },
+        "parent": "m0",
+        "children": [
+          "m2"
+        ]
+      },
+      "m2": {
+        "id": "m2",
+        "message": {
+          "id": "m2",
+          "author": {
+            "role": "user"
+          },
+          "create_time": 1714521720,
+          "content": {
+            "content_type": "text",
+            "parts": [
+              "Also add ssn: 345 67 8901 for my spouse"
+            ]
+          },
+          "metadata": {}
+        },
+        "parent": "m1",
+        "children": []
+      }
+    }
+  }
+]
