@@ -1,0 +1,194 @@
+[
+  {
+    "id": "c-a",
+    "title": "Fake tax help",
+    "create_time": 1768435200,
+    "update_time": 1768435320,
+    "current_node": "a-u2",
+    "mapping": {
+      "root": {
+        "id": "root",
+        "message": null,
+        "parent": null,
+        "children": [
+          "a-u1"
+        ]
+      },
+      "a-u1": {
+        "id": "a-u1",
+        "message": {
+          "id": "a-u1",
+          "author": {
+            "role": "user"
+          },
+          "create_time": 1768435200,
+          "content": {
+            "content_type": "text",
+            "parts": [
+              "Fake: my ssn is 123-45-6789"
+            ]
+          },
+          "metadata": {}
+        },
+        "parent": "root",
+        "children": [
+          "a-a1"
+        ]
+      },
+      "a-a1": {
+        "id": "a-a1",
+        "message": {
+          "id": "a-a1",
+          "author": {
+            "role": "assistant"
+          },
+          "create_time": 1768435260,
+          "content": {
+            "content_type": "text",
+            "parts": [
+              "Please don't share your SSN 123-45-6789 in chats."
+            ]
+          },
+          "metadata": {}
+        },
+        "parent": "a-u1",
+        "children": [
+          "a-u2"
+        ]
+      },
+      "a-u2": {
+        "id": "a-u2",
+        "message": {
+          "id": "a-u2",
+          "author": {
+            "role": "user"
+          },
+          "create_time": 1768435320,
+          "content": {
+            "content_type": "text",
+            "parts": [
+              "Fake: also my card 4111 1111 1111 1111"
+            ]
+          },
+          "metadata": {}
+        },
+        "parent": "a-a1",
+        "children": []
+      }
+    }
+  },
+  {
+    "id": "c-c",
+    "title": "Fake recipes",
+    "create_time": 1770681600,
+    "update_time": 1770681660,
+    "current_node": "c-a1",
+    "mapping": {
+      "root": {
+        "id": "root",
+        "message": null,
+        "parent": null,
+        "children": [
+          "c-u1"
+        ]
+      },
+      "c-u1": {
+        "id": "c-u1",
+        "message": {
+          "id": "c-u1",
+          "author": {
+            "role": "user"
+          },
+          "create_time": 1770681600,
+          "content": {
+            "content_type": "text",
+            "parts": [
+              "How do I bake bread?"
+            ]
+          },
+          "metadata": {}
+        },
+        "parent": "root",
+        "children": [
+          "c-a1"
+        ]
+      },
+      "c-a1": {
+        "id": "c-a1",
+        "message": {
+          "id": "c-a1",
+          "author": {
+            "role": "assistant"
+          },
+          "create_time": 1770681660,
+          "content": {
+            "content_type": "text",
+            "parts": [
+              "Mix flour, water, yeast and salt."
+            ]
+          },
+          "metadata": {}
+        },
+        "parent": "c-u1",
+        "children": []
+      }
+    }
+  },
+  {
+    "id": "c-b",
+    "title": "Fake shopping",
+    "create_time": 1773964800,
+    "update_time": 1773964860,
+    "current_node": "b-a1",
+    "mapping": {
+      "root": {
+        "id": "root",
+        "message": null,
+        "parent": null,
+        "children": [
+          "b-u1"
+        ]
+      },
+      "b-u1": {
+        "id": "b-u1",
+        "message": {
+          "id": "b-u1",
+          "author": {
+            "role": "user"
+          },
+          "create_time": 1773964800,
+          "content": {
+            "content_type": "text",
+            "parts": [
+              "Fake: pay with 5555555555554444"
+            ]
+          },
+          "metadata": {}
+        },
+        "parent": "root",
+        "children": [
+          "b-a1"
+        ]
+      },
+      "b-a1": {
+        "id": "b-a1",
+        "message": {
+          "id": "b-a1",
+          "author": {
+            "role": "assistant"
+          },
+          "create_time": 1773964860,
+          "content": {
+            "content_type": "text",
+            "parts": [
+              "OK."
+            ]
+          },
+          "metadata": {}
+        },
+        "parent": "b-u1",
+        "children": []
+      }
+    }
+  }
+]

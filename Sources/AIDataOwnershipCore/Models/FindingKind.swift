@@ -1,5 +1,5 @@
 /// The types of sensitive data the scanner can find.
-public enum FindingKind: String, Sendable, CaseIterable {
+public enum FindingKind: String, Sendable, CaseIterable, Codable {
     case ssn
     case creditCard
     case apiKey
