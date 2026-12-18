@@ -24,6 +24,24 @@ public struct ScanSummary: Sendable {
     public let firstDate: Date?
     public let lastDate: Date?
     public let findings: [ScanFinding]
+    /// How many messages the user wrote per month (key: first moment of the month).
+    public let userMessagesByMonth: [Date: Int]
+
+    public init(
+        conversationCount: Int,
+        userMessageCount: Int,
+        firstDate: Date?,
+        lastDate: Date?,
+        findings: [ScanFinding],
+        userMessagesByMonth: [Date: Int] = [:]
+    ) {
+        self.conversationCount = conversationCount
+        self.userMessageCount = userMessageCount
+        self.firstDate = firstDate
+        self.lastDate = lastDate
+        self.findings = findings
+        self.userMessagesByMonth = userMessagesByMonth
+    }
 
     public func count(_ severity: Severity) -> Int {
         findings.filter { $0.severity == severity }.count
@@ -54,6 +72,7 @@ public enum ScanEngine {
     public static func scan(
         conversationsAt url: URL,
         detectors: [any Detector] = DetectorRegistry.all,
+        calendar: Calendar = .current,
         progress: (ScanProgress) -> Void = { _ in }
     ) throws -> ScanSummary {
         let scanner = Scanner(detectors: detectors)
@@ -62,6 +81,7 @@ public enum ScanEngine {
         var firstDate: Date?
         var lastDate: Date?
         var findings: [ScanFinding] = []
+        var userMessagesByMonth: [Date: Int] = [:]
 
         try ChatGPTExportParser.forEachConversation(contentsOf: url) { conversation in
             try Task.checkCancellation()
@@ -69,8 +89,14 @@ public enum ScanEngine {
 
             var messageDates: [String: Date] = [:]
             for message in conversation.messages {
-                if message.role == .user { userMessageCount += 1 }
-                if let date = message.createdAt ?? conversation.createdAt {
+                let date = message.createdAt ?? conversation.createdAt
+                if message.role == .user {
+                    userMessageCount += 1
+                    if let date, let month = calendar.dateInterval(of: .month, for: date)?.start {
+                        userMessagesByMonth[month, default: 0] += 1
+                    }
+                }
+                if let date {
                     messageDates[message.id] = date
                     firstDate = min(firstDate ?? date, date)
                     lastDate = max(lastDate ?? date, date)
@@ -100,7 +126,8 @@ public enum ScanEngine {
             userMessageCount: userMessageCount,
             firstDate: firstDate,
             lastDate: lastDate,
-            findings: findings.sorted { ($0.severity, $0.date ?? .distantPast) > ($1.severity, $1.date ?? .distantPast) }
+            findings: findings.sorted { ($0.severity, $0.date ?? .distantPast) > ($1.severity, $1.date ?? .distantPast) },
+            userMessagesByMonth: userMessagesByMonth
         )
     }
 }

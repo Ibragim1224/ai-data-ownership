@@ -28,7 +28,7 @@ struct ResultsView: View {
                 }
             }
 
-            Section("Coming soon") {
+            Section("Explore") {
                 NavigationLink {
                     ComingSoonView(
                         icon: "sparkles.rectangle.stack",
@@ -39,11 +39,7 @@ struct ResultsView: View {
                     Label("Your AI Recap", systemImage: "sparkles.rectangle.stack")
                 }
                 NavigationLink {
-                    ComingSoonView(
-                        icon: "chart.pie",
-                        title: "Dashboard",
-                        text: "Charts by severity, by type and by month, with one next step for each finding."
-                    )
+                    DashboardView(summary: summary)
                 } label: {
                     Label("Dashboard", systemImage: "chart.pie")
                 }
@@ -98,6 +94,8 @@ private struct SeverityTile: View {
                 .minimumScaleFactor(0.5)
             Text(label ?? severity.title)
                 .font(.caption)
+                .lineLimit(1)
+                .minimumScaleFactor(0.7)
                 .foregroundStyle(.secondary)
         }
         .frame(maxWidth: .infinity, alignment: .leading)
@@ -151,31 +149,5 @@ struct ComingSoonView: View {
         }
         .navigationTitle(title)
         .navigationBarTitleDisplayMode(.inline)
-    }
-}
-
-extension Severity {
-    var color: Color {
-        switch self {
-        case .safe: .green
-        case .caution: .yellow
-        case .danger: .red
-        }
-    }
-
-    var title: String {
-        switch self {
-        case .safe: "Safe"
-        case .caution: "Caution"
-        case .danger: "Danger"
-        }
-    }
-
-    var symbolName: String {
-        switch self {
-        case .safe: "checkmark.shield.fill"
-        case .caution: "exclamationmark.triangle.fill"
-        case .danger: "xmark.octagon.fill"
-        }
     }
 }
