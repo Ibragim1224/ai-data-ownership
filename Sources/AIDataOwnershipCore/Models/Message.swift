@@ -1,7 +1,7 @@
 import Foundation
 
 /// Who wrote a message.
-public enum Role: String, Sendable, Equatable {
+public enum Role: String, Sendable, Equatable, Codable {
     case user
     case assistant
     case system

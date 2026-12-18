@@ -1,0 +1,269 @@
+import Foundation
+
+/// Everything the dashboard and the recap need, worked out from a scan.
+///
+/// - `Codable`, so the app can cache it on the device.
+/// - Holds **no message text and no full sensitive values**: only counts,
+///   dates, chat titles, kinds, and masked values (like `***-**-6789`).
+/// - Months are text keys like `"2026-01"` so the cache doesn't depend on
+///   time zones when it's read back.
+public struct ScanReport: Codable, Sendable, Equatable {
+
+    /// Bump this when the format changes, so old caches can be thrown away.
+    public static let currentSchemaVersion = 1
+    public let schemaVersion: Int
+
+    /// Where the data came from, e.g. "chatgpt". Lets us compare Claude or
+    /// Gemini exports later. Optional.
+    public let source: String?
+
+    // MARK: Totals
+
+    public let conversationCount: Int
+    /// All messages in the visible threads (user, assistant, system, tool).
+    public let messageCount: Int
+    public let userMessageCount: Int
+    /// Messages the detectors looked at (user messages, plus assistant
+    /// messages if that option was on).
+    public let scannedMessageCount: Int
+    public let firstMessageDate: Date?
+    public let lastMessageDate: Date?
+
+    public let findingCount: Int
+    /// One entry per severity (safe, caution, danger), always all three.
+    public let findingsBySeverity: [SeverityCount]
+    /// Only kinds that were found, most first.
+    public let findingsByKind: [KindCount]
+
+    // MARK: Timeline
+
+    /// Every month from the first to the last message, with no gaps.
+    public let months: [MonthStats]
+    /// The month with the most findings that need attention (yellow or red).
+    /// `nil` when there are none. On a tie, the earlier month wins.
+    public let mostPrivateMonth: String?
+
+    // MARK: Lists
+
+    /// Up to 5 chats with the most red findings, most first.
+    public let topRedConversations: [ConversationCount]
+    /// Every finding, in chat and message order, with masked values only.
+    public let findings: [ReportFinding]
+
+    // MARK: Score
+
+    /// 0 (worst) to 100 (best). See `ScanReport.privacyScore(...)`.
+    public let privacyScore: Int
+
+    // MARK: - Small types
+
+    public struct SeverityCount: Codable, Sendable, Equatable {
+        public let severity: Severity
+        public let count: Int
+    }
+
+    public struct KindCount: Codable, Sendable, Equatable {
+        public let kind: FindingKind
+        public let count: Int
+    }
+
+    public struct MonthStats: Codable, Sendable, Equatable {
+        /// "yyyy-MM", e.g. "2026-01".
+        public let month: String
+        public let messages: Int
+        public let userMessages: Int
+        public let safeFindings: Int
+        public let cautionFindings: Int
+        public let dangerFindings: Int
+        /// Yellow + red findings.
+        public var attentionFindings: Int { cautionFindings + dangerFindings }
+    }
+
+    public struct ConversationCount: Codable, Sendable, Equatable {
+        public let conversationId: String
+        public let title: String
+        public let count: Int
+    }
+
+    public struct ReportFinding: Codable, Sendable, Equatable {
+        public let conversationId: String
+        public let conversationTitle: String
+        public let messageId: String
+        public let messageDate: Date?
+        public let role: Role
+        public let kind: FindingKind
+        public let severity: Severity
+        /// Already masked by the Scanner. Never the full value.
+        public let maskedValue: String
+    }
+}
+
+// MARK: - Building a report
+
+extension ScanReport {
+
+    /// Builds the report from parsed chats and the Scanner's findings.
+    ///
+    /// - Parameters:
+    ///   - includesAssistantMessages: whether the Scanner also scanned
+    ///     assistant messages (only changes `scannedMessageCount`).
+    ///   - calendar: used to group dates into months. Defaults to UTC so the
+    ///     same export always gives the same months; the app can pass
+    ///     `.current` to use the phone's time zone.
+    ///   - topLimit: how many chats go in `topRedConversations`.
+    public init(
+        conversations: [Conversation],
+        findings: [Finding],
+        source: String? = nil,
+        includesAssistantMessages: Bool = false,
+        calendar: Calendar = ScanReport.utcCalendar,
+        topLimit: Int = 5
+    ) {
+        schemaVersion = Self.currentSchemaVersion
+        self.source = source
+
+        let allMessages = conversations.flatMap(\.messages)
+        conversationCount = conversations.count
+        messageCount = allMessages.count
+        userMessageCount = allMessages.filter { $0.role == .user }.count
+        scannedMessageCount = allMessages.filter {
+            $0.role == .user || (includesAssistantMessages && $0.role == .assistant)
+        }.count
+        let messageDates = allMessages.compactMap(\.createdAt)
+        firstMessageDate = messageDates.min()
+        lastMessageDate = messageDates.max()
+
+        // Look up each finding's chat title and message date.
+        var titles: [String: String] = [:]
+        var dates: [String: [String: Date]] = [:]   // conversation id -> message id -> date
+        for conversation in conversations {
+            titles[conversation.id] = conversation.title
+            for message in conversation.messages {
+                if let date = message.createdAt { dates[conversation.id, default: [:]][message.id] = date }
+            }
+        }
+        let reportFindings = findings.map { finding in
+            ReportFinding(
+                conversationId: finding.conversationId,
+                conversationTitle: titles[finding.conversationId] ?? "",
+                messageId: finding.messageId,
+                messageDate: dates[finding.conversationId]?[finding.messageId],
+                role: finding.role,
+                kind: finding.kind,
+                severity: finding.severity,
+                maskedValue: finding.maskedValue
+            )
+        }
+        self.findings = reportFindings
+        findingCount = reportFindings.count
+
+        findingsBySeverity = Severity.allCases.map { severity in
+            SeverityCount(severity: severity, count: reportFindings.filter { $0.severity == severity }.count)
+        }
+        findingsByKind = Dictionary(grouping: reportFindings, by: \.kind)
+            .map { KindCount(kind: $0.key, count: $0.value.count) }
+            .sorted { $0.count != $1.count ? $0.count > $1.count : $0.kind.rawValue < $1.kind.rawValue }
+
+        // Timeline.
+        let monthsList = Self.buildMonths(messages: allMessages, findings: reportFindings, calendar: calendar)
+        months = monthsList
+        mostPrivateMonth = monthsList
+            .filter { $0.attentionFindings > 0 }
+            .reduce(nil as MonthStats?) { best, month in
+                // Strictly more wins, so on a tie the earlier month stays.
+                guard let best else { return month }
+                return month.attentionFindings > best.attentionFindings ? month : best
+            }?.month
+
+        // Top chats by red findings.
+        topRedConversations = Dictionary(grouping: reportFindings.filter { $0.severity == .danger }, by: \.conversationId)
+            .map { ConversationCount(conversationId: $0.key, title: titles[$0.key] ?? "", count: $0.value.count) }
+            .sorted { $0.count != $1.count ? $0.count > $1.count : $0.conversationId < $1.conversationId }
+            .prefix(topLimit)
+            .map { $0 }
+
+        privacyScore = Self.privacyScore(conversationCount: conversations.count, findings: reportFindings)
+    }
+
+    /// A Gregorian calendar in UTC.
+    public static var utcCalendar: Calendar {
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = TimeZone(identifier: "UTC")!
+        return calendar
+    }
+
+    /// The privacy score, from 0 to 100. Higher is better.
+    ///
+    /// Formula (kept simple on purpose):
+    ///
+    ///     score = 100 × (1 − (redChats + 0.5 × yellowOnlyChats) / allChats)
+    ///
+    /// - A chat with at least one **red** finding counts fully against you.
+    /// - A chat whose worst finding is **yellow** counts half.
+    /// - Clean chats don't count against you.
+    /// - No chats at all gives 100.
+    ///
+    /// So it means "how much of your chat history is free of sensitive data".
+    /// It doesn't go lower for 10 SSNs in one chat than for 1, because the
+    /// fix (delete or clean that chat) is the same.
+    public static func privacyScore(conversationCount: Int, findings: [ReportFinding]) -> Int {
+        guard conversationCount > 0 else { return 100 }
+        var worst: [String: Severity] = [:]
+        for finding in findings {
+            worst[finding.conversationId] = max(worst[finding.conversationId] ?? .safe, finding.severity)
+        }
+        let red = Double(worst.values.filter { $0 == .danger }.count)
+        let yellow = Double(worst.values.filter { $0 == .caution }.count)
+        let penalty = (red + 0.5 * yellow) / Double(conversationCount)
+        return max(0, min(100, Int((100 * (1 - penalty)).rounded())))
+    }
+
+    /// Month key like "2026-01".
+    static func monthKey(_ date: Date, calendar: Calendar) -> String {
+        let parts = calendar.dateComponents([.year, .month], from: date)
+        return String(format: "%04d-%02d", parts.year ?? 0, parts.month ?? 0)
+    }
+
+    private static func buildMonths(messages: [Message], findings: [ReportFinding], calendar: Calendar) -> [MonthStats] {
+        var messagesPer: [String: Int] = [:]
+        var userPer: [String: Int] = [:]
+        var findingsPer: [String: [Severity: Int]] = [:]
+        var allDates: [Date] = []
+
+        for message in messages {
+            guard let date = message.createdAt else { continue }
+            let key = monthKey(date, calendar: calendar)
+            messagesPer[key, default: 0] += 1
+            if message.role == .user { userPer[key, default: 0] += 1 }
+            allDates.append(date)
+        }
+        for finding in findings {
+            guard let date = finding.messageDate else { continue }
+            findingsPer[monthKey(date, calendar: calendar), default: [:]][finding.severity, default: 0] += 1
+            allDates.append(date)
+        }
+
+        // Walk month by month from the first to the last date, so months
+        // without activity still appear (with zeros) on the chart.
+        guard let first = allDates.min(), let last = allDates.max(),
+              var month = calendar.dateInterval(of: .month, for: first)?.start else { return [] }
+        let lastKey = monthKey(last, calendar: calendar)
+        var result: [MonthStats] = []
+        while true {
+            let key = monthKey(month, calendar: calendar)
+            let perSeverity = findingsPer[key] ?? [:]
+            result.append(MonthStats(
+                month: key,
+                messages: messagesPer[key] ?? 0,
+                userMessages: userPer[key] ?? 0,
+                safeFindings: perSeverity[.safe] ?? 0,
+                cautionFindings: perSeverity[.caution] ?? 0,
+                dangerFindings: perSeverity[.danger] ?? 0
+            ))
+            if key == lastKey { break }
+            guard let next = calendar.date(byAdding: .month, value: 1, to: month) else { break }
+            month = next
+        }
+        return result
+    }
+}

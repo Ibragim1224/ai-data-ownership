@@ -2,7 +2,7 @@
 ///
 /// The cases are ordered from least to most risky, so `Severity` can be
 /// compared: `.danger > .caution`.
-public enum Severity: Int, Sendable, Comparable, CaseIterable {
+public enum Severity: Int, Sendable, Comparable, CaseIterable, Codable {
     /// Green: nothing sensitive.
     case safe = 0
     /// Yellow: might be sensitive, worth a look.
