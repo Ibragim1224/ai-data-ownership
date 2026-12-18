@@ -52,10 +52,40 @@ public struct ScanReport: Codable, Sendable, Equatable {
 
     // MARK: Score
 
-    /// 0 (worst) to 100 (best). See `ScanReport.privacyScore(...)`.
-    public let privacyScore: Int
+    /// 0 (worst) to 100 (best), or `nil` when nothing was scanned (the UI
+    /// shows "No data"). See `ScanReport.privacyScore(...)` for the formula.
+    public let privacyScore: Int?
+    /// Good / Some risks / Needs attention, from `privacyScore`. `nil` when
+    /// there is no score.
+    public let privacyBand: PrivacyBand?
 
     // MARK: - Small types
+
+    /// A simple label for the score.
+    public enum PrivacyBand: String, Codable, Sendable, Equatable {
+        /// 80–100
+        case good
+        /// 60–79
+        case someRisks
+        /// 0–59 (always the case when any red finding exists)
+        case needsAttention
+
+        public init(score: Int) {
+            switch score {
+            case 80...: self = .good
+            case 60..<80: self = .someRisks
+            default: self = .needsAttention
+            }
+        }
+
+        public var displayName: String {
+            switch self {
+            case .good: "Good"
+            case .someRisks: "Some risks"
+            case .needsAttention: "Needs attention"
+            }
+        }
+    }
 
     public struct SeverityCount: Codable, Sendable, Equatable {
         public let severity: Severity
@@ -182,7 +212,13 @@ extension ScanReport {
             .prefix(topLimit)
             .map { $0 }
 
-        privacyScore = Self.privacyScore(conversationCount: conversations.count, findings: reportFindings)
+        let score = Self.privacyScore(
+            conversationCount: conversations.count,
+            scannedMessageCount: scannedMessageCount,
+            findings: reportFindings
+        )
+        privacyScore = score
+        privacyBand = score.map(PrivacyBand.init(score:))
     }
 
     /// A Gregorian calendar in UTC.
@@ -192,30 +228,45 @@ extension ScanReport {
         return calendar
     }
 
-    /// The privacy score, from 0 to 100. Higher is better.
+    /// The privacy score, from 0 to 100 (higher is better), or `nil` when
+    /// there were no conversations or no scanned messages.
     ///
-    /// Formula (kept simple on purpose):
+    /// Rules, in this order:
+    /// 1. Count **unique** findings: same kind + same masked value counts
+    ///    once (the same SSN pasted into 20 chats is one problem, not 20).
+    /// 2. Start at 100.
+    ///    - Each unique **red** finding: −10.
+    ///    - Each unique **yellow** finding: −2, but yellow takes off at most 20 in total.
+    /// 3. **Cap:** if there is at least one red finding, the score is at most 59
+    ///    ("Needs attention"). Even one exposed secret is a real risk, no
+    ///    matter how many clean chats you have.
+    /// 4. Clamp to 0...100.
     ///
-    ///     score = 100 × (1 − (redChats + 0.5 × yellowOnlyChats) / allChats)
+    /// Examples: no findings → 100. 5 yellow → 90. 20 yellow → 80 (the yellow
+    /// limit). 1 red → 90, capped to 59. 2 red + 5 yellow → 70, capped to 59.
+    /// 6 red → 40. 12 red → 0.
     ///
-    /// - A chat with at least one **red** finding counts fully against you.
-    /// - A chat whose worst finding is **yellow** counts half.
-    /// - Clean chats don't count against you.
-    /// - No chats at all gives 100.
-    ///
-    /// So it means "how much of your chat history is free of sensitive data".
-    /// It doesn't go lower for 10 SSNs in one chat than for 1, because the
-    /// fix (delete or clean that chat) is the same.
-    public static func privacyScore(conversationCount: Int, findings: [ReportFinding]) -> Int {
-        guard conversationCount > 0 else { return 100 }
-        var worst: [String: Severity] = [:]
+    /// Note: two different values with the same mask (for example two cards
+    /// ending in the same 4 digits, or two passwords, which are always
+    /// `********`) count as one, because the report only keeps masked values.
+    public static func privacyScore(conversationCount: Int, scannedMessageCount: Int, findings: [ReportFinding]) -> Int? {
+        guard conversationCount > 0, scannedMessageCount > 0 else { return nil }
+
+        // 1. Unique findings by kind + masked value, keeping the worst severity.
+        var unique: [String: Severity] = [:]
         for finding in findings {
-            worst[finding.conversationId] = max(worst[finding.conversationId] ?? .safe, finding.severity)
+            let key = finding.kind.rawValue + "|" + finding.maskedValue
+            unique[key] = max(unique[key] ?? .safe, finding.severity)
         }
-        let red = Double(worst.values.filter { $0 == .danger }.count)
-        let yellow = Double(worst.values.filter { $0 == .caution }.count)
-        let penalty = (red + 0.5 * yellow) / Double(conversationCount)
-        return max(0, min(100, Int((100 * (1 - penalty)).rounded())))
+        let red = unique.values.filter { $0 == .danger }.count
+        let yellow = unique.values.filter { $0 == .caution }.count
+
+        // 2. Deductions.
+        var score = 100 - 10 * red - min(2 * yellow, 20)
+        // 3. Cap when anything is red.
+        if red > 0 { score = min(score, 59) }
+        // 4. Clamp.
+        return max(0, min(100, score))
     }
 
     /// Month key like "2026-01".

@@ -57,8 +57,9 @@ struct ScanReportTests {
         #expect(first.maskedValue == "***-**-6789")
         #expect(report.findings.map(\.maskedValue) == ["***-**-6789", "**** **** **** 1111", "**** **** **** 4444"])
 
-        // Score: 2 of 3 chats have red data -> 100 × (1 − 2/3) = 33.
-        #expect(report.privacyScore == 33)
+        // Score: 3 unique red findings -> 100 − 30 = 70, capped to 59.
+        #expect(report.privacyScore == 59)
+        #expect(report.privacyBand == .needsAttention)
     }
 
     @Test func includingAssistantMessagesFindsTheRepeatedSSN() throws {
@@ -69,6 +70,8 @@ struct ScanReportTests {
         #expect(report.scannedMessageCount == 7)
         #expect(report.findingCount == 4)
         #expect(report.topRedConversations.first?.count == 3)
+        // The assistant repeated the same SSN: same masked value, counted once.
+        #expect(report.privacyScore == 59)
     }
 
     @Test func reportNeverContainsFullValues() throws {
@@ -94,28 +97,76 @@ struct ScanReportTests {
         #expect(report.mostPrivateMonth == nil)
         #expect(report.topRedConversations.isEmpty)
         #expect(report.firstMessageDate == nil)
-        #expect(report.privacyScore == 100)
+        #expect(report.privacyScore == nil) // no data
+        #expect(report.privacyBand == nil)
     }
 
     // MARK: Privacy score
 
-    private func finding(_ chat: String, _ severity: Severity) -> ScanReport.ReportFinding {
+    /// A fake finding. `value` makes the masked value unique.
+    private func finding(_ chat: String, _ severity: Severity, value: Int = 0) -> ScanReport.ReportFinding {
         .init(conversationId: chat, conversationTitle: "Fake", messageId: "m", messageDate: nil,
-              role: .user, kind: .ssn, severity: severity, maskedValue: "***")
+              role: .user, kind: .ssn, severity: severity, maskedValue: "***-**-\(1000 + value)")
     }
 
-    @Test func privacyScoreFormula() {
-        #expect(ScanReport.privacyScore(conversationCount: 4, findings: []) == 100)
-        // 1 red chat of 4 -> 75.
-        #expect(ScanReport.privacyScore(conversationCount: 4, findings: [finding("a", .danger)]) == 75)
-        // Many red findings in the same chat count once.
-        #expect(ScanReport.privacyScore(conversationCount: 4, findings: Array(repeating: finding("a", .danger), count: 10)) == 75)
-        // 1 yellow-only chat of 4 -> 100 × (1 − 0.5/4) = 87.5 -> 88.
-        #expect(ScanReport.privacyScore(conversationCount: 4, findings: [finding("a", .caution)]) == 88)
-        // A chat with yellow and red counts as red.
-        #expect(ScanReport.privacyScore(conversationCount: 2, findings: [finding("a", .caution), finding("a", .danger)]) == 50)
-        // Every chat red -> 0.
-        #expect(ScanReport.privacyScore(conversationCount: 2, findings: [finding("a", .danger), finding("b", .danger)]) == 0)
+    private func score(_ findings: [ScanReport.ReportFinding], chats: Int = 1_000, scanned: Int = 5_000) -> Int? {
+        ScanReport.privacyScore(conversationCount: chats, scannedMessageCount: scanned, findings: findings)
+    }
+
+    private func many(_ count: Int, _ severity: Severity) -> [ScanReport.ReportFinding] {
+        (0..<count).map { finding("c\($0)", severity, value: $0) }
+    }
+
+    @Test func noFindingsIsAPerfectScore() {
+        #expect(score([]) == 100)
+        #expect(ScanReport.PrivacyBand(score: 100) == .good)
+    }
+
+    @Test func onlyYellowFindings() {
+        #expect(score(many(5, .caution)) == 90)   // 5 × −2
+        #expect(score(many(20, .caution)) == 80)  // 20 × −2 = −40, but yellow is limited to −20
+        #expect(score(many(100, .caution)) == 80)
+    }
+
+    @Test func oneRedFindingIsCappedAt59() {
+        // 100 − 10 = 90, then the red cap brings it to 59, even with 1,000 chats.
+        #expect(score([finding("c1", .danger)]) == 59)
+        #expect(ScanReport.PrivacyBand(score: 59) == .needsAttention)
+    }
+
+    @Test func sameRedValueInManyChatsCountsOnce() {
+        let sameSSN = (0..<20).map { finding("c\($0)", .danger, value: 7) }
+        #expect(score(sameSSN) == 59)
+        // Two different red values: 100 − 20 = 80 -> capped to 59.
+        #expect(score(sameSSN + [finding("x", .danger, value: 8)]) == 59)
+    }
+
+    @Test func redAndYellowTogether() {
+        // From the review: 2 red + 5 yellow -> min(100 − 20 − 10, 59) = 59.
+        let findings = many(2, .danger) + (0..<5).map { finding("y\($0)", .caution, value: 100 + $0) }
+        #expect(score(findings) == 59)
+    }
+
+    @Test func manyRedFindings() {
+        #expect(score(many(6, .danger)) == 40)
+        #expect(score(many(12, .danger)) == 0)   // clamped at 0
+        #expect(score(many(50, .danger)) == 0)
+    }
+
+    @Test func noConversationsOrNothingScannedMeansNoScore() {
+        #expect(score([], chats: 0, scanned: 0) == nil)
+        #expect(score([], chats: 3, scanned: 0) == nil)
+    }
+
+    @Test(arguments: [(100, ScanReport.PrivacyBand.good), (80, .good), (79, .someRisks), (60, .someRisks), (59, .needsAttention), (0, .needsAttention)])
+    func bands(score: Int, band: ScanReport.PrivacyBand) {
+        #expect(ScanReport.PrivacyBand(score: score) == band)
+    }
+
+    @Test func bandNames() {
+        #expect(ScanReport.PrivacyBand.good.displayName == "Good")
+        #expect(ScanReport.PrivacyBand.someRisks.displayName == "Some risks")
+        #expect(ScanReport.PrivacyBand.needsAttention.displayName == "Needs attention")
     }
 
     // MARK: Months and ties
