@@ -162,3 +162,71 @@ struct ImportAndScanTests {
         }
     }
 }
+
+@Suite("Dashboard data")
+struct DashboardDataTests {
+    private var utc: Calendar {
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = TimeZone(identifier: "UTC")!
+        return calendar
+    }
+
+    private func month(_ year: Int, _ month: Int) -> Date {
+        utc.date(from: DateComponents(year: year, month: month, day: 1))!
+    }
+
+    @Test func fromFakeExport() throws {
+        let summary = try ScanEngine.scan(conversationsAt: try fixture("fake-conversations.json"), calendar: utc)
+        #expect(summary.userMessagesByMonth == [month(2024, 3): 1, month(2024, 4): 1, month(2024, 5): 2])
+
+        let data = DashboardData(summary: summary, calendar: utc)
+        #expect(data.totalFindings == 3)
+        #expect(data.chatsByRisk.map(\.severity) == [.danger, .safe])
+        #expect(data.chatsByRisk.map(\.chatCount) == [2, 1])
+        #expect(data.findingsByKind.map(\.kind) == [.ssn])
+        #expect(data.findingsByKind.first?.count == 3)
+        #expect(data.findingsByKind.first?.chatCount == 2)
+        #expect(data.months.map(\.month) == [month(2024, 3), month(2024, 4), month(2024, 5)])
+        #expect(data.months.map(\.findings) == [1, 0, 2])
+        #expect(data.months.map(\.userMessages) == [1, 1, 2])
+        #expect(data.mostPrivateMonth?.month == month(2024, 5))
+        #expect(data.topConversations.map(\.title) == ["Fake bank letter", "Fake tax form help"])
+        #expect(data.topConversations.map(\.findingCount) == [2, 1])
+    }
+
+    @Test func worstSeverityPerChatGapsAndLimit() {
+        func finding(_ id: Int, chat: String, kind: FindingKind, severity: Severity, monthOf date: Date) -> ScanFinding {
+            ScanFinding(id: id, kind: kind, severity: severity, maskedValue: "****1234",
+                        conversationId: chat, conversationTitle: "Fake \(chat)", date: date)
+        }
+        let findings = [
+            finding(0, chat: "a", kind: .password, severity: .caution, monthOf: month(2024, 1)),
+            finding(1, chat: "a", kind: .ssn, severity: .danger, monthOf: month(2024, 1)),
+            finding(2, chat: "b", kind: .password, severity: .caution, monthOf: month(2024, 4)),
+            finding(3, chat: "c", kind: .apiKey, severity: .danger, monthOf: month(2024, 4)),
+        ]
+        let summary = ScanSummary(conversationCount: 10, userMessageCount: 50, firstDate: nil, lastDate: nil,
+                                  findings: findings, userMessagesByMonth: [month(2023, 12): 5])
+        let data = DashboardData(summary: summary, calendar: utc, topLimit: 2)
+
+        // Chat "a" counts once, as danger.
+        #expect(data.chatsByRisk.map(\.severity) == [.danger, .caution, .safe])
+        #expect(data.chatsByRisk.map(\.chatCount) == [2, 1, 7])
+        #expect(data.findingsByKind.map(\.kind) == [.password, .apiKey, .ssn])
+        // Dec 2023 to Apr 2024 with empty months filled in.
+        #expect(data.months.count == 5)
+        #expect(data.months.map(\.findings) == [0, 2, 0, 0, 2])
+        // Tie between Jan and Apr: the earlier month wins.
+        #expect(data.mostPrivateMonth?.month == month(2024, 1))
+        #expect(data.topConversations.count == 2)
+        #expect(data.topConversations.first?.id == "a")
+    }
+
+    @Test func emptyScan() {
+        let data = DashboardData(summary: ScanSummary(conversationCount: 0, userMessageCount: 0, firstDate: nil, lastDate: nil, findings: []))
+        #expect(data.chatsByRisk.isEmpty)
+        #expect(data.months.isEmpty)
+        #expect(data.mostPrivateMonth == nil)
+        #expect(data.topConversations.isEmpty)
+    }
+}
