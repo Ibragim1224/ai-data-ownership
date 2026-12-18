@@ -1,4 +1,4 @@
-# Build and test the Swift package on Linux for every push and pull request.
+# Build and test the Swift package on Linux and macOS for every push and pull request.
 name: CI
 
 on:
@@ -16,6 +16,19 @@ jobs:
     container: swift:6.4
     steps:
       - uses: actions/checkout@v4
+      - name: Build
+        run: swift build
+      - name: Test
+        run: swift test
+
+  # Apple platform check: compiles and tests the Apple-only code paths
+  # (for example autoreleasepool) that the Linux job cannot reach.
+  build-and-test-macos:
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Show Swift version
+        run: swift --version
       - name: Build
         run: swift build
       - name: Test
