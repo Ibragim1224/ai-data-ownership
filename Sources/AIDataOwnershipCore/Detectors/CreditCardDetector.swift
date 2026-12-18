@@ -5,7 +5,8 @@ import Foundation
 /// A number is reported only when **all** of these are true:
 /// 1. It has 13 to 19 digits, written either without separators or in
 ///    groups split by single spaces **or** single dashes (not mixed),
-///    e.g. `4111 1111 1111 1111` or `3782-822463-10005`.
+///    e.g. `4111 1111 1111 1111` or `3782-822463-10005`. Each group has
+///    3 to 6 digits, so a list like "1 2 3 4 ..." is not a card.
 /// 2. It is not part of a longer number. Digit groups joined to it with a
 ///    dash count as the same number; a digit group after a *space* is fine
 ///    ("card 4111 1111 1111 1111 2 times").
@@ -36,6 +37,12 @@ public struct CreditCardDetector: Detector {
         return results
     }
 
+    /// Shortest and longest card numbers we look for.
+    static let minCardDigits = 13
+    static let maxCardDigits = 19
+    /// Allowed digits per group when a card is written in groups.
+    static let cardGroupSizes = 3...6
+
     /// One digit group inside a chain, and the separator that comes before it.
     private struct Group {
         let digits: String
@@ -63,16 +70,23 @@ public struct CreditCardDetector: Detector {
         groups.append(Group(digits: current, location: start, separatorBefore: separator))
 
         // Try spans of whole groups, longest first, left to right.
+        // A card has at most 19 digits, so a span stops growing as soon as it
+        // passes 19 digits. That keeps the work linear even for a very long
+        // run like "1 2 3 4 ... 5000" (each start tries at most 19 groups).
         var found: [NSRange] = []
         var i = 0
         while i < groups.count {
-            var matchedEnd: Int? = nil
-            for j in stride(from: groups.count - 1, through: i, by: -1) {
-                if isCard(groups: groups, from: i, to: j) {
-                    matchedEnd = j
-                    break
-                }
+            // Possible end groups for a span starting at group i.
+            var possibleEnds: [Int] = []
+            var digitCount = 0
+            var j = i
+            while j < groups.count {
+                digitCount += groups[j].digits.count
+                if digitCount > maxCardDigits { break }
+                if digitCount >= minCardDigits { possibleEnds.append(j) }
+                j += 1
             }
+            let matchedEnd = possibleEnds.reversed().first { isCard(groups: groups, from: i, to: $0) }
             if let j = matchedEnd {
                 let end = groups[j].location + groups[j].digits.count
                 found.append(NSRange(location: groups[i].location, length: end - groups[i].location))
@@ -93,6 +107,13 @@ public struct CreditCardDetector: Detector {
         // Inside the span, use one kind of separator only.
         let separators = Set(groups[i...j].dropFirst().compactMap(\.separatorBefore))
         if separators.count > 1 { return false }
+
+        // When a number is split into groups, each group must look like a
+        // card group (3 to 6 digits: 4-4-4-4, 4-6-5, 4-4-4-4-3, ...).
+        // This stops lists like "1 2 3 4 5 ..." from being read as a card.
+        if i != j, groups[i...j].contains(where: { !cardGroupSizes.contains($0.digits.count) }) {
+            return false
+        }
 
         let digits = groups[i...j].map(\.digits).joined()
         return CardNetwork.matching(digits) != nil && passesLuhn(digits)

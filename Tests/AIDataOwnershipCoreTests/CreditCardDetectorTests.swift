@@ -1,3 +1,4 @@
+import Foundation
 import Testing
 @testable import AIDataOwnershipCore
 
@@ -63,6 +64,8 @@ struct CreditCardDetectorTests {
         "4111-1111 1111-1111",            // mixed separators
         "4111  1111  1111  1111",         // double spaces are not one number
         "call +1 555 123 4567",           // phone number
+        "4 5 6 7 8 9 0 1 2 3 4 5 6 7 8 9", // single digits (passes Luhn + Visa prefix if joined)
+        "41 11 11 11 11 11 11 11",        // groups too small to be card groups
     ])
     func ignoresNonCards(text: String) {
         #expect(matches(text).isEmpty)
@@ -82,8 +85,16 @@ struct CreditCardDetectorTests {
         #expect(matches("💳 🎉 4111 1111 1111 1111") == ["4111 1111 1111 1111"])
     }
 
-    @Test(arguments: ["4111111111111111", "4111 1111 1111 1111", "4111-1111-1111-1111"])
-    func worksWithTheScannerAndIsMasked(text: String) {
+    @Test(arguments: [
+        ("4111111111111111", "**** **** **** 1111"),        // 16-digit Visa
+        ("4111 1111 1111 1111", "**** **** **** 1111"),
+        ("4111-1111-1111-1111", "**** **** **** 1111"),
+        ("378282246310005", "**** **** **** 0005"),         // 15-digit Amex
+        ("3782 822463 10005", "**** **** **** 0005"),
+        ("4222222222222", "**** **** **** 2222"),           // 13-digit Visa
+        ("4111111111111110005", "**** **** **** 0005"),     // 19-digit Visa
+    ])
+    func worksWithTheScannerAndIsMasked(text: String, expectedMask: String) {
         let message = Message(id: "m1", role: .user, text: "card: " + text, createdAt: nil)
         let conversation = Conversation(id: "c1", title: "Fake", createdAt: nil, updatedAt: nil, messages: [message])
         let findings = Scanner(detectors: [CreditCardDetector()]).scan([conversation])
@@ -91,6 +102,27 @@ struct CreditCardDetectorTests {
         #expect(findings.count == 1)
         #expect(findings.first?.kind == .creditCard)
         #expect(findings.first?.severity == .danger)
-        #expect(findings.first?.maskedValue == "**** **** **** 1111")
+        #expect(findings.first?.maskedValue == expectedMask)
+        // Only the last 4 digits may appear in the mask.
+        let digitsInMask = findings.first?.maskedValue.filter(\.isNumber) ?? ""
+        #expect(digitsInMask.count == 4)
+    }
+
+    // MARK: Performance
+
+    @Test(arguments: [5_000, 20_000])
+    func longRunOfSpacedDigitsIsFast(count: Int) {
+        // "1 2 3 4 5 6 7 8 9 0 1 2 ..." used to take cubic time.
+        let text = (0..<count).map { String(($0 + 1) % 10) }.joined(separator: " ")
+        let start = Date()
+        let found = detector.detect(in: text)
+        let seconds = Date().timeIntervalSince(start)
+        #expect(seconds < 1, "took \(seconds) s for \(count) digits")
+        #expect(found.isEmpty) // a list of single digits is not a card
+    }
+
+    @Test func longRunStillFindsACardAtTheEnd() {
+        let text = String(repeating: "7 ", count: 5_000) + "card 4111 1111 1111 1111"
+        #expect(matches(text) == ["4111 1111 1111 1111"])
     }
 }
