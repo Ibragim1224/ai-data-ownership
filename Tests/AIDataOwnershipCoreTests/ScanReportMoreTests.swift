@@ -97,11 +97,63 @@ struct ScanReportMoreTests {
         #expect(masked == padding + "SSN ***-**-6789" + padding)
     }
 
-    @Test func noTitleDetectorsKeepsTheTitle() {
-        // Masking is on by default; an empty detector list turns it off.
-        let report = ScanReport(conversations: [chat("c1", title: "Fake SSN 123-45-6789", dates: [jan15])],
+    // MARK: Issue #29: SSN alone in a title, no opt-out
+
+    @Test(arguments: [
+        // (title, expected title in the report), no context word anywhere
+        ("123-45-6789 tax form", "***-**-6789 tax form"),         // dashed, at the start
+        ("tax form 123 45 6789", "tax form ***-**-6789"),         // spaced, at the end
+        ("123456789", "***-**-6789"),                             // plain, whole title
+        ("forms 123-45-6789 and 234-56-7890", "forms ***-**-6789 and ***-**-7890"), // two values
+        ("Café 123-45-6789 🎉", "Café ***-**-6789 🎉"),           // emoji and accents
+        // Not SSN-shaped or not valid: unchanged.
+        ("order 1234567890", "order 1234567890"),                 // 10 digits
+        ("ticket 999-45-6789", "ticket 999-45-6789"),             // area 9xx is invalid
+        ("sample 078-05-1120", "sample 078-05-1120"),             // famous fake number
+        ("call 1-123-45-6789", "call 1-123-45-6789"),             // dash-joined longer number
+    ])
+    func ssnAloneInTitleIsMasked(title: String, expected: String) {
+        let report = ScanReport(conversations: [chat("c1", title: title, dates: [jan15])],
+                                findings: [finding("c1", "m0", .danger)])
+        #expect(report.findings.first?.conversationTitle == expected)
+        #expect(report.topRedConversations.first?.title == expected)
+    }
+
+    @Test func emptyTitleDetectorListCannotTurnMaskingOff() throws {
+        // An empty list used to turn title masking off. Now the core's title
+        // baseline always runs, so the empty list is ignored.
+        let report = ScanReport(conversations: [chat("c1", title: "Fake SSN 123-45-6789, card 4111 1111 1111 1111", dates: [jan15])],
                                 findings: [finding("c1", "m0", .danger)], titleDetectors: [])
-        #expect(report.findings.first?.conversationTitle == "Fake SSN 123-45-6789")
+        #expect(report.findings.first?.conversationTitle == "Fake SSN ***-**-6789, card **** **** **** 1111")
+        let json = String(decoding: try JSONEncoder().encode(report), as: UTF8.self)
+        #expect(!json.contains("123-45-6789"))
+        #expect(!json.contains("4111 1111 1111 1111"))
+    }
+
+    @Test func endToEndSSNAloneInTitle() throws {
+        // Message text keeps the context-word rule; the title does not need it.
+        let export = """
+        [{"id": "c1", "title": "123-45-6789 tax form", "create_time": 1768435200,
+          "current_node": "u1",
+          "mapping": {
+            "root": {"id": "root", "message": null, "parent": null, "children": ["u1"]},
+            "u1": {"id": "u1", "parent": "root", "children": [], "message": {
+              "id": "u1", "author": {"role": "user"}, "create_time": 1768435200,
+              "content": {"content_type": "text", "parts": ["Fake: my ssn is 234-56-7890"]}}}
+          }}]
+        """
+        let report = try AIDataOwnershipCore.scanChatGPTExport(data: Data(export.utf8))
+        #expect(report.findings.first?.conversationTitle == "***-**-6789 tax form")
+        let json = String(decoding: try JSONEncoder().encode(report), as: UTF8.self)
+        #expect(!json.contains("123-45-6789"))
+    }
+
+    @Test func messageTextStillNeedsAContextWord() {
+        // Only titles drop the context-word rule; messages are unchanged.
+        let conversations = [Conversation(id: "c1", title: "Fake", createdAt: nil, updatedAt: nil, messages: [
+            Message(id: "m0", role: .user, text: "Call me at 123-45-6789", createdAt: jan15)
+        ])]
+        #expect(Scanner(detectors: AIDataOwnershipCore.redDetectors).scan(conversations).isEmpty)
     }
 
     // MARK: Yellow (caution) findings

@@ -54,6 +54,31 @@ struct ImportAndScanTests {
         }
     }
 
+    @Test func ssnAloneInTitleIsMaskedInTheFinalReport() throws {
+        // Issue #29: a fake SSN with no context word in the title.
+        let temp = try makeTempFolder()
+        defer { try? FileManager.default.removeItem(at: temp) }
+        let file = temp.appendingPathComponent("conversations.json")
+        let export = """
+        [{"id": "c1", "title": "123-45-6789 tax form", "create_time": 1768435200,
+          "current_node": "u1",
+          "mapping": {
+            "root": {"id": "root", "message": null, "parent": null, "children": ["u1"]},
+            "u1": {"id": "u1", "parent": "root", "children": [], "message": {
+              "id": "u1", "author": {"role": "user"}, "create_time": 1768435200,
+              "content": {"content_type": "text", "parts": ["Fake: my ssn is 234-56-7890"]}}}
+          }}]
+        """
+        try Data(export.utf8).write(to: file)
+
+        let summary = try ScanEngine.scan(conversationsAt: file)
+        #expect(summary.findings.map(\.conversationTitle) == ["***-**-6789 tax form"])
+        #expect(summary.report.findings.map(\.conversationTitle) == ["***-**-6789 tax form"])
+        #expect(summary.report.topRedConversations.map(\.title) == ["***-**-6789 tax form"])
+        let json = String(decoding: try JSONEncoder().encode(summary.report), as: UTF8.self)
+        #expect(!json.contains("123-45-6789"))
+    }
+
     @Test func zipWithoutConversations() throws {
         let temp = try makeTempFolder()
         defer { try? FileManager.default.removeItem(at: temp) }

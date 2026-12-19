@@ -60,6 +60,19 @@ struct SSNDetectorTests {
         #expect(matches("SSN 123-45-6789 and my wife's SSN 234-56-7890") == ["123-45-6789", "234-56-7890"])
     }
 
+    @Test func contextWordCanBeTurnedOffForTitles() {
+        let titleMode = SSNDetector(requiresContextWord: false)
+        #expect(SSNDetector().detect(in: "123-45-6789 tax form").isEmpty)
+        #expect(titleMode.detect(in: "123-45-6789 tax form").count == 1)
+        // The other rules still apply without a context word.
+        for text in ["999-45-6789", "078-05-1120", "1234567890", "123-00-6789", "1-123-45-6789"] {
+            #expect(titleMode.detect(in: text).isEmpty, "should not match: \(text)")
+        }
+        // Long input stays fine.
+        let long = String(repeating: "a ", count: 10_000) + "123 45 6789"
+        #expect(titleMode.detect(in: long).count == 1)
+    }
+
     @Test func contextWindowIsConfigurable() {
         let text = "SSN" + String(repeating: ".", count: 60) + " 123-45-6789"
         #expect(SSNDetector(contextWindow: 80).detect(in: text).count == 1)
