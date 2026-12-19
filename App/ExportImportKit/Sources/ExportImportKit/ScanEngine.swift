@@ -121,7 +121,10 @@ public enum ScanEngine {
             conversations: conversations,
             findings: findings,
             source: "chatgpt",
-            calendar: calendar
+            calendar: calendar,
+            // Mask titles with the same detectors that scanned the messages
+            // (the core always adds its own title baseline on top).
+            titleDetectors: detectors
         )
         return ScanSummary(report: report)
     }

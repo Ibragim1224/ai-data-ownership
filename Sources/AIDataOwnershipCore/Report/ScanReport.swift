@@ -144,9 +144,10 @@ extension ScanReport {
     ///     same export always gives the same months; the app can pass
     ///     `.current` to use the phone's time zone.
     ///   - topLimit: how many chats go in `topRedConversations`.
-    ///   - titleDetectors: used to mask sensitive values in chat titles.
-    ///     Defaults to every core red detector, so titles are always masked
-    ///     unless you choose otherwise.
+    ///   - titleDetectors: extra detectors used to mask chat titles.
+    ///     Titles are **always** masked: `Masker.titleBaselineDetectors`
+    ///     (any SSN-shaped number, cards) run on top of this list, so an
+    ///     empty list can't turn masking off.
     public init(
         conversations: [Conversation],
         findings: [Finding],
@@ -175,7 +176,7 @@ extension ScanReport {
         var titles: [String: String] = [:]
         var dates: [String: [String: Date]] = [:]   // conversation id -> message id -> date
         for conversation in conversations {
-            titles[conversation.id] = Masker.maskSensitiveValues(in: conversation.title, detectors: titleDetectors)
+            titles[conversation.id] = Masker.maskTitle(conversation.title, detectors: titleDetectors)
             for message in conversation.messages {
                 if let date = message.createdAt { dates[conversation.id, default: [:]][message.id] = date }
             }

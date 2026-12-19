@@ -14,13 +14,22 @@ import Foundation
 /// 4. It follows the SSA rules: area is not 000, 666, or 900-999; group is
 ///    not 00; serial is not 0000.
 /// 5. It is not a famous published example (like the "Woolworth" 078-05-1120).
+///
+/// Rule 3 can be turned off with `requiresContextWord: false`. Chat titles
+/// use that mode: a title is short ("123-45-6789 tax form"), so there is often
+/// no room for a context word, and hiding a few digits too many in a title is
+/// harmless. Message text always keeps the context-word rule.
 public struct SSNDetector: Detector {
 
     /// How far (in characters) to look for a context word around a number.
     public let contextWindow: Int
+    /// When `false`, any valid SSN-shaped number is reported (rules 1, 2, 4
+    /// and 5 still apply). Only meant for short text like chat titles.
+    public let requiresContextWord: Bool
 
-    public init(contextWindow: Int = 40) {
+    public init(contextWindow: Int = 40, requiresContextWord: Bool = true) {
         self.contextWindow = contextWindow
+        self.requiresContextWord = requiresContextWord
     }
 
     /// Well-known example numbers printed in ads and on sample cards.
@@ -50,7 +59,7 @@ public struct SSNDetector: Detector {
             let serial = nsText.substring(with: match.range(at: 4))
 
             guard Self.isValid(area: area, group: group, serial: serial),
-                  hasContextWord(near: match.range, in: nsText),
+                  !requiresContextWord || hasContextWord(near: match.range, in: nsText),
                   let range = Range(match.range, in: text) else {
                 return nil
             }

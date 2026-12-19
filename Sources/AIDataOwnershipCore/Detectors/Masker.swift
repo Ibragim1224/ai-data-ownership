@@ -52,6 +52,21 @@ public enum Masker {
         return result
     }
 
+    /// Masks a chat title.
+    ///
+    /// Always uses `titleBaselineDetectors` (any valid SSN-shaped number,
+    /// with or without a context word, plus card numbers) together with the
+    /// `detectors` you pass. So title masking can't be switched off: even an
+    /// empty `detectors` list still masks SSNs and cards.
+    public static func maskTitle(_ title: String, detectors: [any Detector]) -> String {
+        maskSensitiveValues(in: title, detectors: titleBaselineDetectors + detectors)
+    }
+
+    /// The detectors every chat title is masked with, no matter what is passed in.
+    public static var titleBaselineDetectors: [any Detector] {
+        [SSNDetector(requiresContextWord: false), CreditCardDetector()]
+    }
+
     /// Used when we can't safely show any part of the value.
     static let fullyHidden = "********"
 
