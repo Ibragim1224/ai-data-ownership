@@ -12,7 +12,7 @@ struct DashboardView: View {
 
     init(summary: ScanSummary) {
         self.summary = summary
-        self.data = DashboardData(summary: summary)
+        self.data = DashboardData(report: summary.report)
     }
 
     var body: some View {
@@ -320,8 +320,6 @@ extension FindingKind {
 
 #Preview {
     NavigationStack {
-        DashboardView(summary: ScanSummary(
-            conversationCount: 12, userMessageCount: 140, firstDate: nil, lastDate: nil, findings: []
-        ))
+        DashboardView(summary: ScanSummary(report: ScanReport(conversations: [], findings: [])))
     }
 }

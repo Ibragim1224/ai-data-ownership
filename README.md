@@ -25,13 +25,16 @@ swift test    # run the tests (Swift Testing)
 ### iPhone app
 The SwiftUI app lives in `App/` (needs a Mac with Xcode 16 or newer):
 
-- `App/AIDataOwnership.xcodeproj`: the app (welcome, import guide, file picker, scan, results).
+- `App/AIDataOwnership.xcodeproj`: the app (welcome, import guide, file picker, scan, results,
+  dashboard, recap slides and a numbers-only share card).
 - `App/ExportImportKit`: small package used by the app. It unzips the export on the
-  device (no third-party code) and runs the core scanner. Test it with
+  device (no third-party code), runs the core scanner and builds the core
+  `ScanReport`, plus the dashboard and recap data. Test it with
   `swift test --package-path App/ExportImportKit`.
 
 Open the project in Xcode and run it on an iPhone simulator. No network code,
-no analytics, and nothing from your export is logged.
+no analytics, and nothing from your export is logged. The share card (numbers only)
+leaves the phone only when you tap Share.
 
 CI runs the same two commands on every push and pull request
 (see `.github/workflows/ci.yml`). The macOS job also tests `ExportImportKit` and

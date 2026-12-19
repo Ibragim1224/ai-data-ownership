@@ -16,35 +16,39 @@ public struct ScanFinding: Sendable, Identifiable, Hashable {
     public let date: Date?
 }
 
-/// What the scan screen shows. Recap and dashboard numbers will come from the
-/// core report (issue #8) when it is ready.
+/// What the app shows after a scan.
+///
+/// `report` is the core `ScanReport`: the one source of truth for counts,
+/// months, the score and the top chats. `findings` is the same list sorted
+/// for the results screen (worst first, then newest). Only masked values.
 public struct ScanSummary: Sendable {
-    public let conversationCount: Int
-    public let userMessageCount: Int
-    public let firstDate: Date?
-    public let lastDate: Date?
+    public let report: ScanReport
     public let findings: [ScanFinding]
-    /// How many messages the user wrote per month (key: first moment of the month).
-    public let userMessagesByMonth: [Date: Int]
 
-    public init(
-        conversationCount: Int,
-        userMessageCount: Int,
-        firstDate: Date?,
-        lastDate: Date?,
-        findings: [ScanFinding],
-        userMessagesByMonth: [Date: Int] = [:]
-    ) {
-        self.conversationCount = conversationCount
-        self.userMessageCount = userMessageCount
-        self.firstDate = firstDate
-        self.lastDate = lastDate
-        self.findings = findings
-        self.userMessagesByMonth = userMessagesByMonth
+    public init(report: ScanReport) {
+        self.report = report
+        findings = report.findings.enumerated()
+            .map { index, finding in
+                ScanFinding(
+                    id: index,
+                    kind: finding.kind,
+                    severity: finding.severity,
+                    maskedValue: finding.maskedValue,
+                    conversationId: finding.conversationId,
+                    conversationTitle: finding.conversationTitle,
+                    date: finding.messageDate
+                )
+            }
+            .sorted { ($0.severity, $0.date ?? .distantPast, $1.id) > ($1.severity, $1.date ?? .distantPast, $0.id) }
     }
 
+    public var conversationCount: Int { report.conversationCount }
+    public var userMessageCount: Int { report.userMessageCount }
+    public var firstDate: Date? { report.firstMessageDate }
+    public var lastDate: Date? { report.lastMessageDate }
+
     public func count(_ severity: Severity) -> Int {
-        findings.filter { $0.severity == severity }.count
+        report.findingsBySeverity.first { $0.severity == severity }?.count ?? 0
     }
 }
 
@@ -56,11 +60,11 @@ public struct ScanProgress: Sendable {
 
 /// The detectors the app runs.
 ///
-/// Only detectors already merged into the core are listed. Add new ones here
-/// as they land (cards #5, secrets #6, bank/ID #7).
+/// Uses the core's list of merged detectors (SSN #4, cards #5). Secrets (#6)
+/// and bank/ID (#7) join automatically when they are added to the core.
 public enum DetectorRegistry {
     public static var all: [any Detector] {
-        [SSNDetector()]
+        AIDataOwnershipCore.redDetectors
     }
 }
 
@@ -76,58 +80,35 @@ public enum ScanEngine {
         progress: (ScanProgress) -> Void = { _ in }
     ) throws -> ScanSummary {
         let scanner = Scanner(detectors: detectors)
-        var conversationCount = 0
-        var userMessageCount = 0
-        var firstDate: Date?
-        var lastDate: Date?
-        var findings: [ScanFinding] = []
-        var userMessagesByMonth: [Date: Int] = [:]
+        // The report only needs ids, titles, roles and dates, so each chat is
+        // kept without its message text once it has been scanned.
+        var conversations: [Conversation] = []
+        var findings: [Finding] = []
 
         try ChatGPTExportParser.forEachConversation(contentsOf: url) { conversation in
             try Task.checkCancellation()
-            conversationCount += 1
-
-            var messageDates: [String: Date] = [:]
-            for message in conversation.messages {
-                let date = message.createdAt ?? conversation.createdAt
-                if message.role == .user {
-                    userMessageCount += 1
-                    if let date, let month = calendar.dateInterval(of: .month, for: date)?.start {
-                        userMessagesByMonth[month, default: 0] += 1
-                    }
+            findings.append(contentsOf: scanner.scan([conversation]))
+            conversations.append(Conversation(
+                id: conversation.id,
+                title: conversation.title,
+                createdAt: conversation.createdAt,
+                updatedAt: conversation.updatedAt,
+                messages: conversation.messages.map {
+                    Message(id: $0.id, role: $0.role, text: "", createdAt: $0.createdAt)
                 }
-                if let date {
-                    messageDates[message.id] = date
-                    firstDate = min(firstDate ?? date, date)
-                    lastDate = max(lastDate ?? date, date)
-                }
-            }
-
-            for finding in scanner.scan([conversation]) {
-                findings.append(ScanFinding(
-                    id: findings.count,
-                    kind: finding.kind,
-                    severity: finding.severity,
-                    maskedValue: finding.maskedValue,
-                    conversationId: conversation.id,
-                    conversationTitle: conversation.title,
-                    date: messageDates[finding.messageId] ?? conversation.createdAt
-                ))
-            }
-
-            if conversationCount % 25 == 0 {
-                progress(ScanProgress(conversationsScanned: conversationCount, findingsSoFar: findings.count))
+            ))
+            if conversations.count % 25 == 0 {
+                progress(ScanProgress(conversationsScanned: conversations.count, findingsSoFar: findings.count))
             }
         }
-        progress(ScanProgress(conversationsScanned: conversationCount, findingsSoFar: findings.count))
+        progress(ScanProgress(conversationsScanned: conversations.count, findingsSoFar: findings.count))
 
-        return ScanSummary(
-            conversationCount: conversationCount,
-            userMessageCount: userMessageCount,
-            firstDate: firstDate,
-            lastDate: lastDate,
-            findings: findings.sorted { ($0.severity, $0.date ?? .distantPast) > ($1.severity, $1.date ?? .distantPast) },
-            userMessagesByMonth: userMessagesByMonth
+        let report = ScanReport(
+            conversations: conversations,
+            findings: findings,
+            source: "chatgpt",
+            calendar: calendar
         )
+        return ScanSummary(report: report)
     }
 }
