@@ -5,6 +5,9 @@ import PackageDescription
 
 let package = Package(
     name: "AIDataOwnershipCore",
+    // Minimum Apple versions for the modern FileHandle API used by the ZIP
+    // reader (read(upToCount:), seekToEnd()). Linux is not affected.
+    platforms: [.macOS(.v13), .iOS(.v16)],
     products: [
         .library(name: "AIDataOwnershipCore", targets: ["AIDataOwnershipCore"])
     ],
