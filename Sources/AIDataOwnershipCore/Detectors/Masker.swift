@@ -29,6 +29,29 @@ public enum Masker {
         }
     }
 
+    /// Masks every sensitive value that `detectors` find inside `text` and
+    /// keeps the rest of the text as it is.
+    ///
+    /// Used for chat titles, which can contain private data too, e.g.
+    /// `"my SSN 123-45-6789"` becomes `"my SSN ***-**-6789"`.
+    /// Overlapping matches are resolved the same way as in the `Scanner`.
+    public static func maskSensitiveValues(in text: String, detectors: [any Detector]) -> String {
+        let matches = Scanner.removeOverlaps(detectors.flatMap { $0.detect(in: text) }, in: text)
+        guard !matches.isEmpty else { return text }
+
+        // Build the result from left to right: plain text, mask, plain text, ...
+        // (`removeOverlaps` returns the matches in text order, with no overlaps.)
+        var result = ""
+        var position = text.startIndex
+        for match in matches {
+            result += text[position..<match.range.lowerBound]
+            result += mask(String(text[match.range]), kind: match.kind)
+            position = match.range.upperBound
+        }
+        result += text[position...]
+        return result
+    }
+
     /// Used when we can't safely show any part of the value.
     static let fullyHidden = "********"
 
