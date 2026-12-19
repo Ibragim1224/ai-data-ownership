@@ -57,7 +57,9 @@ public enum AIDataOwnershipCore {
             findings: scanner.scan(conversations),
             source: "chatgpt",
             includesAssistantMessages: includeAssistantMessages,
-            calendar: calendar
+            calendar: calendar,
+            // Mask titles with the same detectors that scanned the messages.
+            titleDetectors: detectors
         )
     }
 }

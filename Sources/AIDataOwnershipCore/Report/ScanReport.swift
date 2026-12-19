@@ -5,12 +5,15 @@ import Foundation
 /// - `Codable`, so the app can cache it on the device.
 /// - Holds **no message text and no full sensitive values**: only counts,
 ///   dates, chat titles, kinds, and masked values (like `***-**-6789`).
+///   Chat titles are masked too (`"my SSN ***-**-6789"`), because a title
+///   can contain the same private data as a message.
 /// - Months are text keys like `"2026-01"` so the cache doesn't depend on
 ///   time zones when it's read back.
 public struct ScanReport: Codable, Sendable, Equatable {
 
     /// Bump this when the format changes, so old caches can be thrown away.
-    public static let currentSchemaVersion = 1
+    /// 2: chat titles are masked (version 1 caches may hold full titles).
+    public static let currentSchemaVersion = 2
     public let schemaVersion: Int
 
     /// Where the data came from, e.g. "chatgpt". Lets us compare Claude or
@@ -141,13 +144,17 @@ extension ScanReport {
     ///     same export always gives the same months; the app can pass
     ///     `.current` to use the phone's time zone.
     ///   - topLimit: how many chats go in `topRedConversations`.
+    ///   - titleDetectors: used to mask sensitive values in chat titles.
+    ///     Defaults to every core red detector, so titles are always masked
+    ///     unless you choose otherwise.
     public init(
         conversations: [Conversation],
         findings: [Finding],
         source: String? = nil,
         includesAssistantMessages: Bool = false,
         calendar: Calendar = ScanReport.utcCalendar,
-        topLimit: Int = 5
+        topLimit: Int = 5,
+        titleDetectors: [any Detector] = AIDataOwnershipCore.redDetectors
     ) {
         schemaVersion = Self.currentSchemaVersion
         self.source = source
@@ -164,10 +171,11 @@ extension ScanReport {
         lastMessageDate = messageDates.max()
 
         // Look up each finding's chat title and message date.
+        // Titles are masked once here, so no full value ever reaches the report.
         var titles: [String: String] = [:]
         var dates: [String: [String: Date]] = [:]   // conversation id -> message id -> date
         for conversation in conversations {
-            titles[conversation.id] = conversation.title
+            titles[conversation.id] = Masker.maskSensitiveValues(in: conversation.title, detectors: titleDetectors)
             for message in conversation.messages {
                 if let date = message.createdAt { dates[conversation.id, default: [:]][message.id] = date }
             }
