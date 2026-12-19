@@ -1,12 +1,13 @@
 import ExportImportKit
 import SwiftUI
 
-/// Screen 4: scan results (placeholder list). Values are always masked.
-/// The recap slides and chart dashboard come later (after core issue #8).
+/// Screen 4: scan results. Values are always masked. Opens the recap
+/// slides and the dashboard.
 struct ResultsView: View {
     @Environment(AppModel.self) private var model
     let summary: ScanSummary
     @State private var confirmDelete = false
+    @State private var showRecap = false
 
     var body: some View {
         List {
@@ -29,12 +30,8 @@ struct ResultsView: View {
             }
 
             Section("Explore") {
-                NavigationLink {
-                    ComingSoonView(
-                        icon: "sparkles.rectangle.stack",
-                        title: "Your AI Recap",
-                        text: "Swipeable story slides with your numbers, like \"You talked to your AI 1,284 times\" and a privacy score."
-                    )
+                Button {
+                    showRecap = true
                 } label: {
                     Label("Your AI Recap", systemImage: "sparkles.rectangle.stack")
                 }
@@ -70,6 +67,9 @@ struct ResultsView: View {
             }
         }
         .navigationTitle("Results")
+        .fullScreenCover(isPresented: $showRecap) {
+            RecapView(recap: RecapData(report: summary.report))
+        }
         .confirmationDialog("Delete all results from this app?", isPresented: $confirmDelete, titleVisibility: .visible) {
             Button("Delete everything", role: .destructive) { model.deleteEverything() }
         } message: {
@@ -130,24 +130,5 @@ private struct FindingRow: View {
             }
         }
         .accessibilityElement(children: .combine)
-    }
-}
-
-/// Placeholder for the recap slides and the chart dashboard.
-struct ComingSoonView: View {
-    let icon: String
-    let title: LocalizedStringKey
-    let text: LocalizedStringKey
-
-    var body: some View {
-        ContentUnavailableView {
-            Label(title, systemImage: icon)
-        } description: {
-            Text(text)
-        } actions: {
-            Text("Coming soon").font(.footnote.bold()).foregroundStyle(.secondary)
-        }
-        .navigationTitle(title)
-        .navigationBarTitleDisplayMode(.inline)
     }
 }
