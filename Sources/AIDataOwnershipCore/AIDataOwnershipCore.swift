@@ -13,10 +13,22 @@ public enum AIDataOwnershipCore {
     /// Version of the core library.
     public static let version = "0.1.0"
 
-    /// Every red-level detector that is part of the core library.
+    /// Every red-level detector in the core library. The scan report and the
+    /// app (`DetectorRegistry`) use this list, so a detector is only active
+    /// once it is added here.
     /// Add new detectors here when they are merged.
     public static var redDetectors: [any Detector] {
-        [SSNDetector(), CreditCardDetector()]
+        [
+            SSNDetector(),            // #4
+            CreditCardDetector(),     // #5
+            APIKeyDetector(),         // #6
+            PrivateKeyDetector(),     // #6
+            PasswordDetector(),       // #6
+            IBANDetector(),           // #7
+            RoutingNumberDetector(),  // #7 (reported as bankAccount)
+            BankAccountDetector(),    // #7
+            PassportDetector(),       // #7
+        ]
     }
 
     /// One call from export to report: parse a ChatGPT `conversations.json`,
