@@ -1,3 +1,4 @@
+import ExportImportKit
 import SwiftUI
 
 /// The iPhone app. Everything runs on the device: no network code,
@@ -5,6 +6,11 @@ import SwiftUI
 @main
 struct AIDataOwnershipApp: App {
     @State private var model = AppModel()
+
+    init() {
+        // Delete unpacked exports left behind if the app was closed mid-scan.
+        ExportZipReader.removeLeftovers()
+    }
 
     var body: some Scene {
         WindowGroup {
