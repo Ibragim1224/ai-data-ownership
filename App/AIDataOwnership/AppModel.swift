@@ -39,7 +39,7 @@ final class AppModel {
             do {
                 let imported = try ExportImporter.importExport(from: url)
                 defer { imported.delete() }
-                let summary = try ScanEngine.scan(conversationsAt: imported.conversationsURL) { progress in
+                let summary = try ScanEngine.scan(conversationsAt: imported.conversationsURLs) { progress in
                     Task { @MainActor in self?.progress = progress }
                 }
                 result = .success(summary)

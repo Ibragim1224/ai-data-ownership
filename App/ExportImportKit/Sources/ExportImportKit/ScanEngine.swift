@@ -71,10 +71,22 @@ public enum DetectorRegistry {
 /// Runs the core parser and detectors over a `conversations.json`.
 public enum ScanEngine {
 
+    /// Scans one `conversations.json`.
+    public static func scan(
+        conversationsAt url: URL,
+        detectors: [any Detector] = DetectorRegistry.all,
+        calendar: Calendar = .current,
+        progress: (ScanProgress) -> Void = { _ in }
+    ) throws -> ScanSummary {
+        try scan(conversationsAt: [url], detectors: detectors, calendar: calendar, progress: progress)
+    }
+
+    /// Scans several conversation files (`conversations-000.json`, ...) as one export.
+    ///
     /// Scans one conversation at a time, so memory stays low for big exports.
     /// Checks for cancellation between conversations.
     public static func scan(
-        conversationsAt url: URL,
+        conversationsAt urls: [URL],
         detectors: [any Detector] = DetectorRegistry.all,
         calendar: Calendar = .current,
         progress: (ScanProgress) -> Void = { _ in }
@@ -85,20 +97,22 @@ public enum ScanEngine {
         var conversations: [Conversation] = []
         var findings: [Finding] = []
 
-        try ChatGPTExportParser.forEachConversation(contentsOf: url) { conversation in
-            try Task.checkCancellation()
-            findings.append(contentsOf: scanner.scan([conversation]))
-            conversations.append(Conversation(
-                id: conversation.id,
-                title: conversation.title,
-                createdAt: conversation.createdAt,
-                updatedAt: conversation.updatedAt,
-                messages: conversation.messages.map {
-                    Message(id: $0.id, role: $0.role, text: "", createdAt: $0.createdAt)
+        for url in urls {
+            try ChatGPTExportParser.forEachConversation(contentsOf: url) { conversation in
+                try Task.checkCancellation()
+                findings.append(contentsOf: scanner.scan([conversation]))
+                conversations.append(Conversation(
+                    id: conversation.id,
+                    title: conversation.title,
+                    createdAt: conversation.createdAt,
+                    updatedAt: conversation.updatedAt,
+                    messages: conversation.messages.map {
+                        Message(id: $0.id, role: $0.role, text: "", createdAt: $0.createdAt)
+                    }
+                ))
+                if conversations.count % 25 == 0 {
+                    progress(ScanProgress(conversationsScanned: conversations.count, findingsSoFar: findings.count))
                 }
-            ))
-            if conversations.count % 25 == 0 {
-                progress(ScanProgress(conversationsScanned: conversations.count, findingsSoFar: findings.count))
             }
         }
         progress(ScanProgress(conversationsScanned: conversations.count, findingsSoFar: findings.count))

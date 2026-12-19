@@ -2,7 +2,7 @@ import Foundation
 
 /// Errors shown to the user when an import fails. Messages never include file contents.
 public enum ImportError: Error, Equatable, Sendable, LocalizedError {
-    /// The ZIP has no `conversations.json` inside.
+    /// The ZIP has no `conversations.json` (or `conversations-000.json`, ...) inside.
     case noConversationsFile
     /// The file is neither a ZIP nor a JSON file.
     case unsupportedFile
@@ -19,6 +19,8 @@ public enum ImportError: Error, Equatable, Sendable, LocalizedError {
             "Please pick the export .zip file (or conversations.json)."
         case .unreadableZip(.tooLarge):
             "This export is too big to open on this device."
+        case .unreadableZip(.compressionRatioTooHigh), .unreadableZip(.tooManyEntries):
+            "This ZIP looks unsafe to open. Please pick the original export file you got by email."
         case .unreadableZip(.encrypted):
             "This ZIP is password protected. Please pick the original export file."
         case .unreadableZip:
@@ -29,12 +31,14 @@ public enum ImportError: Error, Equatable, Sendable, LocalizedError {
     }
 }
 
-/// A `conversations.json` ready to scan, in the app's private temporary folder.
+/// The conversation file(s) ready to scan, in the app's private temporary folder.
 ///
 /// Call `delete()` when done (the scan does it for you). The copy never leaves
 /// the device and is not backed up.
 public struct ImportedExport: Sendable {
-    public let conversationsURL: URL
+    /// One file for most exports; newer exports split the chats into
+    /// `conversations-000.json`, `conversations-001.json`, ... (in that order).
+    public let conversationsURLs: [URL]
     let workFolder: URL
 
     public func delete() {
@@ -42,14 +46,18 @@ public struct ImportedExport: Sendable {
     }
 }
 
-/// Turns the file the user picked (ZIP or JSON) into a local `conversations.json`.
+/// Turns the file the user picked (ZIP or JSON) into local conversation file(s).
+///
+/// ZIPs are read by the core `ExportZipReader` (the one ZIP reader of the
+/// project, tested on Linux and macOS), with its size, zip-bomb and path checks.
 public enum ExportImporter {
 
     /// Copies or unzips `pickedURL` into a fresh private temporary folder.
     ///
     /// `pickedURL` may be a security-scoped URL from the file picker; access is
-    /// started and stopped here.
-    public static func importExport(from pickedURL: URL, tempRoot: URL = FileManager.default.temporaryDirectory) throws -> ImportedExport {
+    /// started and stopped here. The default `tempRoot` is cleared at app
+    /// launch by `ExportZipReader.removeLeftovers()`.
+    public static func importExport(from pickedURL: URL, tempRoot: URL = ExportZipReader.defaultTempDirectory) throws -> ImportedExport {
         let scoped = pickedURL.startAccessingSecurityScopedResource()
         defer { if scoped { pickedURL.stopAccessingSecurityScopedResource() } }
 
@@ -59,20 +67,22 @@ public enum ExportImporter {
 
         let workFolder = tempRoot.appendingPathComponent("import-\(UUID().uuidString)", isDirectory: true)
         try FileManager.default.createDirectory(at: workFolder, withIntermediateDirectories: true)
-        let destination = workFolder.appendingPathComponent("conversations.json")
+        let conversationsURLs: [URL]
 
         do {
             switch try fileKind(of: pickedURL) {
             case .zip:
                 do {
-                    try ZipExtractor.extract(fileNamed: "conversations.json", from: pickedURL, to: destination)
+                    conversationsURLs = try ExportZipReader.extractConversationFiles(from: pickedURL, to: workFolder)
                 } catch ZipError.entryNotFound {
                     throw ImportError.noConversationsFile
                 } catch let error as ZipError {
                     throw ImportError.unreadableZip(error)
                 }
             case .json:
+                let destination = workFolder.appendingPathComponent("\(UUID().uuidString).json")
                 try FileManager.default.copyItem(at: pickedURL, to: destination)
+                conversationsURLs = [destination]
             case .other:
                 throw ImportError.unsupportedFile
             }
@@ -88,10 +98,12 @@ public enum ExportImporter {
         var mutableFolder = workFolder
         try? mutableFolder.setResourceValues(values)
         #if os(iOS)
-        try? FileManager.default.setAttributes([.protectionKey: FileProtectionType.complete], ofItemAtPath: destination.path)
+        for url in conversationsURLs {
+            try? FileManager.default.setAttributes([.protectionKey: FileProtectionType.complete], ofItemAtPath: url.path)
+        }
         #endif
 
-        return ImportedExport(conversationsURL: destination, workFolder: workFolder)
+        return ImportedExport(conversationsURLs: conversationsURLs, workFolder: workFolder)
     }
 
     enum FileKind { case zip, json, other }
