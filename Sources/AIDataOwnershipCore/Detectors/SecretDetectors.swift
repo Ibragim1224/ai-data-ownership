@@ -61,15 +61,28 @@ private extension String {
 
 // MARK: - Private keys
 
-/// Finds private key blocks like `-----BEGIN RSA PRIVATE KEY-----`.
+/// Finds private key blocks like `-----BEGIN RSA PRIVATE KEY-----` and
+/// PGP blocks like `-----BEGIN PGP PRIVATE KEY BLOCK-----`.
 ///
 /// If the matching `-----END … PRIVATE KEY-----` line is there, the whole
 /// block is reported. If the paste was cut off, just the BEGIN line is.
 public struct PrivateKeyDetector: Detector {
     public init() {}
 
+    /// Longest key body we look through for the END line. A 4096-bit PGP
+    /// secret key is about 7,000 characters, so this leaves plenty of room.
+    static let maxBodyLength = 20_000
+
+    // The body may only contain characters that appear in real key blocks:
+    // base64 (A-Z a-z 0-9 + / =), whitespace, and the few symbols used in
+    // header lines like "Proc-Type: 4,ENCRYPTED" or "Version: GnuPG v2".
+    // Together with the length limit this keeps the search fast: with many
+    // BEGIN lines and no END line, each BEGIN looks ahead at most
+    // `maxBodyLength` characters instead of to the end of the whole text.
+    // Group 1 = key type ("RSA ", "PGP ", ...), group 2 = " BLOCK" or "".
     private static let pattern = try! NSRegularExpression(
-        pattern: #"-----BEGIN ((?:[A-Z0-9]+ )*)PRIVATE KEY-----(?:[\s\S]*?-----END \1PRIVATE KEY-----)?"#
+        pattern: #"-----BEGIN ((?:[A-Z0-9]+ )*)PRIVATE KEY((?: BLOCK)?)-----"#
+            + #"(?:[A-Za-z0-9+/=\s:,.()\-]{0,\#(maxBodyLength)}?-----END \1PRIVATE KEY\2-----)?"#
     )
 
     public func detect(in text: String) -> [DetectedMatch] {
@@ -85,6 +98,9 @@ public struct PrivateKeyDetector: Detector {
 /// Rules:
 /// - A password word (password, passwd, pwd, pass, passcode; any case),
 ///   then `:`, `=`, or the word "is", then a value with no spaces.
+///   The word may follow `_` or a digit (`DB_PASSWORD=`, `user_password:`)
+///   but not a letter (so "compass: north" is ignored).
+/// - The value must be on the same line: "Password:\nThanks" is not a match.
 /// - The value must be at least 6 characters (after removing quotes and
 ///   ending punctuation like `.` or `,`).
 /// - After "is", the value must also contain a digit, a symbol, or a capital
@@ -96,8 +112,10 @@ public struct PrivateKeyDetector: Detector {
 public struct PasswordDetector: Detector {
     public init() {}
 
+    // `(?<![A-Za-z])` instead of `\b`: `\b` fails after "_" (DB_PASSWORD).
+    // `[ \t]*` instead of `\s*`: never jump to the next line for the value.
     private static let pattern = try! NSRegularExpression(
-        pattern: #"\b(passcode|password|passwd|pwd|pass)\b\s*(:|=|\bis\b)\s*(\S+)"#,
+        pattern: #"(?<![A-Za-z])(passcode|password|passwd|pwd|pass)\b[ \t]*(:|=|\bis\b)[ \t]*(\S+)"#,
         options: [.caseInsensitive]
     )
 
@@ -120,6 +138,12 @@ public struct PasswordDetector: Detector {
             let value = text[lower..<upper]
 
             guard value.count >= 6, !Self.isPlaceholder(value) else { return nil }
+            // After "is" we use a stricter rule on purpose: people write
+            // things like "my password is sunshine" but also "the password is
+            // incorrect" or "the password is required". We cannot tell those
+            // apart, so an all-lowercase word after "is" is NOT reported.
+            // This misses some weak real passwords, but avoids many false
+            // alarms. With ":" or "=" any value of 6+ characters counts.
             if usesIs, !Self.looksLikeASecret(value) { return nil }
             return DetectedMatch(kind: .password, range: lower..<upper)
         }

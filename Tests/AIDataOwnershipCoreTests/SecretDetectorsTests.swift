@@ -1,3 +1,4 @@
+import Foundation
 import Testing
 @testable import AIDataOwnershipCore
 
@@ -96,6 +97,57 @@ struct PrivateKeyDetectorTests {
         #expect(found(detector, in: text).isEmpty)
     }
 
+    @Test func findsPGPPrivateKeyBlock() {
+        let block = "\(Self.begin) PGP PRIVATE KEY BLOCK-----\nVersion: FakePG v2.0\n\nFAKEFAKE+/NOTREAL\n=FAKE\n\(Self.end) PGP PRIVATE KEY BLOCK-----"
+        #expect(found(detector, in: "my pgp key:\n\(block)\nbye") == [block])
+    }
+
+    @Test func findsPGPHeaderWhenCutOff() {
+        let text = "\(Self.begin) PGP PRIVATE KEY BLOCK-----\nFAKE (rest not pasted)"
+        #expect(found(detector, in: text) == ["\(Self.begin) PGP PRIVATE KEY BLOCK-----"])
+    }
+
+    @Test func findsEncryptedPEMWithHeaderLines() {
+        let block = "\(Self.begin) RSA PRIVATE KEY-----\nProc-Type: 4,ENCRYPTED\nDEK-Info: AES-128-CBC,FAKE00\n\nFAKEFAKE\n\(Self.end) RSA PRIVATE KEY-----"
+        #expect(found(detector, in: block) == [block])
+    }
+
+    @Test func endLineMustMatchBeginType() {
+        // A PGP BEGIN with a plain END is not one block: just the header is reported.
+        let text = "\(Self.begin) PGP PRIVATE KEY BLOCK-----\nFAKE\n\(Self.end) PGP PRIVATE KEY-----"
+        #expect(found(detector, in: text) == ["\(Self.begin) PGP PRIVATE KEY BLOCK-----"])
+    }
+
+    /// Many BEGIN lines and no END line: the old lazy `[\s\S]*?` search was
+    /// quadratic here (each BEGIN scanned to the end of the text).
+    private func manyHeaders(_ count: Int) -> String {
+        String(repeating: "\(Self.begin) RSA PRIVATE KEY-----\nFAKEFAKEFAKEFAKE\n", count: count)
+    }
+
+    /// Fastest of a few runs, in seconds (filters out pauses on busy CI machines).
+    private func bestTime(_ text: String, runs: Int = 3) -> Double {
+        (0..<runs).map { _ in
+            let start = Date()
+            _ = detector.detect(in: text)
+            return Date().timeIntervalSince(start)
+        }.min() ?? 0
+    }
+
+    @Test func manyHeadersWithoutEndAreFast() {
+        let text = manyHeaders(2_000)   // about 100,000 characters
+        let seconds = bestTime(text)
+        #expect(seconds < 5, "took \(seconds) s for 2,000 BEGIN lines")
+        #expect(detector.detect(in: text).count == 2_000) // each header reported once
+    }
+
+    @Test func runTimeGrowsLinearly() {
+        // 10x more headers should take about 10x longer; quadratic code
+        // would take ~100x. Allow up to 30x for noise.
+        let small = max(bestTime(manyHeaders(500)), 0.002)
+        let large = bestTime(manyHeaders(5_000))
+        #expect(large < small * 30, "500 headers: \(small) s, 5,000 headers: \(large) s")
+    }
+
     @Test func isFullyMasked() {
         let block = "\(Self.begin) PRIVATE KEY-----\nFAKE\n\(Self.end) PRIVATE KEY-----"
         let findings = scan(block, with: detector)
@@ -122,6 +174,10 @@ struct PasswordDetectorTests {
         ("password: \"Fake!Pass\", thanks", "Fake!Pass"),       // quotes and comma removed
         ("my password is Tr0ub4dor.", "Tr0ub4dor"),             // full stop removed
         ("password: Password123!", "Password123!"),             // weak but real-looking
+        ("DB_PASSWORD=fakedbvalue", "fakedbvalue"),             // "_" before the word
+        ("user_password: fakeuser1", "fakeuser1"),              // "_" before the word
+        ("export API_PASS=fakeapi99", "fakeapi99"),             // "_" before "pass"
+        ("password:\tfaketab1", "faketab1"),                     // tab is fine
     ])
     func findsPassword(text: String, expected: String) {
         #expect(found(detector, in: text) == [expected])
@@ -129,14 +185,18 @@ struct PasswordDetectorTests {
 
     @Test(arguments: [
         "password: <password>",          // placeholder
-        "password=****",                 // placeholder
+        "password=********",             // placeholder (8 stars, long enough to reach the check)
         "password: xxxxxxxx",            // placeholder
         "password=your_password",        // placeholder
         "password: changeme",            // placeholder
         "password=password",             // placeholder
         "password: example123",          // placeholder
         "password=${DB_PASSWORD}",       // template variable
-        "password: {pw}",                // template
+        "password: {password12}",        // template (long enough to reach the check)
+        "Password:\nThanks for the help", // value must be on the same line
+        "password =\nfakevalue1",         // value must be on the same line
+        "my password is\nFakePass1",      // value must be on the same line
+        "my password is sunshine",       // lowercase word after "is" (see code comment)
         "password: abc",                 // too short
         "the password is incorrect",     // English, not a password
         "the password is required",      // English, not a password
