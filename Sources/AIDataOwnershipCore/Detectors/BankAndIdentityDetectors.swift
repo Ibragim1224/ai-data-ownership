@@ -9,10 +9,15 @@ import Foundation
 // don't need one.
 
 /// Looks for a context word within `window` characters before or after `range`.
+///
+/// Only the small piece of text around the candidate is copied and searched.
+/// (Passing the whole text converted all of it again for every candidate,
+/// which made long messages slow: length × number of candidates.)
 private func hasContextWord(_ pattern: NSRegularExpression, near range: NSRange, in text: NSString, window: Int) -> Bool {
     let start = max(0, range.location - window)
     let end = min(text.length, range.location + range.length + window)
-    return pattern.firstMatch(in: text as String, range: NSRange(location: start, length: end - start)) != nil
+    let piece = text.substring(with: NSRange(location: start, length: end - start))
+    return pattern.firstMatch(in: piece, range: NSRange(location: 0, length: (piece as NSString).length)) != nil
 }
 
 /// All matches of `pattern` in `text`, as NSRanges.
@@ -37,35 +42,57 @@ public struct IBANDetector: Detector {
     public init() {}
 
     // Candidate: CC + 2 digits + 11-30 more capitals/digits, single spaces allowed.
+    // The whole candidate sits inside a lookahead `(?=( … ))`, so each match
+    // is zero-width and only marks a possible START; group 1 holds the
+    // longest candidate from there. Because the matches don't use up any
+    // text, candidates may overlap: an IBAN that follows another one (or
+    // follows a candidate that failed the checks) still gets its own match.
     private static let pattern = try! NSRegularExpression(
-        pattern: #"(?<![A-Za-z0-9])[A-Z]{2}[0-9]{2}(?: ?[A-Z0-9]){11,30}(?![A-Za-z0-9])"#
+        pattern: #"(?<![A-Za-z0-9])(?=([A-Z]{2}[0-9]{2}(?: ?[A-Z0-9]){11,30})(?![A-Za-z0-9]))"#
     )
 
     public func detect(in text: String) -> [DetectedMatch] {
         let nsText = text as NSString
-        return matchRanges(Self.pattern, in: text).compactMap { candidate in
-            // The candidate may run on into a following word in capitals
-            // ("… 0130 00 OK"), so cut it at the country's official length.
-            // The candidate is plain ASCII (A-Z, 0-9, space), so 1 character = 1 UTF-16 unit.
-            let chars = Array(nsText.substring(with: candidate))
-            let country = String(chars.prefix(2))
-            guard let length = Self.lengths[country] else { return nil }
+        var results: [DetectedMatch] = []
+        var nextFree = 0   // UTF-16 offset where the last accepted IBAN ended
 
-            // Take characters until we have `length` letters/digits (spaces don't count).
-            var compact = ""
-            var end = 0
-            for char in chars where compact.count < length {
-                if char != " " { compact.append(char) }
-                end += 1
-            }
-            // Must have the full length, and must end at a group boundary
-            // (end of candidate or a space), not in the middle of a group.
-            guard compact.count == length, end == chars.count || chars[end] == " ",
-                  Self.passesMod97(compact) else { return nil }
-
-            let nsRange = NSRange(location: candidate.location, length: end)
-            return Range(nsRange, in: text).map { DetectedMatch(kind: .iban, range: $0) }
+        for match in Self.pattern.matches(in: text, range: NSRange(location: 0, length: nsText.length)) {
+            let candidate = match.range(at: 1)
+            // Skip starts inside an IBAN we already accepted. If a candidate
+            // fails, nothing is skipped, so the next start is tried as well.
+            guard candidate.location >= nextFree,
+                  let length = Self.acceptedLength(nsText.substring(with: candidate)),
+                  let range = Range(NSRange(location: candidate.location, length: length), in: text)
+            else { continue }
+            results.append(DetectedMatch(kind: .iban, range: range))
+            nextFree = candidate.location + length
         }
+        return results
+    }
+
+    /// How many characters at the start of `candidate` form a valid IBAN,
+    /// or nil if they don't.
+    ///
+    /// The candidate may run on into a following word in capitals
+    /// ("… 0130 00 OK") or a second IBAN, so it is cut at the country's
+    /// official length. The candidate is plain ASCII (A-Z, 0-9, space), so
+    /// 1 character = 1 UTF-16 unit.
+    static func acceptedLength(_ candidate: String) -> Int? {
+        let chars = Array(candidate)
+        guard let length = lengths[String(chars.prefix(2))] else { return nil }
+
+        // Take characters until we have `length` letters/digits (spaces don't count).
+        var compact = ""
+        var end = 0
+        for char in chars where compact.count < length {
+            if char != " " { compact.append(char) }
+            end += 1
+        }
+        // Must have the full length, and must end at a group boundary
+        // (end of candidate or a space), not in the middle of a group.
+        guard compact.count == length, end == chars.count || chars[end] == " ",
+              passesMod97(compact) else { return nil }
+        return end
     }
 
     /// ISO 13616 / ISO 7064 mod-97-10 check on a compact IBAN (no spaces).
@@ -113,7 +140,8 @@ public struct RoutingNumberDetector: Detector {
     public init(contextWindow: Int = 40) { self.contextWindow = contextWindow }
 
     private static let pattern = try! NSRegularExpression(pattern: #"(?<![0-9])(?<![0-9]-)[0-9]{9}(?![0-9])(?!-[0-9])"#)
-    private static let context = try! NSRegularExpression(pattern: #"\b(routing|aba|rtn)\b"#, options: [.caseInsensitive])
+    // Not private: BankAccountDetector uses it too (see there).
+    static let context = try! NSRegularExpression(pattern: #"\b(routing|aba|rtn)\b"#, options: [.caseInsensitive])
 
     public func detect(in text: String) -> [DetectedMatch] {
         let nsText = text as NSString
@@ -150,9 +178,19 @@ public struct BankAccountDetector: Detector {
     public func detect(in text: String) -> [DetectedMatch] {
         let nsText = text as NSString
         return matchRanges(Self.pattern, in: text).compactMap { range in
-            guard hasContextWord(Self.context, near: range, in: nsText, window: contextWindow) else { return nil }
+            guard hasContextWord(Self.context, near: range, in: nsText, window: contextWindow),
+                  !isRoutingNumber(range, in: nsText) else { return nil }
             return Range(range, in: text).map { DetectedMatch(kind: .bankAccount, range: $0) }
         }
+    }
+
+    /// True for a valid 9-digit routing number with "routing"/"ABA"/"RTN"
+    /// nearby. `RoutingNumberDetector` already reports those, so skipping
+    /// them here avoids a duplicate finding for "routing 021000021, checking …".
+    private func isRoutingNumber(_ range: NSRange, in text: NSString) -> Bool {
+        range.length == 9
+            && RoutingNumberDetector.passesABAChecksum(text.substring(with: range))
+            && hasContextWord(RoutingNumberDetector.context, near: range, in: text, window: contextWindow)
     }
 }
 

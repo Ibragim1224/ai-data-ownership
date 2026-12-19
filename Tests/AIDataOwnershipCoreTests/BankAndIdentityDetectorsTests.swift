@@ -1,3 +1,4 @@
+import Foundation
 import Testing
 @testable import AIDataOwnershipCore
 
@@ -7,6 +8,21 @@ import Testing
 
 private func found(_ detector: some Detector, in text: String) -> [String] {
     detector.detect(in: text).map { String(text[$0.range]) }
+}
+
+/// Fastest of a few runs, in seconds. Taking the minimum filters out
+/// one-off pauses on busy CI machines (macOS CI is slow).
+private func bestTime(_ detector: some Detector, on text: String, runs: Int = 3) -> Double {
+    (0..<runs).map { _ in
+        let start = Date()
+        _ = detector.detect(in: text)
+        return Date().timeIntervalSince(start)
+    }.min() ?? 0
+}
+
+/// `count` copies of `piece`, separated by spaces: a long fake message.
+private func repeated(_ piece: String, _ count: Int) -> String {
+    Array(repeating: piece, count: count).joined(separator: " ")
 }
 
 private func scan(_ text: String, with detector: some Detector) -> [Finding] {
@@ -38,6 +54,27 @@ struct IBANDetectorTests {
     @Test func stopsAtTheOfficialLength() {
         // Capital word right after the IBAN must not be swallowed.
         #expect(found(detector, in: "IBAN DE89 3704 0044 0532 0130 00 OK") == ["DE89 3704 0044 0532 0130 00"])
+    }
+
+    @Test(arguments: [
+        ("NL91ABNA0417164300 GB82 WEST 1234 5698 7654 32",
+         ["NL91ABNA0417164300", "GB82 WEST 1234 5698 7654 32"]),        // two in a row
+        ("DE89370400440532013000 BE68539007547034",
+         ["DE89370400440532013000", "BE68539007547034"]),                // two compact
+        ("NL92ABNA0417164300 GB82 WEST 1234 5698 7654 32",
+         ["GB82 WEST 1234 5698 7654 32"]),                               // first fails mod-97
+        ("DE89 3704 0044 0532 0130 00 NL91ABNA0417164300 BE68539007547034",
+         ["DE89 3704 0044 0532 0130 00", "NL91ABNA0417164300", "BE68539007547034"]), // three
+    ])
+    func findsEveryIBANInARow(text: String, expected: [String]) {
+        #expect(found(detector, in: text) == expected)
+    }
+
+    @Test func longTextIsFastAndFindsEveryIBAN() {
+        let text = repeated("IBAN DE89 3704 0044 0532 0130 00 or NL91ABNA0417164300.", 2_000) // ~110,000 chars
+        let seconds = bestTime(detector, on: text)
+        #expect(seconds < 5, "took \(seconds) s")
+        #expect(detector.detect(in: text).count == 4_000)
     }
 
     @Test(arguments: [
@@ -101,6 +138,16 @@ struct RoutingNumberDetectorTests {
         #expect(!RoutingNumberDetector.passesABAChecksum("123456789"))
     }
 
+    @Test func runTimeGrowsLinearly() {
+        // Before the fix every candidate copied the WHOLE text to look for a
+        // context word, so 10x more numbers took ~100x longer. Now it should be
+        // ~10x; allow up to 30x for noise. Valid routing numbers, no context
+        // word: every number reaches the context check.
+        let small = max(bestTime(detector, on: repeated("021000021", 2_000)), 0.002)
+        let large = bestTime(detector, on: repeated("021000021", 20_000))
+        #expect(large < small * 30, "2,000 numbers: \(small) s, 20,000 numbers: \(large) s")
+    }
+
     @Test func isMaskedAsBankDetails() {
         let findings = scan("routing 021000021", with: detector)
         #expect(findings.map(\.maskedValue) == ["****0021"])
@@ -138,6 +185,30 @@ struct BankAccountDetectorTests {
         #expect(found(detector, in: text).isEmpty)
     }
 
+    @Test func skipsRoutingNumberNextToRoutingWord() {
+        // The routing number is RoutingNumberDetector's job; only the account is reported here.
+        #expect(found(detector, in: "routing 021000021, checking account 12345678") == ["12345678"])
+        // A 9-digit number that is not ABA-valid is still an account number.
+        #expect(found(detector, in: "routing 021000021, checking account 123456789") == ["123456789"])
+        // An ABA-valid number with no routing word nearby is still an account number.
+        #expect(found(detector, in: "checking account 021000021") == ["021000021"])
+    }
+
+    @Test func routingAndAccountTogetherGiveOneFindingPerNumber() {
+        let text = "routing number 021000021 for my checking account 12345678"
+        let message = Message(id: "m1", role: .user, text: text, createdAt: nil)
+        let conversation = Conversation(id: "c1", title: "Fake", createdAt: nil, updatedAt: nil, messages: [message])
+        let findings = Scanner(detectors: [RoutingNumberDetector(), BankAccountDetector()]).scan([conversation])
+        #expect(findings.map { String(text[$0.range]) } == ["021000021", "12345678"])
+    }
+
+    @Test func longTextIsFast() {
+        let text = repeated("checking account 12345678.", 5_000) // ~135,000 chars, 5,000 candidates
+        let seconds = bestTime(detector, on: text)
+        #expect(seconds < 5, "took \(seconds) s")
+        #expect(detector.detect(in: text).count == 5_000)
+    }
+
     @Test func isMasked() {
         #expect(scan("account number 000123456789", with: detector).map(\.maskedValue) == ["****6789"])
         // Short account numbers are fully hidden (showing 4 of 6 digits is too much).
@@ -171,6 +242,13 @@ struct PassportDetectorTests {
     ])
     func ignoresNonPassport(text: String) {
         #expect(found(detector, in: text).isEmpty)
+    }
+
+    @Test func longTextIsFast() {
+        let text = repeated("passport A12345678.", 5_000) // ~100,000 chars
+        let seconds = bestTime(detector, on: text)
+        #expect(seconds < 5, "took \(seconds) s")
+        #expect(detector.detect(in: text).count == 5_000)
     }
 
     @Test func isMasked() {
