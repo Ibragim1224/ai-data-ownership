@@ -275,3 +275,57 @@ struct DetectorRegistryTests {
         #expect(names(DetectorRegistry.all) == names(Masker.titleBaselineDetectors))
     }
 }
+
+@Suite("Scan progress")
+struct ScanProgressTests {
+    @Test func countsTopLevelEntriesOnly() {
+        func count(_ json: String) -> Int { ConversationCounter.count(in: Data(json.utf8)) }
+        #expect(count("[]") == 0)
+        #expect(count("  [ ]  ") == 0)
+        #expect(count(#"[{"a":1}]"#) == 1)
+        #expect(count(#"[{"a":[1,2,{"b":3}]},{"c":"x"},{}]"#) == 3)
+        // Brackets, commas and escaped quotes inside strings don't count.
+        #expect(count(#"[{"t":"a, b ] } [ {"}, {"t":"say \"hi\", ok"}]"#) == 2)
+        #expect(count(#"{"not":"an array"}"#) == 0)
+    }
+
+    @Test func percentGoesFrom0To100AndNeverDown() throws {
+        // 500 fake conversations, no real data.
+        let chats = (0..<500).map { i in
+            #"{"id":"c\#(i)","title":"Fake \#(i)","create_time":1709251200,"current_node":"m","mapping":{"root":{"id":"root","message":null,"parent":null,"children":["m"]},"m":{"id":"m","message":{"id":"m","author":{"role":"user"},"create_time":1709251200,"content":{"content_type":"text","parts":["fake text, with [brackets] and \"quotes\""]}},"parent":"root","children":[]}}}"#
+        }
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent("progress-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let file = folder.appendingPathComponent("conversations.json")
+        try Data(("[" + chats.joined(separator: ",") + "]").utf8).write(to: file)
+
+        var updates: [ScanProgress] = []
+        let summary = try ScanEngine.scan(conversationsAt: file) { updates.append($0) }
+
+        #expect(summary.conversationCount == 500)
+        #expect(updates.first?.fraction == 0)
+        #expect(updates.last?.fraction == 1)
+        #expect(updates.last?.percent == 100)
+        #expect(updates.last?.conversationsScanned == 500)
+        #expect(updates.allSatisfy { (0...1).contains($0.fraction) && $0.totalConversations == 500 })
+        // Strictly increasing percent: monotonic and throttled (at most 101 updates).
+        let percents = updates.map(\.percent)
+        #expect(zip(percents, percents.dropFirst()).allSatisfy { $0 < $1 })
+        #expect(updates.count <= 101)
+        #expect(updates.count > 50)
+        // Only the final update reaches 100%.
+        #expect(updates.dropLast().allSatisfy { $0.fraction < 1 })
+    }
+
+    @Test func emptyExportStillEndsAt100() throws {
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent("progress-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let file = folder.appendingPathComponent("conversations.json")
+        try Data("[]".utf8).write(to: file)
+        var updates: [ScanProgress] = []
+        _ = try ScanEngine.scan(conversationsAt: file) { updates.append($0) }
+        #expect(updates.map(\.fraction) == [0, 1])
+    }
+}

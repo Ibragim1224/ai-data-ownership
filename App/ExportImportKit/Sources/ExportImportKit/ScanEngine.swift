@@ -53,9 +53,23 @@ public struct ScanSummary: Sendable {
 }
 
 /// Progress while scanning (the total isn't known until the end, the file is streamed).
-public struct ScanProgress: Sendable {
+public struct ScanProgress: Sendable, Equatable {
     public let conversationsScanned: Int
     public let findingsSoFar: Int
+    /// All conversations in the export (counted quickly before the scan).
+    public let totalConversations: Int
+    /// 0...1 for the progress bar. Never goes down, and is 1 when the scan ends.
+    public let fraction: Double
+
+    public init(conversationsScanned: Int, findingsSoFar: Int, totalConversations: Int, fraction: Double) {
+        self.conversationsScanned = conversationsScanned
+        self.findingsSoFar = findingsSoFar
+        self.totalConversations = totalConversations
+        self.fraction = fraction
+    }
+
+    /// Whole percent, 0...100.
+    public var percent: Int { Int((fraction * 100).rounded(.down)) }
 }
 
 /// The detectors the app runs.
@@ -98,6 +112,11 @@ public enum ScanEngine {
         var conversations: [Conversation] = []
         var findings: [Finding] = []
 
+        // Quick count first, so the bar can show a real percentage.
+        let total = urls.reduce(0) { $0 + ConversationCounter.count(contentsOf: $1) }
+        var tracker = ProgressTracker(total: total)
+        progress(tracker.start())
+
         for url in urls {
             try ChatGPTExportParser.forEachConversation(contentsOf: url) { conversation in
                 try Task.checkCancellation()
@@ -111,12 +130,11 @@ public enum ScanEngine {
                         Message(id: $0.id, role: $0.role, text: "", createdAt: $0.createdAt)
                     }
                 ))
-                if conversations.count % 25 == 0 {
-                    progress(ScanProgress(conversationsScanned: conversations.count, findingsSoFar: findings.count))
+                if let update = tracker.advance(scanned: conversations.count, findings: findings.count) {
+                    progress(update)
                 }
             }
         }
-        progress(ScanProgress(conversationsScanned: conversations.count, findingsSoFar: findings.count))
 
         let report = ScanReport(
             conversations: conversations,
@@ -127,6 +145,42 @@ public enum ScanEngine {
             // (the core always adds its own title baseline on top).
             titleDetectors: detectors
         )
+        // 100% only once the report is built too.
+        progress(tracker.finish(scanned: conversations.count, findings: findings.count))
         return ScanSummary(report: report)
+    }
+}
+
+/// Turns "N of total conversations scanned" into progress updates.
+///
+/// Throttled: an update is sent only when the whole percent goes up, so a
+/// huge export sends at most about 100 updates and the scan isn't slowed by
+/// the UI. The fraction never goes down, stays below 1 until the end, and
+/// `finish` always sends exactly 1.
+struct ProgressTracker {
+    let total: Int
+    private var lastPercent = -1
+
+    init(total: Int) { self.total = total }
+
+    mutating func start() -> ScanProgress {
+        lastPercent = 0
+        return ScanProgress(conversationsScanned: 0, findingsSoFar: 0, totalConversations: total, fraction: 0)
+    }
+
+    mutating func advance(scanned: Int, findings: Int) -> ScanProgress? {
+        guard total > 0 else { return nil }
+        // Cap at 99% until the end: the count is only an estimate, and the
+        // report still has to be built.
+        let fraction = min(Double(scanned) / Double(total), 0.99)
+        let percent = Int((fraction * 100).rounded(.down))
+        guard percent > lastPercent else { return nil }
+        lastPercent = percent
+        return ScanProgress(conversationsScanned: scanned, findingsSoFar: findings, totalConversations: total, fraction: fraction)
+    }
+
+    mutating func finish(scanned: Int, findings: Int) -> ScanProgress {
+        lastPercent = 100
+        return ScanProgress(conversationsScanned: scanned, findingsSoFar: findings, totalConversations: max(total, scanned), fraction: 1)
     }
 }
