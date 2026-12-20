@@ -502,12 +502,18 @@ private struct NextStepsSlide: View {
                 }
                 .reveal(isActive, offset + 1)
             }
+            if recap.kindsToFix.count > 3 {
+                let more = recap.kindsToFix.count - 3
+                Label("And \(more) more \(more == 1 ? "type" : "types"). The Dashboard has a step for each.", systemImage: "plus.circle")
+                    .font(.subheadline.weight(.semibold))
+                    .reveal(isActive, 4)
+            }
             VStack(alignment: .leading, spacing: 4) {
                 Label("Delete a chat", systemImage: "trash").font(.headline)
                 Text("Open it in your AI app, tap the chat's menu, then Delete. Then delete the export file from Files.")
                     .font(.subheadline).foregroundStyle(.white.opacity(0.9))
             }
-            .reveal(isActive, min(recap.kindsToFix.count, 3) + 1)
+            .reveal(isActive, min(recap.kindsToFix.count, 3) + 2)
         }
         .padding(18)
         .background(.white.opacity(0.14), in: .rect(cornerRadius: 20))

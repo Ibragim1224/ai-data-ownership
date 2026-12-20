@@ -25,6 +25,8 @@ final class AppModel {
 
     private(set) var screen: Screen = .importGuide
     private(set) var progress: ScanProgress?
+    /// The optional "check your email" reminder.
+    let reminder = ExportReminder()
     private var scanTask: Task<Void, Never>?
 
     /// Unzips (if needed) and scans the picked file in the background.
@@ -58,6 +60,7 @@ final class AppModel {
 
     /// "Delete everything": forget all results. Nothing else is stored.
     func deleteEverything() {
+        reminder.cancel()
         scanTask?.cancel()
         scanTask = nil
         progress = nil
@@ -69,6 +72,8 @@ final class AppModel {
         guard case .scanning = screen else { return }
         switch result {
         case .success(let summary):
+            // The export is here, so the email reminder isn't needed any more.
+            reminder.cancel()
             screen = .results(summary)
         case .failure(is CancellationError):
             screen = .importGuide

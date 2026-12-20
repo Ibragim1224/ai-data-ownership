@@ -20,6 +20,7 @@ struct AIDataOwnershipApp: App {
                 .onOpenURL { url in
                     if url.isFileURL { model.startScan(of: url) }
                 }
+                .task { await model.reminder.refresh() }
         }
     }
 }
