@@ -54,17 +54,30 @@ public enum Masker {
 
     /// Masks a chat title.
     ///
-    /// Always uses `titleBaselineDetectors` (any valid SSN-shaped number,
-    /// with or without a context word, plus card numbers) together with the
-    /// `detectors` you pass. So title masking can't be switched off: even an
-    /// empty `detectors` list still masks SSNs and cards.
+    /// Always uses `titleBaselineDetectors` (every detector in
+    /// `AIDataOwnershipCore.redDetectors`; SSNs without a context word)
+    /// together with the `detectors` you pass. So title masking can't be
+    /// switched off: even an empty `detectors` list still masks SSNs, cards,
+    /// secrets, IBANs, routing/account numbers and passport numbers.
     public static func maskTitle(_ title: String, detectors: [any Detector]) -> String {
         maskSensitiveValues(in: title, detectors: titleBaselineDetectors + detectors)
     }
 
     /// The detectors every chat title is masked with, no matter what is passed in.
+    ///
+    /// Built from `AIDataOwnershipCore.redDetectors` (the same list the app's
+    /// `DetectorRegistry` uses), so a newly merged detector masks titles too
+    /// and the two lists can't drift apart.
+    ///
+    /// One rule is relaxed for titles: titles are short, so an SSN-shaped
+    /// number is masked even without a context word like "SSN". The routing,
+    /// account and passport detectors keep their context words ("routing",
+    /// "account number", "passport"): without them every 9-digit number in a
+    /// title would be hidden. Message text always keeps the normal rules.
     public static var titleBaselineDetectors: [any Detector] {
-        [SSNDetector(requiresContextWord: false), CreditCardDetector()]
+        AIDataOwnershipCore.redDetectors.map { (detector: any Detector) -> any Detector in
+            detector is SSNDetector ? SSNDetector(requiresContextWord: false) : detector
+        }
     }
 
     /// Used when we can't safely show any part of the value.

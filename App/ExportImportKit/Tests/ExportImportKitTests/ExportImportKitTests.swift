@@ -262,3 +262,16 @@ struct RecapDataTests {
         for masked in ["6789", "7890", "8901"] { #expect(!dump.contains(masked)) }
     }
 }
+
+@Suite("Detector registry")
+struct DetectorRegistryTests {
+
+    /// Issue #33: every detector the app runs must also mask chat titles,
+    /// even when the core is used on its own. Fails if the two lists drift apart.
+    @Test func everyAppDetectorAlsoMasksTitles() {
+        func names(_ detectors: [any Detector]) -> [String] {
+            detectors.map { String(describing: type(of: $0)) }.sorted()
+        }
+        #expect(names(DetectorRegistry.all) == names(Masker.titleBaselineDetectors))
+    }
+}

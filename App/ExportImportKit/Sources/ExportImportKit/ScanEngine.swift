@@ -60,8 +60,9 @@ public struct ScanProgress: Sendable {
 
 /// The detectors the app runs.
 ///
-/// Uses the core's list of merged detectors (SSN #4, cards #5). Secrets (#6)
-/// and bank/ID (#7) join automatically when they are added to the core.
+/// Uses the core's list of merged detectors (`AIDataOwnershipCore.redDetectors`).
+/// Chat titles are masked with the same list (`Masker.titleBaselineDetectors`),
+/// so the app and the core can't drift apart (checked in ExportImportKitTests).
 public enum DetectorRegistry {
     public static var all: [any Detector] {
         AIDataOwnershipCore.redDetectors

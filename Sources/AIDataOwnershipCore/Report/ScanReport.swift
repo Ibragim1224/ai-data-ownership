@@ -146,8 +146,8 @@ extension ScanReport {
     ///   - topLimit: how many chats go in `topRedConversations`.
     ///   - titleDetectors: extra detectors used to mask chat titles.
     ///     Titles are **always** masked: `Masker.titleBaselineDetectors`
-    ///     (any SSN-shaped number, cards) run on top of this list, so an
-    ///     empty list can't turn masking off.
+    ///     (every red detector; SSNs without a context word) run on top of
+    ///     this list, so an empty list can't turn masking off.
     public init(
         conversations: [Conversation],
         findings: [Finding],
