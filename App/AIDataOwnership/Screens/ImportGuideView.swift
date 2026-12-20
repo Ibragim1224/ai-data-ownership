@@ -20,6 +20,7 @@ struct ImportGuideView: View {
                     title: "Ask for your data",
                     text: "Open the ChatGPT app or chatgpt.com and sign in. Tap your profile, then Settings > Data Controls > Export Data, and confirm."
                 )
+                ReminderRow(reminder: model.reminder)
                 GuideStep(
                     number: 2,
                     icon: "envelope.badge",
@@ -66,6 +67,59 @@ struct ImportGuideView: View {
                 model.startScan(of: url)
             }
         }
+    }
+}
+
+/// Optional: a local notification to come back when the email may be there.
+private struct ReminderRow: View {
+    let reminder: ExportReminder
+    @Environment(\.openURL) private var openURL
+
+    var body: some View {
+        HStack(alignment: .top, spacing: 14) {
+            ZStack {
+                Circle().fill(.orange.opacity(0.15))
+                Image(systemName: "bell.badge").foregroundStyle(.orange)
+            }
+            .frame(width: 40, height: 40)
+
+            VStack(alignment: .leading, spacing: 8) {
+                switch reminder.state {
+                case .none:
+                    Text("Want a reminder?").font(.headline)
+                    Text("Optional. The app can remind you to check your email, so you don't miss the 24-hour link.")
+                        .font(.subheadline)
+                        .foregroundStyle(.secondary)
+                    Menu {
+                        ForEach(ExportReminder.Delay.allCases) { delay in
+                            Button(delay.rawValue) { Task { await reminder.schedule(delay) } }
+                        }
+                    } label: {
+                        Label("Remind me", systemImage: "bell")
+                    }
+                    .buttonStyle(.bordered)
+                case .scheduled(let date):
+                    Text("Reminder set").font(.headline)
+                    Text("We'll remind you \(date.formatted(.relative(presentation: .named))), at \(date.formatted(date: .omitted, time: .shortened)).")
+                        .font(.subheadline)
+                        .foregroundStyle(.secondary)
+                    Button("Cancel reminder", systemImage: "bell.slash", role: .destructive) {
+                        reminder.cancel()
+                    }
+                    .buttonStyle(.bordered)
+                case .denied:
+                    Text("Notifications are off").font(.headline)
+                    Text("To get a reminder, allow notifications for Data Ownership in Settings.")
+                        .font(.subheadline)
+                        .foregroundStyle(.secondary)
+                    Button("Open Settings") {
+                        if let url = URL(string: UIApplication.openSettingsURLString) { openURL(url) }
+                    }
+                    .buttonStyle(.bordered)
+                }
+            }
+        }
+        .padding(.vertical, 4)
     }
 }
 

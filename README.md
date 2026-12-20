@@ -32,6 +32,8 @@ The SwiftUI app lives in `App/` (needs a Mac with Xcode 16 or newer):
   `ScanReport`, plus the dashboard and recap data. Test it with
   `swift test --package-path App/ExportImportKit`.
 
+The app icon is drawn by `App/Tools/make_icon.swift` (run it with `swift` to redraw it).
+
 Open the project in Xcode and run it on an iPhone simulator. No network code,
 no analytics, and nothing from your export is logged. The share card (numbers only)
 leaves the phone only when you tap Share.
