@@ -20,6 +20,7 @@ struct ImportGuideView: View {
                     title: "Ask for your data",
                     text: "Open the ChatGPT app or chatgpt.com and sign in. Tap your profile, then Settings > Data Controls > Export Data, and confirm."
                 )
+                ExportLinksRow()
                 ReminderRow(reminder: model.reminder)
                 GuideStep(
                     number: 2,
@@ -67,6 +68,45 @@ struct ImportGuideView: View {
                 model.startScan(of: url)
             }
         }
+    }
+}
+
+/// Buttons that hand the official pages to iOS (Safari, or the ChatGPT app if
+/// it handles the link). The app itself makes no network request.
+private struct ExportLinksRow: View {
+    /// ChatGPT's settings, opened on Data controls when signed in. If the
+    /// `#settings/...` part ever stops working, this still opens chatgpt.com.
+    static let settingsURL = URL(string: "https://chatgpt.com/#settings/DataControls")!
+    /// OpenAI's help article "Exporting your ChatGPT history and data".
+    static let helpURL = URL(string: "https://help.openai.com/en/articles/7260999")!
+
+    @Environment(\.openURL) private var openURL
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            HStack(spacing: 10) {
+                Button {
+                    openURL(Self.settingsURL)
+                } label: {
+                    Label("Open ChatGPT", systemImage: "arrow.up.forward.app")
+                }
+                .buttonStyle(.bordered)
+                .accessibilityHint("Opens ChatGPT's data controls page outside this app")
+
+                Button {
+                    openURL(Self.helpURL)
+                } label: {
+                    Label("Official help", systemImage: "questionmark.circle")
+                }
+                .buttonStyle(.bordered)
+                .accessibilityHint("Opens OpenAI's help page about exporting your data")
+            }
+            Text("Opens outside this app. Not affiliated with OpenAI, Anthropic or Google.")
+                .font(.caption)
+                .foregroundStyle(.secondary)
+        }
+        .padding(.leading, 54)
+        .padding(.vertical, 2)
     }
 }
 
