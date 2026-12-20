@@ -1,0 +1,125 @@
+[
+  {
+    "header": "Gemini Apps",
+    "title": "Prompted Late night fake question",
+    "time": "2026-01-05T23:50:00.000Z",
+    "products": [
+      "Gemini Apps"
+    ],
+    "activityControls": [
+      "Gemini Apps Activity"
+    ]
+  },
+  {
+    "header": "Gemini Apps",
+    "title": "Prompted Write a fake poem about example.invalid",
+    "time": "2026-01-05T15:00:00.000Z",
+    "products": [
+      "Gemini Apps"
+    ]
+  },
+  {
+    "header": "Gemini Apps",
+    "title": "Prompted What about rain?",
+    "titleUrl": "https://gemini.google.com/app",
+    "time": "2026-01-05T14:20:00.000Z",
+    "products": [
+      "Gemini Apps"
+    ],
+    "safeHtmlItem": [
+      {
+        "html": "<p>Pack an umbrella.</p>"
+      }
+    ]
+  },
+  {
+    "header": "Gemini Apps",
+    "title": "Prompted Plan a fake picnic at Example Park",
+    "titleUrl": "https://gemini.google.com/app",
+    "time": "2026-01-05T14:00:00.123Z",
+    "products": [
+      "Gemini Apps"
+    ],
+    "safeHtmlItem": [
+      {
+        "html": "<p>Sure! Bring <b>sandwiches</b> &amp; juice.</p><ul><li>Blanket</li><li>Hat</li></ul>"
+      }
+    ],
+    "attachedFiles": [
+      "fake-photo.png"
+    ],
+    "imageFile": "fake-photo.png",
+    "audioFiles": []
+  },
+  {
+    "header": "Gemini Apps",
+    "title": "Used Gemini Apps",
+    "time": "2026-01-05T16:00:00.000Z",
+    "products": [
+      "Gemini Apps"
+    ]
+  },
+  {
+    "header": "Search",
+    "title": "Searched for fake weather",
+    "titleUrl": "https://example.invalid/search?q=fake",
+    "time": "2026-01-05T16:30:00.000Z",
+    "products": [
+      "Search"
+    ]
+  },
+  {
+    "header": "Gemini Apps",
+    "title": "Prompted Next day fake question",
+    "time": "2026-01-06T00:10:00Z",
+    "products": [
+      "Gemini Apps"
+    ]
+  },
+  {
+    "header": "Gemini Apps",
+    "title": "Prompted Second turn in the linked chat",
+    "titleUrl": "https://gemini.google.com/app/abc123def456",
+    "time": "2026-01-07T13:00:00.000Z",
+    "products": [
+      "Gemini Apps"
+    ],
+    "safeHtmlItem": [
+      {
+        "html": "Second fake reply"
+      }
+    ]
+  },
+  {
+    "header": "Gemini Apps",
+    "title": "Prompted First turn in a linked chat",
+    "titleUrl": "https://gemini.google.com/app/abc123def456",
+    "time": "2026-01-07T10:00:00.000Z",
+    "products": [
+      "Gemini Apps"
+    ],
+    "safeHtmlItem": [
+      {
+        "html": "First fake reply"
+      }
+    ]
+  },
+  {
+    "header": "Gemini Apps",
+    "title": "Asked without the verb prefix",
+    "time": "not a date",
+    "unknownField": {
+      "nested": [
+        1,
+        2,
+        3
+      ]
+    }
+  },
+  {
+    "products": [
+      "Gemini Apps"
+    ]
+  },
+  42
+]
