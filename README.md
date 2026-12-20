@@ -41,4 +41,4 @@ CI runs the same two commands on every push and pull request
 builds the iPhone app.
 
 ## License
-MIT
+All rights reserved. The code is public for viewing only; reuse needs written permission. See [LICENSE](LICENSE).
