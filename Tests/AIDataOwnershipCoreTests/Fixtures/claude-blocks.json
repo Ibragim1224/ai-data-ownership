@@ -1,0 +1,58 @@
+[
+  {
+    "uuid": "c-blocks",
+    "name": "Odd blocks",
+    "created_at": "2025-05-01T09:00:00Z",
+    "updated_at": "2025-05-01T09:30:00Z",
+    "chat_messages": [
+      {
+        "uuid": "b-1",
+        "sender": "assistant",
+        "text": "ignored, because a text block exists",
+        "content": [
+          {"type": "thinking", "thinking": "fake thought"},
+          {"type": "text", "text": "Visible text."},
+          {"type": "tool_use", "name": "web_search", "input": {"query": "fake query"}},
+          {"type": "tool_result", "content": [{"type": "text", "text": "fake tool output"}]},
+          {"type": "image", "source": {"type": "base64", "data": "ZmFrZQ=="}},
+          {"type": "document", "source": {"type": "text", "data": "fake document"}},
+          {"type": "injected_prompt_block", "text": "fake injected prompt"},
+          {"type": "brand_new_block_type", "text": "from the future"},
+          "just a string",
+          null,
+          {"no_type": true}
+        ],
+        "created_at": "2025-05-01T09:00:01Z"
+      },
+      {
+        "uuid": "b-2",
+        "sender": "assistant",
+        "text": "Fallback text.",
+        "content": [{"type": "tool_use", "name": "fake_tool", "input": {}}],
+        "created_at": "2025-05-01T09:00:02Z"
+      },
+      {
+        "uuid": "b-3",
+        "sender": "human",
+        "text": "Repeat me",
+        "content": [{"type": "text", "text": ""}],
+        "attachments": [
+          {"file_name": "a.txt", "extracted_content": "Repeat me"},
+          {"file_name": "b.txt", "extracted_content": "  Extra note  "},
+          {"file_name": "c.txt", "extracted_content": "Extra note"},
+          {"file_name": "d.txt", "extracted_content": ""},
+          {"file_name": "e.pdf"},
+          "not an object"
+        ],
+        "created_at": "2025-05-01T09:00:03Z"
+      },
+      {
+        "uuid": "b-4",
+        "sender": "assistant",
+        "text": "",
+        "content": [{"type": "tool_use", "name": "fake_tool", "input": {}}],
+        "created_at": "2025-05-01T09:00:04Z"
+      }
+    ]
+  }
+]

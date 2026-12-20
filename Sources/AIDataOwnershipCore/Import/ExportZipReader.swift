@@ -40,10 +40,22 @@ public enum ExportZipReader {
         to tempDirectory: URL = defaultTempDirectory,
         limits: ZipLimits = .default
     ) throws -> [URL] {
+        try extractFiles(from: zipURL, to: tempDirectory, limits: limits, pick: conversationEntries)
+    }
+
+    /// Unpacks the entries chosen by `pick` (in the order `pick` returns
+    /// them) with all the safety checks above. Shared by the ChatGPT reader
+    /// and `ClaudeExportReader`, which pick different files.
+    static func extractFiles(
+        from zipURL: URL,
+        to tempDirectory: URL,
+        limits: ZipLimits,
+        pick: ([ZipExtractor.Entry]) -> [ZipExtractor.Entry]
+    ) throws -> [URL] {
         let handle = try ZipExtractor.open(zipURL)
         defer { try? handle.close() }
 
-        let entries = try conversationEntries(in: ZipExtractor.readCentralDirectory(handle, limits: limits))
+        let entries = pick(try ZipExtractor.readCentralDirectory(handle, limits: limits))
         guard !entries.isEmpty else { throw ZipError.entryNotFound }
 
         // Check every limit we can before writing a single byte.
@@ -84,6 +96,19 @@ public enum ExportZipReader {
         _ body: ([URL]) throws -> T
     ) throws -> T {
         let urls = try extractConversationFiles(from: zipURL, to: tempDirectory, limits: limits)
+        defer { for url in urls { try? FileManager.default.removeItem(at: url) } }
+        return try body(urls)
+    }
+
+    /// Like `withConversationFiles`, but for the entries chosen by `pick`.
+    static func withFiles<T>(
+        from zipURL: URL,
+        tempDirectory: URL,
+        limits: ZipLimits,
+        pick: ([ZipExtractor.Entry]) -> [ZipExtractor.Entry],
+        _ body: ([URL]) throws -> T
+    ) throws -> T {
+        let urls = try extractFiles(from: zipURL, to: tempDirectory, limits: limits, pick: pick)
         defer { for url in urls { try? FileManager.default.removeItem(at: url) } }
         return try body(urls)
     }

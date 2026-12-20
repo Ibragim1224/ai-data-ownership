@@ -7,11 +7,16 @@ import Foundation
 /// whole file at once. It only tracks strings (so brackets inside text are
 /// ignored) and bracket depth. Each element is still fully checked later by
 /// `JSONSerialization`, so broken JSON inside an element is caught there.
+///
+/// `memberRanges(in:)` does the same for one JSON object (`{"key": value}`):
+/// the Claude parser uses it to read a big conversation one message at a time.
 enum JSONArraySplitter {
 
     enum SplitError: Error {
         /// The data does not start with `[`.
         case notAnArray
+        /// The data does not start with `{` (only for `memberRanges`).
+        case notAnObject
         /// The array structure is broken (truncated, missing comma, extra text, ...).
         case malformed
     }
@@ -20,7 +25,7 @@ enum JSONArraySplitter {
     private static let openBracket = UInt8(ascii: "["), closeBracket = UInt8(ascii: "]")
     private static let openBrace = UInt8(ascii: "{"), closeBrace = UInt8(ascii: "}")
     private static let quote = UInt8(ascii: "\""), backslash = UInt8(ascii: "\\")
-    private static let comma = UInt8(ascii: ",")
+    private static let comma = UInt8(ascii: ","), colon = UInt8(ascii: ":")
 
     /// Returns the byte range of each array element, as indices into `data`.
     static func elementRanges(in data: Data) throws -> [Range<Data.Index>] {
@@ -63,6 +68,61 @@ enum JSONArraySplitter {
         // Only whitespace may follow the closing bracket.
         guard skipWhitespace(bytes, from: i) == n else { throw SplitError.malformed }
         return ranges
+    }
+
+    /// Returns the byte ranges of each `"key": value` pair of a top-level JSON
+    /// object, as indices into `data`. The key range includes its quotes.
+    /// Values are not checked here; decode them with `JSONSerialization`.
+    static func memberRanges(in data: Data) throws -> [(key: Range<Data.Index>, value: Range<Data.Index>)] {
+        let offsets = try data.withUnsafeBytes { try memberOffsets(in: $0) }
+        let base = data.startIndex
+        return offsets.map { member in
+            ((base + member.key.lowerBound)..<(base + member.key.upperBound),
+             (base + member.value.lowerBound)..<(base + member.value.upperBound))
+        }
+    }
+
+    private static func memberOffsets(in bytes: UnsafeRawBufferPointer) throws -> [(key: Range<Int>, value: Range<Int>)] {
+        let n = bytes.count
+        var i = 0
+        if n >= 3, bytes[0] == 0xEF, bytes[1] == 0xBB, bytes[2] == 0xBF { i = 3 }
+
+        i = skipWhitespace(bytes, from: i)
+        guard i < n, bytes[i] == openBrace else { throw SplitError.notAnObject }
+        i = skipWhitespace(bytes, from: i + 1)
+
+        var members: [(key: Range<Int>, value: Range<Int>)] = []
+        if i < n, bytes[i] == closeBrace {
+            i += 1 // empty object
+        } else {
+            while true {
+                // "key"
+                guard i < n, bytes[i] == quote else { throw SplitError.malformed }
+                let keyEnd = try skipString(bytes, from: i)
+                let key = i..<keyEnd
+                // :
+                i = skipWhitespace(bytes, from: keyEnd)
+                guard i < n, bytes[i] == colon else { throw SplitError.malformed }
+                // value
+                i = skipWhitespace(bytes, from: i + 1)
+                let valueEnd = try skipValue(bytes, from: i)
+                members.append((key, i..<valueEnd))
+                // , or }
+                i = skipWhitespace(bytes, from: valueEnd)
+                guard i < n else { throw SplitError.malformed } // object ended early
+                if bytes[i] == comma {
+                    i = skipWhitespace(bytes, from: i + 1)
+                } else if bytes[i] == closeBrace {
+                    i += 1
+                    break
+                } else {
+                    throw SplitError.malformed
+                }
+            }
+        }
+
+        guard skipWhitespace(bytes, from: i) == n else { throw SplitError.malformed }
+        return members
     }
 
     /// Returns the index just after the JSON value that starts at `start`.
