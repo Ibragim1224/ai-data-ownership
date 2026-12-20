@@ -1,0 +1,7 @@
+{
+  "export_url": "https://example.invalid/fake-export/download",
+  "data_files": [
+    {"name": "conversations.json", "url": "https://example.invalid/fake-export/conversations.json"},
+    {"name": "users.json", "url": "https://example.invalid/fake-export/users.json"}
+  ]
+}

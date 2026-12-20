@@ -1,0 +1,24 @@
+[
+  {
+    "uuid": "c-nulls",
+    "name": null,
+    "summary": null,
+    "project_uuid": null,
+    "account": null,
+    "created_at": null,
+    "updated_at": null,
+    "chat_messages": [
+      {"uuid": "n-1", "sender": "human", "text": "Hello", "content": null, "attachments": null, "created_at": "not a date"},
+      {"uuid": "n-2", "sender": null, "text": "Who wrote this?", "created_at": "2025-13-45T99:99:99Z"},
+      {"sender": "robot", "text": "Unknown sender, no uuid", "created_at": 1735689600},
+      {"uuid": "n-empty", "sender": "assistant", "text": "", "content": []},
+      {"uuid": "n-no-fields"},
+      42
+    ]
+  },
+  {"uuid": "c-empty-name", "name": "", "created_at": "2025-01-01T00:00:00Z", "chat_messages": []},
+  {"name": "No uuid and no chat_messages"},
+  {"uuid": "c-null-messages", "chat_messages": null},
+  42,
+  "not a conversation"
+]
