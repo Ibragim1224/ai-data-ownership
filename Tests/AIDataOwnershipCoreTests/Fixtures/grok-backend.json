@@ -1,0 +1,139 @@
+{
+  "conversations": [
+    {
+      "conversation": {
+        "id": "g-0001",
+        "title": "Trip planning",
+        "create_time": "2025-02-10T12:00:00.000Z",
+        "modify_time": "2025-02-10T12:00:04.500Z",
+        "user_id": "fake-user-1",
+        "starred": false
+      },
+      "responses": [
+        {
+          "response": {
+            "_id": "r-1",
+            "message": "Can you help me plan a short trip?",
+            "sender": "human",
+            "create_time": {
+              "$date": {
+                "$numberLong": "1739188801000"
+              }
+            },
+            "parent_response_id": null,
+            "model": "fake-model"
+          },
+          "share_link": "https://example.invalid/share/fake-1"
+        },
+        {
+          "response": {
+            "_id": "r-3",
+            "message": "Here is another idea: a lake weekend.",
+            "sender": "assistant",
+            "create_time": {
+              "$date": "2025-02-10T12:00:03Z"
+            },
+            "parent_response_id": "r-1"
+          },
+          "share_link": null
+        },
+        {
+          "response": {
+            "_id": "r-2",
+            "message": "Sure! How about a city weekend?",
+            "sender": "ASSISTANT",
+            "create_time": {
+              "$date": {
+                "$numberLong": 1739188802000
+              }
+            },
+            "parent_response_id": "r-1",
+            "thinking_trace": "The user wants ideas for a short trip.",
+            "steps": [
+              {
+                "text": "Fake step text"
+              }
+            ],
+            "web_search_results": [
+              {
+                "url": "https://example.invalid/page",
+                "title": "Fake page"
+              }
+            ]
+          }
+        },
+        {
+          "response": {
+            "_id": "r-4",
+            "message": "",
+            "sender": "assistant",
+            "create_time": {
+              "$date": {
+                "$numberLong": "1739188804000"
+              }
+            },
+            "card_attachments_json": [
+              "{\"type\":\"fake-image-card\"}"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "conversation": {
+        "id": "g-0002",
+        "title": "My SSN 123-45-6789 question",
+        "create_time": "2025-02-11T09:30:00Z",
+        "modify_time": {
+          "$date": {
+            "$numberLong": "1739266205000"
+          }
+        }
+      },
+      "responses": [
+        {
+          "response": {
+            "_id": "r-5",
+            "message": "My SSN is 123-45-6789, is that safe to share?",
+            "sender": "Human",
+            "create_time": {
+              "$date": {
+                "$numberLong": "1739266200000"
+              }
+            },
+            "user_id": "fake-user-1"
+          },
+          "share_link": "https://example.invalid/share/fake-2"
+        },
+        {
+          "response": {
+            "_id": "r-6",
+            "message": "Never share it. A fake SSN looks like 234-56-7890.",
+            "sender": "assistant",
+            "create_time": {
+              "$date": {
+                "$numberLong": "not a number"
+              }
+            },
+            "parent_response_id": "r-5"
+          }
+        },
+        {
+          "response": {
+            "_id": "r-7",
+            "message": "A reply whose parent is missing.",
+            "parent_response_id": "does-not-exist",
+            "create_time": {
+              "$date": {
+                "$numberLong": "1739266205000"
+              }
+            }
+          }
+        }
+      ]
+    }
+  ],
+  "projects": [],
+  "tasks": [],
+  "media_posts": []
+}
