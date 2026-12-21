@@ -18,14 +18,18 @@ public struct Scanner: Sendable {
             for message in conversation.messages where shouldScan(message) {
                 let matches = detectors.flatMap { $0.detect(in: message.text) }
                 for match in Self.removeOverlaps(matches, in: message.text) {
+                    // The full value exists only inside this loop: it is masked
+                    // for display and fingerprinted for grouping, then dropped.
+                    let value = String(message.text[match.range])
                     findings.append(Finding(
                         kind: match.kind,
                         severity: match.kind.severity,
                         conversationId: conversation.id,
                         messageId: message.id,
                         role: message.role,
-                        maskedValue: Masker.mask(String(message.text[match.range]), kind: match.kind),
-                        range: match.range
+                        maskedValue: Masker.mask(value, kind: match.kind),
+                        range: match.range,
+                        valueFingerprint: ValueFingerprint(value, kind: match.kind)
                     ))
                 }
             }

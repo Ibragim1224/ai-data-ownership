@@ -103,10 +103,14 @@ public struct PrivateKeyDetector: Detector {
 /// - The value must be on the same line: "Password:\nThanks" is not a match.
 /// - The value must be at least 6 characters (after removing quotes and
 ///   ending punctuation like `.` or `,`).
-/// - After "is", the value must also contain a digit, a symbol, or a capital
-///   letter. That way "the password is incorrect" is not reported.
+/// - After "is", or after the short words `pwd` / `pass`, the value must also
+///   contain a digit, a symbol, or a capital letter. That way "the password is
+///   incorrect" and Linux notes like "PWD = status(i think" are not reported.
+///   A hyphen or brackets alone don't count as the symbol ("case-sensitive").
 /// - Obvious placeholders are ignored: `<password>`, `{password}`, `****`,
 ///   `xxxxxx`, `your_password`, `changeme`, anything containing "example".
+/// - Code type words are ignored as the whole value: `password: string`,
+///   `password: Boolean`, `password = null` (from code or database schemas).
 ///
 /// Only the value is reported (not the word "password").
 public struct PasswordDetector: Detector {
@@ -128,6 +132,7 @@ public struct PasswordDetector: Detector {
     public func detect(in text: String) -> [DetectedMatch] {
         let nsText = text as NSString
         return ranges(of: Self.pattern, in: text, group: 3).compactMap { result in
+            let word = nsText.substring(with: result.match.range(at: 1)).lowercased()
             let usesIs = nsText.substring(with: result.match.range(at: 2)).lowercased() == "is"
 
             // Trim quotes and ending punctuation from the value.
@@ -137,14 +142,18 @@ public struct PasswordDetector: Detector {
             while lower < upper, Self.trailingTrim.contains(text[text.index(before: upper)]) { upper = text.index(before: upper) }
             let value = text[lower..<upper]
 
-            guard value.count >= 6, !Self.isPlaceholder(value) else { return nil }
+            guard value.count >= 6, !Self.isPlaceholder(value), !Self.isCodeTypeWord(value) else { return nil }
             // After "is" we use a stricter rule on purpose: people write
             // things like "my password is sunshine" but also "the password is
             // incorrect" or "the password is required". We cannot tell those
             // apart, so an all-lowercase word after "is" is NOT reported.
             // This misses some weak real passwords, but avoids many false
-            // alarms. With ":" or "=" any value of 6+ characters counts.
-            if usesIs, !Self.looksLikeASecret(value) { return nil }
+            // alarms. The short words "pwd" and "pass" get the same rule,
+            // because they are also ordinary words ("pwd" is a Linux command,
+            // "pass" an English verb). With "password:" or "password=" any
+            // value of 6+ characters counts.
+            let strict = usesIs || word == "pwd" || word == "pass"
+            if strict, !Self.looksLikeASecret(value) { return nil }
             return DetectedMatch(kind: .password, range: lower..<upper)
         }
     }
@@ -163,8 +172,29 @@ public struct PasswordDetector: Detector {
         return templates.contains(lower)
     }
 
+    /// Type names from code and database schemas, like
+    /// `entity "User" { password: string }`. Never real passwords.
+    private static let codeTypeWords: Set<String> = [
+        "string", "str", "varchar", "char", "text", "int", "integer", "bool", "boolean",
+        "null", "nil", "none", "undefined", "true", "false", "required", "optional",
+        "hidden", "hashed",
+    ]
+
+    /// True when the whole value is a code type word (any case). A trailing
+    /// "?" or "!" (Swift/TypeScript optionals) is ignored for this check.
+    static func isCodeTypeWord(_ value: Substring) -> Bool {
+        var lower = value.lowercased()
+        while let last = lower.last, last == "?" || last == "!" { lower.removeLast() }
+        return codeTypeWords.contains(lower)
+    }
+
     /// After "is", plain lowercase words are usually English, not passwords.
+    ///
+    /// A value counts as a secret if it has a digit, a capital letter, or a
+    /// symbol. Hyphens and brackets don't count as the symbol: they join or
+    /// wrap plain words ("case-sensitive", "read-only", "status(i").
     static func looksLikeASecret(_ value: Substring) -> Bool {
-        value.contains { $0.isNumber || $0.isUppercase || !($0.isLetter) }
+        let plainSymbols: Set<Character> = ["-", "(", ")", "[", "]"]
+        return value.contains { $0.isNumber || $0.isUppercase || (!$0.isLetter && !plainSymbols.contains($0)) }
     }
 }

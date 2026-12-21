@@ -13,6 +13,11 @@ public struct Finding: Sendable, Equatable {
     /// Where the match is inside the message's `text`.
     /// Only valid for that exact string (`Message.text`).
     public let range: Range<String.Index>
+    /// One-way fingerprint of the full value, set by the `Scanner`. Used by
+    /// `ScanReport` to count the same value once and different values
+    /// separately. Internal on purpose: it is never shown, stored or exported.
+    /// `nil` for findings made with the public initializer.
+    let valueFingerprint: ValueFingerprint?
 
     public init(
         kind: FindingKind,
@@ -30,5 +35,27 @@ public struct Finding: Sendable, Equatable {
         self.role = role
         self.maskedValue = maskedValue
         self.range = range
+        self.valueFingerprint = nil
+    }
+
+    /// Used by the `Scanner`, which has the full value for a moment.
+    init(
+        kind: FindingKind,
+        severity: Severity,
+        conversationId: String,
+        messageId: String,
+        role: Role,
+        maskedValue: String,
+        range: Range<String.Index>,
+        valueFingerprint: ValueFingerprint
+    ) {
+        self.kind = kind
+        self.severity = severity
+        self.conversationId = conversationId
+        self.messageId = messageId
+        self.role = role
+        self.maskedValue = maskedValue
+        self.range = range
+        self.valueFingerprint = valueFingerprint
     }
 }
