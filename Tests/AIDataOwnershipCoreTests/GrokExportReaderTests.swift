@@ -132,6 +132,24 @@ struct GrokExportReaderTests {
         #expect(throws: GrokExportError.conversationFileNotFound) { try GrokExportReader.read(root) }
     }
 
+    /// A path with nothing behind it gives a clear Grok error, not a raw
+    /// Foundation error (review feedback on #45).
+    @Test func missingFileOrFolderGivesFileNotFound() throws {
+        let temp = try makeZipTestFolder()
+        defer { try? FileManager.default.removeItem(at: temp) }
+        let missingFile = temp.appendingPathComponent("gone/prod-grok-backend.json")
+        let missingZip = temp.appendingPathComponent("gone.zip")
+        let missingFolder = temp.appendingPathComponent("gone-folder", isDirectory: true)
+
+        for url in [missingFile, missingZip, missingFolder] {
+            #expect(throws: GrokExportError.fileNotFound) { try GrokExportReader.read(url) }
+        }
+        #expect(throws: GrokExportError.fileNotFound) { try GrokExportParser.parse(contentsOf: missingFile) }
+        #expect(throws: GrokExportError.fileNotFound) {
+            try AIDataOwnershipCore.scanGrokExport(contentsOf: missingZip, tempDirectory: temp.appendingPathComponent("out"))
+        }
+    }
+
     @Test func symlinkInFolderIsNotFollowed() throws {
         let temp = try makeZipTestFolder()
         defer { try? FileManager.default.removeItem(at: temp) }

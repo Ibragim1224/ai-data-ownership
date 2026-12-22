@@ -16,6 +16,8 @@ public enum GrokExportError: Error, Equatable, Sendable, CustomStringConvertible
     case notAGrokExport
     /// The ZIP or folder has no `prod-grok-backend.json` file.
     case conversationFileNotFound
+    /// Nothing exists at the given path (the file or folder is missing).
+    case fileNotFound
 
     public var description: String {
         switch self {
@@ -25,6 +27,8 @@ public enum GrokExportError: Error, Equatable, Sendable, CustomStringConvertible
             "The file is JSON, but not a Grok export (no list of conversations)."
         case .conversationFileNotFound:
             "No prod-grok-backend.json was found. Pick the Grok export ZIP, its folder, or that file."
+        case .fileNotFound:
+            "The file or folder was not found. It may have been moved or deleted."
         }
     }
 }
@@ -123,8 +127,10 @@ public enum GrokExportParser {
     }
 
     /// Parses an export file (memory-mapped, not copied into RAM).
+    /// Throws `GrokExportError.fileNotFound` if there is no file at `url`.
     public static func parse(contentsOf url: URL) throws -> GrokExport {
-        try parse(data: Data(contentsOf: url, options: .alwaysMapped))
+        guard FileManager.default.fileExists(atPath: url.path) else { throw GrokExportError.fileNotFound }
+        return try parse(data: Data(contentsOf: url, options: .alwaysMapped))
     }
 
     /// Calls `body` once per conversation, in file order, and adds the
@@ -286,7 +292,8 @@ public enum GrokExportParser {
 
     /// Accepts an ISO 8601 string, `{"$date": "<ISO string>"}`,
     /// `{"$date": {"$numberLong": "<ms>"}}` (string or number), or
-    /// `{"$date": <ms number>}`. Anything else gives nil.
+    /// `{"$date": <ms number>}`. Anything else gives nil, also `true`/`false`
+    /// (a boolean must not turn into a date in 1970).
     static func date(_ value: Any?) -> Date? {
         if let string = value as? String {
             return ClaudeExportParser.date(string)
@@ -304,13 +311,20 @@ public enum GrokExportParser {
         if let string = value as? String {
             guard string.utf8.count <= 20, let number = Int64(string) else { return nil }
             ms = Double(number)
-        } else if let number = value as? NSNumber {
+        } else if let number = value as? NSNumber, !isJSONBoolean(number) {
             ms = number.doubleValue
         } else {
             return nil
         }
         guard ms.isFinite, abs(ms) <= 253_402_300_799_000 else { return nil }
         return Date(timeIntervalSince1970: ms / 1000)
+    }
+
+    /// True when a number from `JSONSerialization` was really `true` or `false`.
+    /// JSON booleans come back as NSNumber (1 or 0); their type code is "c"
+    /// (a C char) on Apple platforms and on Linux. JSON numbers never use "c".
+    static func isJSONBoolean(_ number: NSNumber) -> Bool {
+        String(cString: number.objCType) == "c"
     }
 
     // MARK: - Helpers

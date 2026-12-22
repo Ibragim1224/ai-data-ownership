@@ -23,13 +23,17 @@ import Foundation
 public enum GrokExportReader {
 
     /// Reads one export: a ZIP, a folder, or a bare JSON file.
+    /// Throws `GrokExportError.fileNotFound` if nothing exists at `url`.
     public static func read(
         _ url: URL,
         tempDirectory: URL = ExportZipReader.defaultTempDirectory,
         limits: ZipLimits = .default
     ) throws -> GrokExport {
         var isFolder: ObjCBool = false
-        if FileManager.default.fileExists(atPath: url.path, isDirectory: &isFolder), isFolder.boolValue {
+        guard FileManager.default.fileExists(atPath: url.path, isDirectory: &isFolder) else {
+            throw GrokExportError.fileNotFound
+        }
+        if isFolder.boolValue {
             return try readFolder(url, limits: limits)
         }
         if try ClaudeExportReader.isZip(url) {

@@ -116,10 +116,31 @@ struct GrokExportParserTests {
         #"{"$date":{"$numberLong":"99999999999999999999999"}}"#,
         #"{"$date":{"$numberLong":"9999999999999999"}}"#, // past the year 9999
         #"{"$numberLong":"1739188801000"}"#, // no $date
+        #"{"$date":true}"#, #"{"$date":false}"#, // booleans are not dates
+        #"{"$date":{"$numberLong":true}}"#, #"{"$date":{"$numberLong":false}}"#,
     ])
     func badDatesGiveNil(json: String) throws {
         let value = try JSONSerialization.jsonObject(with: Data(json.utf8), options: .fragmentsAllowed)
         #expect(GrokExportParser.date(value) == nil)
+    }
+
+    /// `{"$date": true}` must not become 1 ms after 1970 (review feedback on #45).
+    @Test func booleanDateIsRejectedButZeroAndOneAreNumbers() throws {
+        let values = try JSONSerialization.jsonObject(
+            with: Data(#"[{"$date":true},{"$date":false},{"$date":0},{"$date":1000}]"#.utf8)) as? [Any]
+        let dates = try #require(values).map { GrokExportParser.date($0) }
+        #expect(dates == [nil, nil, at(0), at(1)])
+
+        let flags = try #require(try JSONSerialization.jsonObject(with: Data("[true, false, 0, 1, 1.5]".utf8)) as? [NSNumber])
+        #expect(flags.map(GrokExportParser.isJSONBoolean) == [true, true, false, false, false])
+    }
+
+    /// The same inside a whole export: the message keeps no date at all.
+    @Test func booleanDateInAnExportGivesNoDate() throws {
+        let json = #"{"conversations":[{"conversation":{"id":"c1","create_time":{"$date":true}},"responses":[{"response":{"_id":"r1","sender":"human","message":"Fake hi","create_time":{"$date":true}}}]}]}"#
+        let chat = try #require(try GrokExportParser.parse(data: Data(json.utf8)).conversations.first)
+        #expect(chat.createdAt == nil)
+        #expect(chat.messages.map(\.createdAt) == [nil])
     }
 
     @Test func missingDateGivesNil() {
@@ -200,7 +221,7 @@ struct GrokExportParserTests {
     }
 
     @Test func errorTextNeverContainsContent() {
-        for error in [GrokExportError.invalidJSON, .notAGrokExport, .conversationFileNotFound] {
+        for error in [GrokExportError.invalidJSON, .notAGrokExport, .conversationFileNotFound, .fileNotFound] {
             #expect(!error.description.isEmpty)
             #expect(!error.description.contains("example.invalid"))
         }
