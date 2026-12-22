@@ -63,6 +63,17 @@ struct PhoneNumberDetectorTests {
         ("2026-12-22 202-555-0143", "202-555-0143"),                  // date, then a phone
         ("tel:+12025550143", "+12025550143"),                         // tel: link
         ("电话：202-555-0143", "202-555-0143"),                         // full-width colon
+        ("telephone 2025550143", "2025550143"),                       // "telephone"
+        ("my smartphone: 2025550143", "2025550143"),                  // "smartphone"
+        ("Cellphone 2025550143", "2025550143"),                       // "cellphone", any case
+        ("**202-555-0143**", "202-555-0143"),                         // Markdown bold
+        ("*202-555-0143*", "202-555-0143"),                           // Markdown italic
+        ("`202-555-0143`", "202-555-0143"),                           // inline code
+        ("call **2025550143**", "2025550143"),                        // bold bare number + context word
+        ("call `2025550143`", "2025550143"),                          // inline code bare number + context word
+        ("**(202) 555-0143**", "(202) 555-0143"),                     // bold, parentheses
+        ("**+44 20 7946 0958**", "+44 20 7946 0958"),                 // bold, international
+        ("```\n202-555-0143\n```", "202-555-0143"),                   // code block
     ]
 
     @Test(arguments: accepted.indices)
@@ -91,6 +102,11 @@ struct PhoneNumberDetectorTests {
         "call me later, I am out all day long, 2025550143",   // context word more than 30 characters back
         "Call me. Ref 2025550143",                     // context word in the previous sentence
         "recall 2025550143",                           // "call" must start a word
+        "tell me about order 2025550143",              // "tel" must be a whole word
+        "hotel 2025550143", "telco 2025550143",        // "tel" inside a longer word
+        "callback 2025550143", "cellar 2025550143",    // "call" / "cell" at the start of a longer word
+        "headphones 2025550143", "xphone 2025550143",  // "phone" inside a word that is not on the list
+        "mobiles 2025550143",                          // whole words only
         // International: too short, too long, bad country code.
         "+44 1234", "+44 1234 5678 9012 3456", "+0 20 7946 0958",
         // Dates.

@@ -14,8 +14,11 @@
 ///   separated by single spaces, dashes, dots or parentheses.
 ///   (`+1` numbers must also be valid US/Canada numbers.)
 /// - A bare run of digits (`2025550143`) only with a context word in the same
-///   sentence, at most 30 characters before it: phone, call, cell, mobile,
-///   tel, text me, whatsapp, my number.
+///   sentence, at most 30 characters before it: phone, telephone, cellphone,
+///   smartphone, call, cell, mobile, tel, text me, whatsapp, my number.
+///   Context words count only as whole words ("tell" is not "tel").
+/// - Markdown marks around a number are fine: bold `**202-555-0143**` or
+///   inline code (a number between backticks).
 /// - The whole number only: not part of a longer digit run or word.
 ///
 /// What is NOT reported (to avoid false alarms): dates, times, IP addresses,
@@ -30,8 +33,10 @@ public struct PhoneNumberDetector: Detector {
     static let maxInternationalDigits = 15
     /// How far back (in bytes) we look for a context word before a bare number.
     static let contextWindow = 30
-    static let contextWords: [[UInt8]] = ["phone", "call", "cell", "mobile", "tel", "text me", "whatsapp", "my number"]
-        .map { Array($0.utf8) }
+    static let contextWords: [[UInt8]] = [
+        "phone", "telephone", "cellphone", "smartphone",
+        "call", "cell", "mobile", "tel", "text me", "whatsapp", "my number",
+    ].map { Array($0.utf8) }
 
     /// One run of digits in the text (byte offsets).
     struct Group {
@@ -249,8 +254,9 @@ public struct PhoneNumberDetector: Detector {
     }
 
     /// Characters right before a number that mean it is part of something
-    /// else: a path, a query, an anchor, an amount.
-    static let gluedBefore: Set<UInt8> = Set("/=?&#$%*^`\\+".utf8)
+    /// else: a path, a query, an anchor, an amount. Markdown marks ("*" for
+    /// bold, "`" for code) are NOT in this list: `**202-555-0143**` is a phone.
+    static let gluedBefore: Set<UInt8> = Set("/=?&#$%^\\+".utf8)
     /// Characters that join two digit runs into one longer number.
     static let joiners: Set<UInt8> = Set("-.,:/+".utf8)
 
@@ -275,9 +281,13 @@ public struct PhoneNumberDetector: Detector {
         let window = b[lower..<start].map { isUpper($0) ? $0 | 0x20 : $0 }
         for word in contextWords where word.count <= window.count {
             for at in 0...(window.count - word.count) where Array(window[at..<(at + word.count)]) == word {
-                // Must start a word ("recall" is not "call"), except "phone",
-                // which also counts inside "telephone", "cellphone", "smartphone".
-                if at == 0 || !isLetter(window[at - 1]) || word == contextWords[0] { return true }
+                // Whole words only: "recall" is not "call", "tell" is not "tel".
+                // We check the full text (not just the window), so a word cut
+                // off at the window's left edge does not count either.
+                let wordStart = lower + at, wordEnd = wordStart + word.count
+                let startsWord = wordStart == 0 || !isLetterOrDigit(b[wordStart - 1])
+                let endsWord = wordEnd >= b.count || !isLetterOrDigit(b[wordEnd])
+                if startsWord && endsWord { return true }
             }
         }
         return false
@@ -300,5 +310,6 @@ public struct PhoneNumberDetector: Detector {
     static func isDigit(_ b: UInt8) -> Bool { b >= 48 && b <= 57 }
     static func isUpper(_ b: UInt8) -> Bool { b >= 65 && b <= 90 }
     static func isLetter(_ b: UInt8) -> Bool { isUpper(b) || (b >= 97 && b <= 122) }
+    static func isLetterOrDigit(_ b: UInt8) -> Bool { isLetter(b) || isDigit(b) }
     static func isSpace(_ b: UInt8) -> Bool { b == 32 || (b >= 9 && b <= 13) }
 }
