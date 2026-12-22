@@ -91,7 +91,7 @@ public struct EmailDetector: Detector {
               !isPlaceholder(domain),
               !isWordCharacter(endingAt: start, in: b),
               !isWordCharacter(startingAt: end, in: b),
-              !isURLUserInfo(localStart: start, in: b),
+              !isURLUserInfo(at: at, in: b),
               !isFollowedByPathOrPort(end: end, in: b)
         else { return nil }
         return start..<end
@@ -134,16 +134,22 @@ public struct EmailDetector: Detector {
 
     /// "scheme://user:secret@host" or "scheme://user@host": the part before
     /// "@" belongs to a URL, not an email address.
-    static func isURLUserInfo(localStart start: Int, in b: [UInt8]) -> Bool {
-        guard start >= 1 else { return false }
-        if b[start - 1] == slash { return start >= 2 && b[start - 2] == slash }   // "//user@host"
-        guard b[start - 1] == colon else { return false }                          // "email:jane@x.com" is fine
-        // Look back (bounded, same word only) for "://".
-        var i = start - 2
-        let limit = max(0, start - 1 - maxURLLookBack)
-        while i >= limit + 2, !isSpace(b[i]) {
-            if b[i] == slash, b[i - 1] == slash, b[i - 2] == colon { return true }
-            i -= 1
+    ///
+    /// A password can hold any character ("p!ss", "pa$$"), so we do not rely
+    /// on the local part. Instead we look back from the "@" (at most
+    /// `maxURLLookBack` bytes, same word only) for the "//" of a URL. The first
+    /// "/" we meet decides it: "//" means the "@" is in the user part of a URL;
+    /// a single "/" (or a "?" or "#") means the "@" is in the URL's path or
+    /// query, so `https://site.com/?to=jane@x.com` still counts as an email.
+    static func isURLUserInfo(at: Int, in b: [UInt8]) -> Bool {
+        var i = at - 1
+        let limit = max(0, at - maxURLLookBack)
+        while i >= limit, !isSpace(b[i]) {
+            switch b[i] {
+            case slash: return i >= 1 && b[i - 1] == slash
+            case UInt8(ascii: "?"), UInt8(ascii: "#"): return false
+            default: i -= 1
+            }
         }
         return false
     }
