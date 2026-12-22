@@ -3,10 +3,14 @@
 /// or **different** values that happen to have the same mask (two passwords
 /// both shown as `********`).
 ///
+/// What it is (and is not):
+/// - It is a randomly seeded, in-memory hash made with Swift's `Hasher`.
+///   It is NOT a cryptographic hash (not SHA-256) and must never be used as
+///   one, e.g. for storing, sending or proving anything about a value.
+/// - The random seed changes every time the app starts, so a fingerprint
+///   can't be compared with one from another run.
+///
 /// Privacy rules:
-/// - It is made with Swift's `Hasher`, which uses a random secret key that
-///   changes every time the app starts. So the fingerprint can't be turned back
-///   into the value, and it can't be compared with one from another run.
 /// - It lives only in memory during a scan. It is `internal`, not `Codable`,
 ///   and prints as `ValueFingerprint(hidden)`, so it can't end up in the
 ///   report, a cache file, or a log.
@@ -31,13 +35,20 @@ struct ValueFingerprint: Hashable, Sendable {
     /// Makes different ways of writing the same number match:
     /// "123-45-6789" and "123 45 6789" are the same SSN, and
     /// "4111 1111 1111 1111" and "4111-1111-1111-1111" are the same card.
-    /// Passwords are kept exactly as typed: "Sunny-2031" and "sunny2031"
-    /// are different passwords.
+    ///
+    /// Secrets are case-sensitive, so they are never uppercased:
+    /// - Passwords and API keys are kept exactly as typed ("Sunny-2031" and
+    ///   "sunny2031" are different passwords; two keys that differ only in
+    ///   case are different keys).
+    /// - Private keys only lose their whitespace, because the same key block
+    ///   is often pasted with different line breaks or indentation.
     static func normalize(_ value: String, kind: FindingKind) -> String {
         switch kind {
-        case .password:
+        case .password, .apiKey:
             return value
-        case .ssn, .creditCard, .apiKey, .privateKey, .bankAccount, .iban, .passport:
+        case .privateKey:
+            return String(value.filter { !$0.isWhitespace })
+        case .ssn, .creditCard, .bankAccount, .iban, .passport:
             return String(value.filter { $0.isLetter || $0.isNumber }).uppercased()
         }
     }

@@ -204,4 +204,34 @@ struct FindingGroupTests {
         #expect(ValueFingerprint("Sunny-2031", kind: .password) != ValueFingerprint("sunny2031", kind: .password))
         #expect(ValueFingerprint("FakePass1", kind: .password) != ValueFingerprint("FakePass2", kind: .password))
     }
+
+    // MARK: Secrets are case-sensitive (review feedback on #44)
+
+    /// Two fake API keys that differ only in case are two different keys.
+    @Test func apiKeysDifferingOnlyInCaseAreTwoGroups() {
+        let upper = "sk-proj-FAKEKEYabcdefghij1234567890"
+        let lower = "sk-proj-fakekeyabcdefghij1234567890"
+        let report = report([chat("c1", ["my key is \(upper)"]), chat("c2", ["my key is \(lower)"])])
+        #expect(report.findings.map(\.kind) == [.apiKey, .apiKey])
+        #expect(report.groups.count == 2)
+        #expect(ValueFingerprint(upper, kind: .apiKey) != ValueFingerprint(lower, kind: .apiKey))
+    }
+
+    /// API keys are not stripped: a dash or underscore is part of the key.
+    @Test func apiKeysAreKeptExactlyAsTyped() {
+        #expect(ValueFingerprint("sk-fake_key_1234567890abcdef", kind: .apiKey)
+                != ValueFingerprint("sk-fakekey1234567890abcdef", kind: .apiKey))
+        #expect(ValueFingerprint("sk-fake_key_1234567890abcdef", kind: .apiKey)
+                == ValueFingerprint("sk-fake_key_1234567890abcdef", kind: .apiKey))
+    }
+
+    /// Private keys only lose whitespace: the same fake block with other line
+    /// breaks is one key, but a change in case is a different key.
+    @Test func privateKeysOnlyStripWhitespace() {
+        let block = "-----BEGIN RSA PRIVATE KEY-----\nFAKEabc123\nFAKEdef456\n-----END RSA PRIVATE KEY-----"
+        let rewrapped = "-----BEGIN RSA PRIVATE KEY-----\r\n  FAKEabc123FAKEdef456 \r\n-----END RSA PRIVATE KEY-----"
+        let otherCase = "-----BEGIN RSA PRIVATE KEY-----\nfakeabc123\nfakedef456\n-----END RSA PRIVATE KEY-----"
+        #expect(ValueFingerprint(block, kind: .privateKey) == ValueFingerprint(rewrapped, kind: .privateKey))
+        #expect(ValueFingerprint(block, kind: .privateKey) != ValueFingerprint(otherCase, kind: .privateKey))
+    }
 }
