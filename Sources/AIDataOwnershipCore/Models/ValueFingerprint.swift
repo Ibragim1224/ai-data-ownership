@@ -41,6 +41,8 @@ struct ValueFingerprint: Hashable, Sendable {
     ///   "sunny2031" are different passwords; two keys that differ only in
     ///   case are different keys).
     /// Email addresses are compared without case ("Jane@X.com" = "jane@x.com").
+    /// Phone numbers are compared by their digits, without the US/Canada
+    /// country code: "(202) 555-0143" = "+1 202 555 0143".
     ///
     /// - Private keys only lose their whitespace, because the same key block
     ///   is often pasted with different line breaks or indentation.
@@ -55,6 +57,10 @@ struct ValueFingerprint: Hashable, Sendable {
         case .email:
             // "Jane@X.com" and "jane@x.com" are the same address.
             return value.lowercased()
+        case .phone:
+            let digits = String(value.filter(\.isNumber))
+            // "12025550143" (with country code 1) is the same as "2025550143".
+            return digits.count == 11 && digits.hasPrefix("1") ? String(digits.dropFirst()) : digits
         }
     }
 }

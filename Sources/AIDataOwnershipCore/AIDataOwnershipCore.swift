@@ -34,6 +34,7 @@ public enum AIDataOwnershipCore {
     public static var yellowDetectors: [any Detector] {
         [
             EmailDetector(),          // #49
+            PhoneNumberDetector(),    // #50
         ]
     }
 

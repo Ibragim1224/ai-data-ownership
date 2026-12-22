@@ -15,7 +15,8 @@ public struct ScanReport: Codable, Sendable, Equatable {
     /// 2: chat titles are masked (version 1 caches may hold full titles).
     /// 3: adds `groups` (the same value found in several places = one group).
     /// 4: adds email findings (yellow); older caches have none, so re-scan.
-    public static let currentSchemaVersion = 4
+    /// 5: adds phone number findings (yellow); older caches have none, so re-scan.
+    public static let currentSchemaVersion = 5
     public let schemaVersion: Int
 
     /// Where the data came from, e.g. "chatgpt". Lets us compare Claude or
