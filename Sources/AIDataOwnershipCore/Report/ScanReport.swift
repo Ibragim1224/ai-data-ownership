@@ -13,7 +13,8 @@ public struct ScanReport: Codable, Sendable, Equatable {
 
     /// Bump this when the format changes, so old caches can be thrown away.
     /// 2: chat titles are masked (version 1 caches may hold full titles).
-    public static let currentSchemaVersion = 2
+    /// 3: adds `groups` (the same value found in several places = one group).
+    public static let currentSchemaVersion = 3
     public let schemaVersion: Int
 
     /// Where the data came from, e.g. "chatgpt". Lets us compare Claude or
@@ -52,6 +53,11 @@ public struct ScanReport: Codable, Sendable, Equatable {
     public let topRedConversations: [ConversationCount]
     /// Every finding, in chat and message order, with masked values only.
     public let findings: [ReportFinding]
+    /// The findings grouped by **unique value**: the same password pasted
+    /// into 4 chats is one group ("found in 4 chats"); two different
+    /// passwords are two groups, even though both are shown as `********`.
+    /// In the order each value was first found. Holds no value or fingerprint.
+    public let groups: [FindingGroup]
 
     // MARK: Score
 
@@ -129,6 +135,25 @@ public struct ScanReport: Codable, Sendable, Equatable {
         /// Already masked by the Scanner. Never the full value.
         public let maskedValue: String
     }
+
+    /// One unique sensitive value and everywhere it was found.
+    public struct FindingGroup: Codable, Sendable, Equatable {
+        public let kind: FindingKind
+        /// The worst severity among the group's findings.
+        public let severity: Severity
+        /// Masked, e.g. `********` or `***-**-6789`. Never the full value.
+        public let maskedValue: String
+        /// Chats this value was found in, each once, in the order found.
+        public let conversationIds: [String]
+        /// Positions of this group's findings in `ScanReport.findings`,
+        /// so the app can list every place it was found.
+        public let findingIndices: [Int]
+
+        /// "Found in N chats".
+        public var conversationCount: Int { conversationIds.count }
+        /// How many times the value was found in total.
+        public var findingCount: Int { findingIndices.count }
+    }
 }
 
 // MARK: - Building a report
@@ -195,6 +220,8 @@ extension ScanReport {
         }
         self.findings = reportFindings
         findingCount = reportFindings.count
+        let findingGroups = Self.buildGroups(findings: findings, reportFindings: reportFindings)
+        groups = findingGroups
 
         findingsBySeverity = Severity.allCases.map { severity in
             SeverityCount(severity: severity, count: reportFindings.filter { $0.severity == severity }.count)
@@ -224,7 +251,7 @@ extension ScanReport {
         let score = Self.privacyScore(
             conversationCount: conversations.count,
             scannedMessageCount: scannedMessageCount,
-            findings: reportFindings
+            groups: findingGroups
         )
         privacyScore = score
         privacyBand = score.map(PrivacyBand.init(score:))
@@ -237,12 +264,58 @@ extension ScanReport {
         return calendar
     }
 
+    /// What makes two findings "the same value".
+    private enum GroupKey: Hashable {
+        /// Normal case: findings from the `Scanner` carry a fingerprint.
+        case fingerprint(FindingKind, ValueFingerprint)
+        /// Findings made by hand (tests, previews) have none: fall back to
+        /// kind + masked value, like before.
+        case masked(FindingKind, String)
+    }
+
+    /// Groups findings by kind + value fingerprint. `findings` and
+    /// `reportFindings` are the same list (same order), before and after
+    /// adding titles and dates.
+    private static func buildGroups(findings: [Finding], reportFindings: [ReportFinding]) -> [FindingGroup] {
+        var order: [GroupKey] = []
+        var indices: [GroupKey: [Int]] = [:]
+        for (index, finding) in findings.enumerated() {
+            let key: GroupKey = finding.valueFingerprint.map { .fingerprint(finding.kind, $0) }
+                ?? .masked(finding.kind, finding.maskedValue)
+            if indices[key] == nil { order.append(key) }
+            indices[key, default: []].append(index)
+        }
+        return order.map { key in
+            let members = indices[key]!.map { (index: $0, finding: reportFindings[$0]) }
+            var chats: [String] = []
+            for member in members where !chats.contains(member.finding.conversationId) {
+                chats.append(member.finding.conversationId)
+            }
+            return FindingGroup(
+                kind: members[0].finding.kind,
+                severity: members.map(\.finding.severity).max() ?? .safe,
+                maskedValue: members[0].finding.maskedValue,
+                conversationIds: chats,
+                findingIndices: members.map(\.index)
+            )
+        }
+    }
+
+    /// The privacy score from unique values (`ScanReport.groups`): each
+    /// group counts once. Same rules as `privacyScore(...findings:)` below.
+    public static func privacyScore(conversationCount: Int, scannedMessageCount: Int, groups: [FindingGroup]) -> Int? {
+        guard conversationCount > 0, scannedMessageCount > 0 else { return nil }
+        return score(severities: groups.map(\.severity))
+    }
+
     /// The privacy score, from 0 to 100 (higher is better), or `nil` when
     /// there were no conversations or no scanned messages.
     ///
     /// Rules, in this order:
     /// 1. Count **unique** findings: same kind + same masked value counts
     ///    once (the same SSN pasted into 20 chats is one problem, not 20).
+    ///    (`ScanReport` itself uses `privacyScore(...groups:)`, which counts
+    ///    by the real value instead, so two different passwords count twice.)
     /// 2. Start at 100.
     ///    - Each unique **red** finding: −10.
     ///    - Each unique **yellow** finding: −2, but yellow takes off at most 20 in total.
@@ -255,9 +328,9 @@ extension ScanReport {
     /// limit). 1 red → 90, capped to 59. 2 red + 5 yellow → 70, capped to 59.
     /// 6 red → 40. 12 red → 0.
     ///
-    /// Note: two different values with the same mask (for example two cards
-    /// ending in the same 4 digits, or two passwords, which are always
-    /// `********`) count as one, because the report only keeps masked values.
+    /// Note: in this version, two different values with the same mask (for
+    /// example two passwords, which are always `********`) count as one,
+    /// because `ReportFinding` only keeps masked values.
     public static func privacyScore(conversationCount: Int, scannedMessageCount: Int, findings: [ReportFinding]) -> Int? {
         guard conversationCount > 0, scannedMessageCount > 0 else { return nil }
 
@@ -267,8 +340,13 @@ extension ScanReport {
             let key = finding.kind.rawValue + "|" + finding.maskedValue
             unique[key] = max(unique[key] ?? .safe, finding.severity)
         }
-        let red = unique.values.filter { $0 == .danger }.count
-        let yellow = unique.values.filter { $0 == .caution }.count
+        return score(severities: Array(unique.values))
+    }
+
+    /// Steps 2-4 of the score: one severity per unique value.
+    private static func score(severities: [Severity]) -> Int {
+        let red = severities.filter { $0 == .danger }.count
+        let yellow = severities.filter { $0 == .caution }.count
 
         // 2. Deductions.
         var score = 100 - 10 * red - min(2 * yellow, 20)
