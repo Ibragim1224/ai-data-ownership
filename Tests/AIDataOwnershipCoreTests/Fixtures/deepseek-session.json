@@ -1,0 +1,49 @@
+{
+  "id": "ds-0001",
+  "title": "Fake form help",
+  "inserted_at": "2025-03-01T10:00:00",
+  "updated_at": "2025-03-01T10:05:00.250000",
+  "current_message_id": 999,
+  "messages": [
+    {
+      "id": 1, "parent_id": null, "role": "USER", "status": "FINISHED",
+      "inserted_at": "2025-03-01T10:00:00",
+      "fragments": [
+        { "type": "REQUEST", "content": "Fake test: my SSN is 123-45-6789, can you fill the form?" },
+        { "type": "FILE", "file_name": "fake-form.pdf", "content": "ATTACHMENT TEXT, never read: SSN 234-56-7890" }
+      ]
+    },
+    {
+      "id": 2, "parent_id": 1, "role": "ASSISTANT", "status": "FINISHED",
+      "inserted_at": "2025-03-01T10:01:00Z",
+      "fragments": [
+        { "type": "THINK", "content": "The user pasted a social security number." },
+        { "type": "RESPONSE", "content": "Please keep your SSN 123-45-6789 private." }
+      ]
+    },
+    {
+      "id": 3, "parent_id": 1, "role": "assistant", "status": "FINISHED",
+      "inserted_at": "2025-03-01T10:02:00+00:00",
+      "fragments": [
+        { "type": "RESPONSE", "content": "Regenerated answer: I can't fill forms." },
+        { "type": "SEARCH", "results": [ { "url": "https://example.invalid/page", "title": "Fake result" } ] }
+      ]
+    },
+    {
+      "id": 4, "parent_id": 3, "role": "user", "status": "FINISHED",
+      "inserted_at": "2025-03-01T10:03:00",
+      "fragments": [
+        { "type": "REQUEST", "content": "Ok, thanks." },
+        { "type": "SOME_FUTURE_TYPE", "content": "unknown fragment" }
+      ]
+    },
+    {
+      "id": "5", "parent_id": "4", "role": "ASSISTANT", "status": "FINISHED",
+      "inserted_at": "not a date",
+      "unknown_key": { "nested": [1, 2, 3] },
+      "fragments": [
+        { "type": "TEMPLATE_RESPONSE", "content": "You're welcome." }
+      ]
+    }
+  ]
+}
