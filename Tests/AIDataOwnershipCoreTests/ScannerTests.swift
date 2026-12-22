@@ -41,7 +41,7 @@ struct ScannerTests {
         #expect(FindingKind.allCases.count == 10)
         for kind in FindingKind.allCases {
             #expect(!kind.displayName.isEmpty)
-            // Email (#49) and phone (#50) are the yellow kinds so far.
+            // Email (#49) and phone (#50) are yellow; every other kind here is red.
             #expect(kind.severity == ([.email, .phone].contains(kind) ? .caution : .danger))
         }
     }

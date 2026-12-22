@@ -47,6 +47,10 @@ struct EmailDetectorTests {
         ("x1@fake-demo.abcdefghijklmnopqrstuvwx", "x1@fake-demo.abcdefghijklmnopqrstuvwx"),   // 24-letter last label
         (String(repeating: "a", count: 64) + "@fakemail-demo.com",
          String(repeating: "a", count: 64) + "@fakemail-demo.com"),                           // 64-char local part
+        ("https://fake-site.com/?to=jane@fakemail-demo.com", "jane@fakemail-demo.com"),      // in a URL query, not user info
+        ("https://fake-site.com/u/jane@fakemail-demo.com", "jane@fakemail-demo.com"),        // in a URL path
+        ("https://fake-site.com/a jane@fakemail-demo.com", "jane@fakemail-demo.com"),        // URL before, then a space
+        ("p!ss jane@fakemail-demo.com", "jane@fakemail-demo.com"),                           // "!" in an earlier word
     ]
 
     @Test(arguments: accepted.indices)
@@ -90,6 +94,11 @@ struct EmailDetectorTests {
         "https://jane:hunter2@fakehost-demo.com/path",
         "postgres://admin:FakePass9@db.fakehost-demo.com:5432/app",
         "https://jane@fakehost-demo.com/repo",
+        "https://user:p!ss@fakehost-demo.com",          // "!" in the password
+        "https://user:pa$$word@fakehost-demo.com/x",    // "$" in the password
+        "ftp://jane:f!ke$pw@files.fakehost-demo.com",   // both
+        "see https://user:a!b$c@fakehost-demo.com now", // inside a sentence
+        "https://user:p@ss@fakehost-demo.com",          // "@" in the password
         // File names, version pins, scoped packages.
         "icon@2x.png", "logo@3x.jpg", "photo@large.jpeg", "anim@2x.gif", "img@dark.svg", "pic@small.webp",
         "theme@v2.css", "bundle@min.js", "data@v1.json", "notes@old.txt", "doc@final.pdf", "backup@full.zip",
