@@ -13,10 +13,8 @@ public enum AIDataOwnershipCore {
     /// Version of the core library.
     public static let version = "0.1.0"
 
-    /// Every red-level detector in the core library. The scan report and the
-    /// app (`DetectorRegistry`) use this list, so a detector is only active
-    /// once it is added here.
-    /// Add new detectors here when they are merged.
+    /// Every red-level detector in the core library.
+    /// Add new red detectors here when they are merged.
     public static var redDetectors: [any Detector] {
         [
             SSNDetector(),            // #4
@@ -31,13 +29,28 @@ public enum AIDataOwnershipCore {
         ]
     }
 
+    /// Every yellow-level ("caution") detector in the core library.
+    /// Add new yellow detectors here when they are merged.
+    public static var yellowDetectors: [any Detector] {
+        [
+            EmailDetector(),          // #49
+        ]
+    }
+
+    /// All detectors that are switched on: red + yellow. The scan report,
+    /// chat-title masking and the app (`DetectorRegistry`) use this list,
+    /// so a detector is only active once it is in one of the two lists above.
+    public static var defaultDetectors: [any Detector] {
+        redDetectors + yellowDetectors
+    }
+
     /// One call from export to report: parse a ChatGPT `conversations.json`,
     /// scan it with `detectors`, and build a `ScanReport`.
     ///
     /// Throws `ChatGPTExportParserError` if the data isn't a valid export.
     public static func scanChatGPTExport(
         data: Data,
-        detectors: [any Detector] = redDetectors,
+        detectors: [any Detector] = defaultDetectors,
         includeAssistantMessages: Bool = false,
         calendar: Calendar = ScanReport.utcCalendar
     ) throws -> ScanReport {
@@ -50,7 +63,7 @@ public enum AIDataOwnershipCore {
     /// memory-mapped instead of copied into RAM.
     public static func scanChatGPTExport(
         contentsOf url: URL,
-        detectors: [any Detector] = redDetectors,
+        detectors: [any Detector] = defaultDetectors,
         includeAssistantMessages: Bool = false,
         calendar: Calendar = ScanReport.utcCalendar
     ) throws -> ScanReport {
@@ -65,7 +78,7 @@ public enum AIDataOwnershipCore {
     /// Throws `ClaudeExportParserError` if the data isn't a valid export.
     public static func scanClaudeExport(
         data: Data,
-        detectors: [any Detector] = redDetectors,
+        detectors: [any Detector] = defaultDetectors,
         includeAssistantMessages: Bool = false,
         calendar: Calendar = ScanReport.utcCalendar
     ) throws -> ScanReport {
@@ -79,7 +92,7 @@ public enum AIDataOwnershipCore {
     /// (see `ClaudeExportReader`). Throws `ClaudeExportParserError` or `ZipError`.
     public static func scanClaudeExport(
         contentsOf urls: [URL],
-        detectors: [any Detector] = redDetectors,
+        detectors: [any Detector] = defaultDetectors,
         includeAssistantMessages: Bool = false,
         calendar: Calendar = ScanReport.utcCalendar,
         tempDirectory: URL = ExportZipReader.defaultTempDirectory

@@ -41,9 +41,10 @@ struct TitleBaselineTests {
     // MARK: The lists can't drift apart
 
     @Test func baselineHasEveryRedDetector() {
-        // The app's DetectorRegistry.all is AIDataOwnershipCore.redDetectors,
+        // The app's DetectorRegistry.all is AIDataOwnershipCore.defaultDetectors,
         // so this also covers the app (see ExportImportKitTests for the app-side check).
-        #expect(Self.typeNames(Masker.titleBaselineDetectors) == Self.typeNames(AIDataOwnershipCore.redDetectors))
+        #expect(Self.typeNames(Masker.titleBaselineDetectors) == Self.typeNames(AIDataOwnershipCore.defaultDetectors))
+        #expect(Self.typeNames(Masker.titleBaselineDetectors).contains("EmailDetector"))
     }
 
     @Test func baselineSSNDoesNotNeedAContextWord() {

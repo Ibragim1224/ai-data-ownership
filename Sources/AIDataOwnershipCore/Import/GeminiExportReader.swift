@@ -159,7 +159,7 @@ extension AIDataOwnershipCore {
     /// Throws `GeminiExportError` or `ZipError` if the files can't be read.
     public static func scanGeminiExport(
         _ urls: [URL],
-        detectors: [any Detector] = redDetectors,
+        detectors: [any Detector] = defaultDetectors,
         includeAssistantMessages: Bool = false,
         calendar: Calendar = ScanReport.utcCalendar
     ) throws -> ScanReport {

@@ -268,7 +268,7 @@ extension AIDataOwnershipCore {
     /// Throws `DeepSeekExportError` or `ZipError` if the export can't be read.
     public static func scanDeepSeekExport(
         contentsOf url: URL,
-        detectors: [any Detector] = redDetectors,
+        detectors: [any Detector] = defaultDetectors,
         includeAssistantMessages: Bool = false,
         calendar: Calendar = ScanReport.utcCalendar,
         tempDirectory: URL = ExportZipReader.defaultTempDirectory

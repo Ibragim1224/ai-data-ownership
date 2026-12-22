@@ -14,7 +14,8 @@ public struct ScanReport: Codable, Sendable, Equatable {
     /// Bump this when the format changes, so old caches can be thrown away.
     /// 2: chat titles are masked (version 1 caches may hold full titles).
     /// 3: adds `groups` (the same value found in several places = one group).
-    public static let currentSchemaVersion = 3
+    /// 4: adds email findings (yellow); older caches have none, so re-scan.
+    public static let currentSchemaVersion = 4
     public let schemaVersion: Int
 
     /// Where the data came from, e.g. "chatgpt". Lets us compare Claude or
@@ -171,7 +172,7 @@ extension ScanReport {
     ///   - topLimit: how many chats go in `topRedConversations`.
     ///   - titleDetectors: extra detectors used to mask chat titles.
     ///     Titles are **always** masked: `Masker.titleBaselineDetectors`
-    ///     (every red detector; SSNs without a context word) run on top of
+    ///     (every default detector; SSNs without a context word) run on top of
     ///     this list, so an empty list can't turn masking off.
     public init(
         conversations: [Conversation],
@@ -180,7 +181,7 @@ extension ScanReport {
         includesAssistantMessages: Bool = false,
         calendar: Calendar = ScanReport.utcCalendar,
         topLimit: Int = 5,
-        titleDetectors: [any Detector] = AIDataOwnershipCore.redDetectors
+        titleDetectors: [any Detector] = AIDataOwnershipCore.defaultDetectors
     ) {
         schemaVersion = Self.currentSchemaVersion
         self.source = source
