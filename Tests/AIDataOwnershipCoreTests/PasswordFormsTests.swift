@@ -203,6 +203,8 @@ struct PasswordFormsTests {
         let chunk = "password pw \"password\": \"" + String(repeating: "a", count: 120) + " pw:pw:"
             + String(repeating: "b", count: 300) + " 'pw' ' password: \n" + String(repeating: "c", count: 90)
             + " is my password manager \"pw\" -> \"" + String(repeating: "d", count: 250)
+            + " password is - pw - x -> y password is " + String(repeating: " ", count: 500) + "\n"
+            + "pw -> " + String(repeating: " ", count: 500) + "\npassword" + String(repeating: " ", count: 500) + "\n"
             + " password: River#22 \n"
         return String(repeating: chunk, count: max(1, bytes / chunk.utf8.count))
     }
@@ -229,5 +231,20 @@ struct PasswordFormsTests {
         let values = found(in: largeText)
         #expect(values.filter { $0 == "River#22" }.count == largeText.components(separatedBy: "River#22").count - 1)
         #expect(values.allSatisfy { !$0.contains("\n") && $0.count <= 400 })   // values never cross a line
+    }
+
+    /// A password word followed by a long run of spaces (or tabs) and a line
+    /// break: nothing to report, and the scan time must grow linearly with
+    /// the run length. Indices: 0 = "password" + spaces, 1 = "pw" + spaces,
+    /// 2 = "password" + tabs, 3 = "pw ->" + spaces.
+    @Test(arguments: 0..<4)
+    func longSpaceRunGrowsLinearly(index: Int) {
+        let (word, space) = [("password", " "), ("pw", " "), ("password", "\t"), ("pw ->", " ")][index]
+        let smallText = word + String(repeating: space, count: 50_000) + "\n"
+        let largeText = word + String(repeating: space, count: 200_000) + "\n"
+        #expect(found(in: largeText).isEmpty)
+        let small = max(bestTime(smallText), 0.002)
+        let large = bestTime(largeText)
+        #expect(large < small * 8, "50,000 spaces: \(small) s, 200,000 spaces: \(large) s")
     }
 }

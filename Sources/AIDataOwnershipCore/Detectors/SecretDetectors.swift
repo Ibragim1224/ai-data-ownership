@@ -136,11 +136,14 @@ public struct PasswordDetector: Detector {
     // `(?<![A-Za-z])` instead of `\b`: `\b` fails after "_" (DB_PASSWORD).
     // `[ \t]*` instead of `\s*`: never jump to the next line for the value.
     // `(?<=[ \t])` is the "only spaces" separator: it needs at least one space.
+    // `[ \t]*+` is possessive (never gives spaces back). With a plain `[ \t]*`
+    // on both sides of the empty separator, "password" + N spaces + a line
+    // break could be split N*N/2 ways before failing, which is quadratic.
     // Quoted values are limited to 200 characters so a missing closing quote
     // can't make each password word read to the end of a very long line.
     private static let keyPattern = try! NSRegularExpression(
-        pattern: #"(?<![A-Za-z])"# + words + #"\b["']?[ \t]*"#
-            + #"(:|=|\bis\b(?:[ \t]*[:\-])?|->|-(?=[ \t])|(?<=[ \t]))[ \t]*"#
+        pattern: #"(?<![A-Za-z])"# + words + #"\b["']?[ \t]*+"#
+            + #"(:|=|\bis\b(?:[ \t]*[:\-])?|->|-(?=[ \t])|(?<=[ \t]))[ \t]*+"#
             + #"("[^"\r\n]{1,200}"|'[^'\r\n]{1,200}'|\S+)"#,
         options: [.caseInsensitive]
     )
