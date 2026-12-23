@@ -26,6 +26,13 @@ public enum Masker {
             let chars = Array(value.filter { !$0.isWhitespace })
             guard chars.count >= 8 else { return fullyHidden }
             return "****" + String(chars.suffix(4))
+        case .email:
+            // ***@fakemail-demo.com: the whole name part is hidden, the
+            // domain is kept (in lowercase) so the user knows which address it is.
+            guard let at = value.lastIndex(of: "@") else { return fullyHidden }
+            let domain = value[value.index(after: at)...]
+            guard !domain.isEmpty else { return fullyHidden }
+            return "***@" + domain.lowercased()
         }
     }
 
@@ -55,17 +62,17 @@ public enum Masker {
     /// Masks a chat title.
     ///
     /// Always uses `titleBaselineDetectors` (every detector in
-    /// `AIDataOwnershipCore.redDetectors`; SSNs without a context word)
+    /// `AIDataOwnershipCore.defaultDetectors`; SSNs without a context word)
     /// together with the `detectors` you pass. So title masking can't be
     /// switched off: even an empty `detectors` list still masks SSNs, cards,
-    /// secrets, IBANs, routing/account numbers and passport numbers.
+    /// secrets, IBANs, routing/account numbers, passport numbers and emails.
     public static func maskTitle(_ title: String, detectors: [any Detector]) -> String {
         maskSensitiveValues(in: title, detectors: titleBaselineDetectors + detectors)
     }
 
     /// The detectors every chat title is masked with, no matter what is passed in.
     ///
-    /// Built from `AIDataOwnershipCore.redDetectors` (the same list the app's
+    /// Built from `AIDataOwnershipCore.defaultDetectors` (the same list the app's
     /// `DetectorRegistry` uses), so a newly merged detector masks titles too
     /// and the two lists can't drift apart.
     ///
@@ -75,7 +82,7 @@ public enum Masker {
     /// "account number", "passport"): without them every 9-digit number in a
     /// title would be hidden. Message text always keeps the normal rules.
     public static var titleBaselineDetectors: [any Detector] {
-        AIDataOwnershipCore.redDetectors.map { (detector: any Detector) -> any Detector in
+        AIDataOwnershipCore.defaultDetectors.map { (detector: any Detector) -> any Detector in
             detector is SSNDetector ? SSNDetector(requiresContextWord: false) : detector
         }
     }

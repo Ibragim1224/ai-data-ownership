@@ -8,6 +8,7 @@ public enum FindingKind: String, Sendable, CaseIterable, Codable {
     case bankAccount
     case iban
     case passport
+    case email
 
     /// Human-readable name for the UI.
     public var displayName: String {
@@ -20,15 +21,19 @@ public enum FindingKind: String, Sendable, CaseIterable, Codable {
         case .bankAccount: "Bank account number"
         case .iban: "IBAN"
         case .passport: "Passport number"
+        case .email: "Email address"
         }
     }
 
     /// How risky this kind of data is.
-    /// All starting kinds can be used for fraud or account takeover, so they are red.
+    /// Kinds that can be used for fraud or account takeover are red.
+    /// Contact details that people often share on purpose (email) are yellow.
     public var severity: Severity {
         switch self {
         case .ssn, .creditCard, .apiKey, .password, .privateKey, .bankAccount, .iban, .passport:
             .danger
+        case .email:
+            .caution
         }
     }
 }

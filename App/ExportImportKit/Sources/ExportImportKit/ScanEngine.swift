@@ -74,12 +74,12 @@ public struct ScanProgress: Sendable, Equatable {
 
 /// The detectors the app runs.
 ///
-/// Uses the core's list of merged detectors (`AIDataOwnershipCore.redDetectors`).
+/// Uses the core's list of merged detectors (`AIDataOwnershipCore.defaultDetectors`, red + yellow).
 /// Chat titles are masked with the same list (`Masker.titleBaselineDetectors`),
 /// so the app and the core can't drift apart (checked in ExportImportKitTests).
 public enum DetectorRegistry {
     public static var all: [any Detector] {
-        AIDataOwnershipCore.redDetectors
+        AIDataOwnershipCore.defaultDetectors
     }
 }
 

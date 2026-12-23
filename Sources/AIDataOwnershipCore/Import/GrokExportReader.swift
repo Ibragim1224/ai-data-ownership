@@ -147,7 +147,7 @@ extension AIDataOwnershipCore {
     /// Throws `GrokExportError` or `ZipError` if the export can't be read.
     public static func scanGrokExport(
         contentsOf url: URL,
-        detectors: [any Detector] = redDetectors,
+        detectors: [any Detector] = defaultDetectors,
         includeAssistantMessages: Bool = false,
         calendar: Calendar = ScanReport.utcCalendar,
         tempDirectory: URL = ExportZipReader.defaultTempDirectory
@@ -160,7 +160,7 @@ extension AIDataOwnershipCore {
     /// Same, for the bytes of a `prod-grok-backend.json` file.
     public static func scanGrokExport(
         data: Data,
-        detectors: [any Detector] = redDetectors,
+        detectors: [any Detector] = defaultDetectors,
         includeAssistantMessages: Bool = false,
         calendar: Calendar = ScanReport.utcCalendar
     ) throws -> ScanReport {

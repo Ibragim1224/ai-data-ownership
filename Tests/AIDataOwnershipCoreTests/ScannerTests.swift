@@ -38,10 +38,11 @@ struct ScannerTests {
     }
 
     @Test func everyKindHasNameAndSeverity() {
-        #expect(FindingKind.allCases.count == 8)
+        #expect(FindingKind.allCases.count == 9)
         for kind in FindingKind.allCases {
             #expect(!kind.displayName.isEmpty)
-            #expect(kind.severity == .danger)
+            // Email (#49) is yellow; every other kind here is red.
+            #expect(kind.severity == (kind == .email ? .caution : .danger))
         }
     }
 

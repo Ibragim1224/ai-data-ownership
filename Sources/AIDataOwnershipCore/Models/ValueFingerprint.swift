@@ -40,6 +40,8 @@ struct ValueFingerprint: Hashable, Sendable {
     /// - Passwords and API keys are kept exactly as typed ("Sunny-2031" and
     ///   "sunny2031" are different passwords; two keys that differ only in
     ///   case are different keys).
+    /// Email addresses are compared without case ("Jane@X.com" = "jane@x.com").
+    ///
     /// - Private keys only lose their whitespace, because the same key block
     ///   is often pasted with different line breaks or indentation.
     static func normalize(_ value: String, kind: FindingKind) -> String {
@@ -50,6 +52,9 @@ struct ValueFingerprint: Hashable, Sendable {
             return String(value.filter { !$0.isWhitespace })
         case .ssn, .creditCard, .bankAccount, .iban, .passport:
             return String(value.filter { $0.isLetter || $0.isNumber }).uppercased()
+        case .email:
+            // "Jane@X.com" and "jane@x.com" are the same address.
+            return value.lowercased()
         }
     }
 }
