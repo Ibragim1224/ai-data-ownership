@@ -223,22 +223,42 @@ struct GeminiExportParserTests {
     // MARK: Hardening (timing limits are loose: macOS CI runners are slow)
 
     @Test func manyRecordsParseQuickly() throws {
-        var records: [Any] = []
-        for i in 0..<20_000 {
-            let time = Date(timeIntervalSince1970: 1_767_225_600 + Double(i) * 600)
-            records.append(geminiRecord("Prompted fake question \(i)", time: ISO8601DateFormatter().string(from: time),
-                                        reply: "<p>Fake <b>answer</b> \(i) &amp; more</p>"))
+        // Fake export with "count" records (one prompt + one reply each).
+        let formatter = ISO8601DateFormatter()
+        func fakeExport(_ count: Int) throws -> Data {
+            var records: [Any] = []
+            for i in 0..<count {
+                let time = Date(timeIntervalSince1970: 1_767_225_600 + Double(i) * 600)
+                records.append(geminiRecord("Prompted fake question \(i)", time: formatter.string(from: time),
+                                            reply: "<p>Fake <b>answer</b> \(i) &amp; more</p>"))
+            }
+            return try geminiJSON(records)
         }
-        let data = try geminiJSON(records)
-        var best = Double.infinity
-        var export: GeminiExport?
-        for _ in 0..<3 {
-            let start = Date()
-            export = try GeminiExportParser.parse(data: data)
-            best = min(best, Date().timeIntervalSince(start))
+        // Fastest of a few runs, to reduce noise from a busy machine.
+        func bestTime(_ data: Data, runs: Int) throws -> (seconds: Double, export: GeminiExport?) {
+            var best = Double.infinity
+            var export: GeminiExport?
+            for _ in 0..<runs {
+                let start = Date()
+                export = try GeminiExportParser.parse(data: data)
+                best = min(best, Date().timeIntervalSince(start))
+            }
+            return (best, export)
         }
-        #expect(export?.conversations.flatMap(\.messages).count == 40_000)
-        #expect(best < 5, "took \(best) s")
+
+        // Time a small and a 4x larger export on the same machine, so the
+        // check does not depend on how fast the machine is.
+        let small = try bestTime(fakeExport(5_000), runs: 3)
+        let large = try bestTime(fakeExport(20_000), runs: 2)
+        #expect(large.export?.conversations.flatMap(\.messages).count == 40_000)
+
+        // 4x the records: linear parsing takes about 4x the time, quadratic
+        // about 16x. 10x leaves room for noise but fails on quadratic growth.
+        // (The floor avoids dividing by a tiny time on a very fast machine.)
+        let growth = large.seconds / max(small.seconds, 0.005)
+        #expect(growth < 10, "5,000 records: \(small.seconds) s, 20,000 records: \(large.seconds) s, growth \(growth)x")
+        // Loose limit, only to catch a hang.
+        #expect(large.seconds < 60, "took \(large.seconds) s")
     }
 
     @Test func hugeReplyHTMLIsStrippedQuickly() {
