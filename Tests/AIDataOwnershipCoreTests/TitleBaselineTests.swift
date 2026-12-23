@@ -45,6 +45,7 @@ struct TitleBaselineTests {
         // so this also covers the app (see ExportImportKitTests for the app-side check).
         #expect(Self.typeNames(Masker.titleBaselineDetectors) == Self.typeNames(AIDataOwnershipCore.defaultDetectors))
         #expect(Self.typeNames(Masker.titleBaselineDetectors).contains("EmailDetector"))
+        #expect(Self.typeNames(Masker.titleBaselineDetectors).contains("PhoneNumberDetector"))
     }
 
     @Test func baselineSSNDoesNotNeedAContextWord() {

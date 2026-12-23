@@ -316,6 +316,8 @@ extension FindingKind {
             "Delete those chats. If you're worried, ask your passport office what to do."
         case .email:
             "Often fine to share. If you'd rather keep it private, delete those chats."
+        case .phone:
+            "Often fine to share. If you'd rather keep it private, delete those chats."
         }
     }
 }

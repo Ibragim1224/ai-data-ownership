@@ -33,6 +33,9 @@ public enum Masker {
             let domain = value[value.index(after: at)...]
             guard !domain.isEmpty else { return fullyHidden }
             return "***@" + domain.lowercased()
+        case .phone:
+            // *** *** 0143: only the last 4 digits, whatever the format.
+            return "*** *** " + lastDigits(value, count: 4)
         }
     }
 
@@ -65,7 +68,7 @@ public enum Masker {
     /// `AIDataOwnershipCore.defaultDetectors`; SSNs without a context word)
     /// together with the `detectors` you pass. So title masking can't be
     /// switched off: even an empty `detectors` list still masks SSNs, cards,
-    /// secrets, IBANs, routing/account numbers, passport numbers and emails.
+    /// secrets, IBANs, routing/account numbers, passport numbers, emails and phone numbers.
     public static func maskTitle(_ title: String, detectors: [any Detector]) -> String {
         maskSensitiveValues(in: title, detectors: titleBaselineDetectors + detectors)
     }
