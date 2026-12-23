@@ -23,12 +23,14 @@ struct SSNDetectorMoreFormsTests {
         ("social # 456-78-9012", "456-78-9012"),
         ("My Social number is 456-78-9012", "456-78-9012"),
         ("social no. 456-78-9012", "456-78-9012"),
+        ("social" + String(repeating: " ", count: 14) + "456-78-9012", "456-78-9012"),   // exactly 20 characters before
         // 2. abbreviations
         ("S.S.N. 456-78-9012", "456-78-9012"),
         ("SS# 456-78-9012", "456-78-9012"),
         ("SS # 456-78-9012", "456-78-9012"),
         ("SSN#456-78-9012", "456-78-9012"),
         ("Soc. Sec. No. 456-78-9012", "456-78-9012"),
+        ("SSNs 456-78-9012", "456-78-9012"),
         // 3. other separators
         ("SSN 456.78.9012", "456.78.9012"),
         ("SSN 456\u{2013}78\u{2013}9012", "456\u{2013}78\u{2013}9012"),   // en dash
@@ -82,6 +84,7 @@ struct SSNDetectorMoreFormsTests {
         "my social network" + String(repeating: " and more", count: 6) + " 456-78-9012",
         "social worker 456-78-9012",
         "antisocial 456-78-9012",
+        "social" + String(repeating: " ", count: 15) + "456-78-9012",   // 21 characters before: just too far
         "social" + String(repeating: " ", count: 20) + "456-78-9012",   // more than 20 characters away
         "social, call 456-78-9012",                                      // other words in between
         // SSA rules and known fakes, also with the new forms and words
@@ -112,6 +115,11 @@ struct SSNDetectorMoreFormsTests {
         // "SS" without "#", or "#" in another word
         "SS 456-78-9012",
         "class # 456-78-9012",
+        // context words count only as whole words
+        "tinder 456-78-9012",
+        "xSSN 456-78-9012",
+        "W-20 456-78-9012",
+        "1040s 456-78-9012",
     ])
     func ignoresNonSSN(text: String) {
         #expect(matches(text).isEmpty)
