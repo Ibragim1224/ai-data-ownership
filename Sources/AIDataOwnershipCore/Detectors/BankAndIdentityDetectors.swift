@@ -162,26 +162,93 @@ public struct RoutingNumberDetector: Detector {
 
 // MARK: - US bank account number
 
-/// Finds US bank account numbers: 6 to 17 digits, only when "account
-/// number", "acct", "checking", or "savings" is within 40 characters.
+/// Finds US bank account numbers: 6 to 17 digits, only with a context word.
 /// There is no checksum for account numbers, so the context word is required.
+///
+/// Rules:
+/// - Strong words count anywhere within 40 characters before or after the
+///   number: "bank account", "account number/num/no/#", "acct",
+///   "acc number/num/no/#" and "A/C".
+/// - "checking" and "savings" are weaker: they are also used for money
+///   ("I saved 1500000 in my savings"). They count only when the number
+///   comes right after them, with nothing in between except the words
+///   account, acct, acc, number, num, no, is, "#" or ":"
+///   ("checking account 12345678", "my savings is 12345678").
+/// - The number may be written in groups of 4+ digits joined by a single
+///   dash or space ("1234-5678-9012", "1234 5678 9012"), 6 to 17 digits in total.
+/// - A number followed by a unit ("1000000 rows", "250000 dollars") or with a
+///   currency sign in front ("$250000") is an amount or a count, not an account.
 public struct BankAccountDetector: Detector {
     public let contextWindow: Int
     public init(contextWindow: Int = 40) { self.contextWindow = contextWindow }
 
-    private static let pattern = try! NSRegularExpression(pattern: #"(?<![0-9])(?<![0-9]-)[0-9]{6,17}(?![0-9])(?!-[0-9])"#)
+    // Either groups of 4+ digits joined by single dashes/spaces, or one run
+    // of 6 to 17 digits. Not glued to other digits ("1-12345678" is skipped).
+    // A grouped number may not start right after "digit + space", so it
+    // doesn't start in the middle of a longer group chain such as an IBAN.
+    private static let pattern = try! NSRegularExpression(
+        pattern: #"(?<![0-9])(?<![0-9]-)(?:(?<![0-9] )[0-9]{4,}(?:[ -][0-9]{4,})+|[0-9]{6,17})(?![0-9])(?!-[0-9])"#
+    )
+
+    // Strong context words, searched within `contextWindow` before and after.
     private static let context = try! NSRegularExpression(
-        pattern: #"\b(account\s*(number|num|no\b|#)|acct|checking|savings)"#,
+        pattern: #"\b(bank\s+account|account\s*(number|num|no\b|#)|acct|acc\s*(number|num|no\b|#)|a/c\b)"#,
         options: [.caseInsensitive]
     )
+
+    // "checking"/"savings" directly before the number, with only the allowed
+    // words in between. Used on a short piece that ends where the number
+    // starts, so "$" means "right before the number". Possessive `*+` stops
+    // the regex from trying many ways to split a long run of spaces.
+    private static let weakContextBefore = try! NSRegularExpression(
+        pattern: #"\b(checking|savings)(?:\s*+(?:account|acct|acc|number|num|no\.?|is|#|:))*+\s*+$"#,
+        options: [.caseInsensitive]
+    )
+
+    // A unit straight after the number: it is a count or an amount.
+    private static let unitAfter = try! NSRegularExpression(
+        pattern: #"^\s?(rows|files|items|times|dollars|usd|bucks|points|miles)\b"#,
+        options: [.caseInsensitive]
+    )
+
+    // A currency sign straight before the number: it is an amount.
+    private static let currencyBefore = try! NSRegularExpression(pattern: #"[$€£¥₹]\s?$"#)
 
     public func detect(in text: String) -> [DetectedMatch] {
         let nsText = text as NSString
         return matchRanges(Self.pattern, in: text).compactMap { range in
-            guard hasContextWord(Self.context, near: range, in: nsText, window: contextWindow),
+            guard Self.digitCount(nsText.substring(with: range)) <= 17,
+                  !isAmountOrCount(range, in: nsText),
+                  hasContextWord(Self.context, near: range, in: nsText, window: contextWindow)
+                    || hasWeakWordRightBefore(range, in: nsText),
                   !isRoutingNumber(range, in: nsText) else { return nil }
             return Range(range, in: text).map { DetectedMatch(kind: .bankAccount, range: $0) }
         }
+    }
+
+    /// Digits in a candidate (the grouped form also has dashes or spaces).
+    /// The regex already makes sure there are at least 6.
+    private static func digitCount(_ candidate: String) -> Int {
+        candidate.utf16.filter { $0 >= 48 && $0 <= 57 }.count
+    }
+
+    /// True for "250000 dollars", "1000000 rows" or "$250000".
+    /// Only a few characters around the number are looked at.
+    private func isAmountOrCount(_ range: NSRange, in text: NSString) -> Bool {
+        let afterStart = range.location + range.length
+        let after = text.substring(with: NSRange(location: afterStart, length: min(12, text.length - afterStart)))
+        let beforeStart = max(0, range.location - 2)
+        let before = text.substring(with: NSRange(location: beforeStart, length: range.location - beforeStart))
+        return Self.unitAfter.firstMatch(in: after, range: NSRange(location: 0, length: (after as NSString).length)) != nil
+            || Self.currencyBefore.firstMatch(in: before, range: NSRange(location: 0, length: (before as NSString).length)) != nil
+    }
+
+    /// True if "checking" or "savings" comes right before the number, with
+    /// only the allowed words in between (see `weakContextBefore`).
+    private func hasWeakWordRightBefore(_ range: NSRange, in text: NSString) -> Bool {
+        let start = max(0, range.location - contextWindow)
+        let piece = text.substring(with: NSRange(location: start, length: range.location - start))
+        return Self.weakContextBefore.firstMatch(in: piece, range: NSRange(location: 0, length: (piece as NSString).length)) != nil
     }
 
     /// True for a valid 9-digit routing number with "routing"/"ABA"/"RTN"
