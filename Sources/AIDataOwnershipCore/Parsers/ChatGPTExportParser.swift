@@ -216,10 +216,30 @@ public enum ChatGPTExportParser {
 
     // MARK: - Helpers
 
-    /// Converts Unix seconds (whole or fractional) to a Date. Null, missing,
-    /// or non-number values become nil.
-    private static func date(_ value: Any?) -> Date? {
-        guard let number = value as? NSNumber, !(value is Bool) else { return nil }
-        return Date(timeIntervalSince1970: number.doubleValue)
+    /// 2000-01-01 00:00:00 UTC, in Unix seconds. Earlier times are not real chat dates.
+    static let earliestSeconds: Double = 946_684_800
+    /// 10000-01-01 00:00:00 UTC, in Unix seconds: the first moment that is too late.
+    static let tooLateSeconds: Double = 253_402_300_800
+    /// Whole numbers from here up are milliseconds (as seconds they would be in the year 5138 or later).
+    static let firstMilliseconds: Double = 100_000_000_000
+    /// The last millisecond of the year 9999.
+    static let lastMilliseconds: Double = 253_402_300_799_999
+
+    /// Converts a Unix time to a Date.
+    /// - Seconds, whole or fractional (`1700000000.5`).
+    /// - Whole numbers from 100000000000 to 253402300799999 are milliseconds.
+    /// Null, missing, non-number, boolean, NaN, infinite, negative values and
+    /// dates before the year 2000 or after 9999 become nil. A nil date never
+    /// drops the message; the report just doesn't place it in a month.
+    static func date(_ value: Any?) -> Date? {
+        // JSON true/false also arrive as NSNumber (1/0): never treat them as times.
+        guard let number = value as? NSNumber, !GrokExportParser.isJSONBoolean(number) else { return nil }
+        var seconds = number.doubleValue
+        guard seconds.isFinite, seconds >= 0 else { return nil }
+        if seconds.rounded() == seconds, seconds >= firstMilliseconds, seconds <= lastMilliseconds {
+            seconds /= 1000
+        }
+        guard seconds >= earliestSeconds, seconds < tooLateSeconds else { return nil }
+        return Date(timeIntervalSince1970: seconds)
     }
 }
