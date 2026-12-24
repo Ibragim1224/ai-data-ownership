@@ -119,6 +119,32 @@ struct PasswordCodeAndSentenceTests {
         #expect(found(in: text) == [expected])
     }
 
+    // MARK: Next word after "is"
+
+    /// A value with a digit or a symbol is reported even when the next word
+    /// is a state word: the next-word rule only applies to letters-only values.
+    @Test(arguments: [
+        ("my password is River#22 too", "River#22"),
+        ("my password is Harbor2024 now expired", "Harbor2024"),
+        ("the password is Hashed-River#22 too", "Hashed-River#22"),
+        ("password is Harbor2024 expired", "Harbor2024"),
+    ])
+    func valueWithDigitOrSymbolIgnoresNextWord(text: String, expected: String) {
+        #expect(found(in: text) == [expected])
+    }
+
+    /// A letters-only value before a state word, or a value that is a state
+    /// word itself, still gives no finding.
+    @Test(arguments: [
+        "the password is Really too short",
+        "the password is SHA256 hashed",
+        "password is Bcrypt-Encrypted",
+        "the password is Currently expired",
+    ])
+    func plainWordBeforeStateWordIsNotAPassword(text: String) {
+        #expect(found(in: text).isEmpty)
+    }
+
     /// Everything the #53 tests added is still found.
     @Test(arguments: PasswordFormsTests.allForms.indices)
     func formsFromIssue53StillFound(index: Int) {

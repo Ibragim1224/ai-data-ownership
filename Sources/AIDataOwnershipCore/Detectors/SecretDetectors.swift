@@ -130,7 +130,9 @@ public struct PrivateKeyDetector: Detector {
 ///   a function call (`input("Enter`), an index or generic type
 ///   (`os.environ["PW"]`, `Optional[str]`) or a dotted name like `self.password`.
 /// - After "is", ordinary state words like "Expired", "SHA256" or "too" are
-///   ignored, as the value or as the next word ("the password is SHA256 hashed").
+///   ignored as the value ("the password is SHA256 hashed"). The next word
+///   counts only when the value is letters only ("the password is Really too
+///   short"); "my password is River#22 too" is still reported.
 public struct PasswordDetector: Detector {
     public init() {}
 
@@ -206,8 +208,12 @@ public struct PasswordDetector: Detector {
             let quoted = text[result.range].first.map { $0 == "\"" || $0 == "'" } ?? false
             if !quoted, Self.looksLikeCode(value) { continue }
             // "the password is Expired", "the password is SHA256 hashed".
+            // The next word only counts when the value is letters only
+            // ("the password is Really too short"): a value with a digit or a
+            // symbol is reported even before a state word ("River#22 too").
             if separator.hasPrefix("is"),
-               Self.isStateWord(value) || Self.isStateWord(Self.nextWord(after: result.match.range, in: nsText)) {
+               Self.isStateWord(value)
+                || (value.allSatisfy(\.isLetter) && Self.isStateWord(Self.nextWord(after: result.match.range, in: nsText))) {
                 continue
             }
             found.append(range)
