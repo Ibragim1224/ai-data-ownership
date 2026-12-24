@@ -37,15 +37,27 @@ struct PasswordCodeAndSentenceTests {
         "password: SecretStr",
     ]
 
-    /// Ordinary sentences with a capital letter, digit or symbol after "is".
+    /// Ordinary sentences with "is". The lowercase lines are already skipped by
+    /// the strict rule (no capital, digit or symbol). The lines with a capital
+    /// letter or digit after "is" are skipped only by the state-word rule
+    /// (the value or the next word is a state word like "Stored" or "too").
     static let sentences = [
-        "the password is SHA256 hashed",
-        "your password is Expired",
+        // Skipped by the strict rule.
         "password is bcrypt-encrypted",
         "password is stored in the vault",
-        "password is Invalid",
         "the password is too short",
         "password is correct",
+        // Skipped by the state-word rule.
+        "the password is SHA256 hashed",
+        "your password is Expired",
+        "password is Invalid",
+        "password is Stored in the vault",
+        "password is Correct",
+        // "Too" alone is under the 6-character minimum, so a longer word
+        // before "too" is what tests the next-word part of the rule.
+        "the password is Really too short",
+        // Every part joined by "-" is a state word.
+        "password is Bcrypt-Encrypted",
     ]
 
     @Test(arguments: codeLines.indices)
@@ -96,6 +108,8 @@ struct PasswordCodeAndSentenceTests {
         (#"password = 'self.River#22'"#, "self.River#22"),
         // Only starts with a state word.
         ("password is Sha256#cat", "Sha256#cat"),
+        // Only one part joined by "-" is a state word.
+        ("password is Hashed-River#22", "Hashed-River#22"),
         // A digit after "(" is not a function call.
         ("password: Hunter(22)!", "Hunter(22)!"),
         // The next word is on the next line, so it doesn't count.

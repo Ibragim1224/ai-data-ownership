@@ -319,6 +319,7 @@ public struct PasswordDetector: Detector {
 
     /// True when the whole token (any case, without quotes and ending
     /// punctuation) is a state word. "Expired2024!" is not: it only starts with one.
+    /// Words joined by "-" count when every part is a state word ("Bcrypt-Encrypted").
     static func isStateWord(_ token: Substring) -> Bool {
         var start = token.startIndex
         var end = token.endIndex
@@ -326,7 +327,8 @@ public struct PasswordDetector: Detector {
         while start < end, trailingTrim.contains(token[token.index(before: end)]) || "!?".contains(token[token.index(before: end)]) {
             end = token.index(before: end)
         }
-        return stateWords.contains(token[start..<end].lowercased())
+        let parts = token[start..<end].lowercased().split(separator: "-", omittingEmptySubsequences: false)
+        return parts.allSatisfy { stateWords.contains(String($0)) }
     }
 
     /// The next word after `range` on the same line (at most 40 characters
