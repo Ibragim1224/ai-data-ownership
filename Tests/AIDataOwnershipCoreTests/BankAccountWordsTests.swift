@@ -110,6 +110,12 @@ struct BankAccountWordsTests {
         #expect(found("savings acct 123456789 2 times") == ["123456789"])
     }
 
+    @Test func groupedFormDoesNotStartInsideAGroupedIBAN() {
+        // Detector alone (no scanner overlap rule): a grouped number may not
+        // start right after "digit + space", so no part of the IBAN is taken.
+        #expect(found("acct DE89 3704 0044 0532 0130 00").isEmpty)
+    }
+
     @Test func groupedFormStopsAtSeventeenDigits() {
         #expect(found("acct 1234 5678 9012 34567") == ["1234 5678 9012 34567"]) // 17 digits
         #expect(found("acct 1234 5678 9012 345678").isEmpty)                    // 18 digits
