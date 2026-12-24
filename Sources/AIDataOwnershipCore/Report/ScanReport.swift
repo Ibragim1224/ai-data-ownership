@@ -364,7 +364,81 @@ extension ScanReport {
         return String(format: "%04d-%02d", parts.year ?? 0, parts.month ?? 0)
     }
 
+    /// The month of a date as one number: year * 12 + (month - 1).
+    /// Only for calendars with 12 months a year and no year resets
+    /// (Gregorian, ISO 8601). Years before year 1 count down from 0, so the
+    /// numbers stay in order across the era change.
+    static func monthIndex(_ date: Date, calendar: Calendar) -> Int {
+        let parts = calendar.dateComponents([.era, .year, .month], from: date)
+        let year = parts.year ?? 0
+        let ordered = parts.era == 0 ? 1 - year : year
+        return ordered * 12 + (parts.month ?? 1) - 1
+    }
+
+    /// The same text as `monthKey(_:calendar:)` for a `monthIndex` number.
+    static func monthKey(index: Int) -> String {
+        let ordered = Int((Double(index) / 12).rounded(.down))
+        let month = index - ordered * 12 + 1
+        let year = ordered <= 0 ? 1 - ordered : ordered   // the calendar shows years before 1 as positive
+        // Same as String(format: "%04d-%02d"), but much faster for ~100,000 months.
+        let yearText = String(year)
+        let yearPadding = String(repeating: "0", count: max(0, 4 - yearText.count))
+        return yearPadding + yearText + (month < 10 ? "-0" : "-") + String(month)
+    }
+
     private static func buildMonths(messages: [Message], findings: [ReportFinding], calendar: Calendar) -> [MonthStats] {
+        // Gregorian months can be counted with plain numbers, which stays fast
+        // even when the dates are thousands of years apart. Other calendars
+        // (for example with 13 months or eras that restart the year count)
+        // keep the month-by-month walk.
+        if calendar.identifier == .gregorian || calendar.identifier == .iso8601 {
+            return buildMonthsByNumber(messages: messages, findings: findings, calendar: calendar)
+        }
+        return buildMonthsByWalking(messages: messages, findings: findings, calendar: calendar)
+    }
+
+    /// One Calendar call per date; the months in between are filled in by
+    /// counting from the first to the last month number.
+    private static func buildMonthsByNumber(messages: [Message], findings: [ReportFinding], calendar: Calendar) -> [MonthStats] {
+        var messagesPer: [Int: Int] = [:]
+        var userPer: [Int: Int] = [:]
+        var findingsPer: [Int: [Severity: Int]] = [:]
+        var first = Int.max
+        var last = Int.min
+
+        for message in messages {
+            guard let date = message.createdAt else { continue }
+            let index = monthIndex(date, calendar: calendar)
+            messagesPer[index, default: 0] += 1
+            if message.role == .user { userPer[index, default: 0] += 1 }
+            first = min(first, index)
+            last = max(last, index)
+        }
+        for finding in findings {
+            guard let date = finding.messageDate else { continue }
+            let index = monthIndex(date, calendar: calendar)
+            findingsPer[index, default: [:]][finding.severity, default: 0] += 1
+            first = min(first, index)
+            last = max(last, index)
+        }
+        guard first <= last else { return [] }
+
+        // Every month from the first to the last, so months without activity
+        // still appear (with zeros) on the chart.
+        return (first...last).map { index in
+            let perSeverity = findingsPer[index] ?? [:]
+            return MonthStats(
+                month: monthKey(index: index),
+                messages: messagesPer[index] ?? 0,
+                userMessages: userPer[index] ?? 0,
+                safeFindings: perSeverity[.safe] ?? 0,
+                cautionFindings: perSeverity[.caution] ?? 0,
+                dangerFindings: perSeverity[.danger] ?? 0
+            )
+        }
+    }
+
+    private static func buildMonthsByWalking(messages: [Message], findings: [ReportFinding], calendar: Calendar) -> [MonthStats] {
         var messagesPer: [String: Int] = [:]
         var userPer: [String: Int] = [:]
         var findingsPer: [String: [Severity: Int]] = [:]
