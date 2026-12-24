@@ -176,6 +176,10 @@ public struct RoutingNumberDetector: Detector {
 ///   ("checking account 12345678", "my savings is 12345678").
 /// - The number may be written in groups of 4+ digits joined by a single
 ///   dash or space ("1234-5678-9012", "1234 5678 9012"), 6 to 17 digits in total.
+/// - If the first group already has 6 or more digits and a space comes after
+///   it, it is a full account number on its own and the next number belongs
+///   to the sentence: "account number: 12345678 1500" reports only "12345678",
+///   and "account number 12345678 5000 dollars" still reports "12345678".
 /// - A number followed by a unit ("1000000 rows", "250000 dollars") or with a
 ///   currency sign in front ("$250000") is an amount or a count, not an account.
 public struct BankAccountDetector: Detector {
@@ -216,7 +220,8 @@ public struct BankAccountDetector: Detector {
 
     public func detect(in text: String) -> [DetectedMatch] {
         let nsText = text as NSString
-        return matchRanges(Self.pattern, in: text).compactMap { range in
+        return matchRanges(Self.pattern, in: text).compactMap { match in
+            let range = Self.firstGroupIfFullAccount(match, in: nsText) ?? match
             guard Self.digitCount(nsText.substring(with: range)) <= 17,
                   !isAmountOrCount(range, in: nsText),
                   hasContextWord(Self.context, near: range, in: nsText, window: contextWindow)
@@ -224,6 +229,24 @@ public struct BankAccountDetector: Detector {
                   !isRoutingNumber(range, in: nsText) else { return nil }
             return Range(range, in: text).map { DetectedMatch(kind: .bankAccount, range: $0) }
         }
+    }
+
+    /// For a grouped match like "12345678 1500": the first group alone, if it
+    /// has 6+ digits (a full account number by itself) and a space comes after
+    /// it. Otherwise nil, and the whole match is used ("1234 5678 9012",
+    /// "12345678-9012"). This way a separate number after the account number
+    /// can't hide it ("12345678 5000 dollars") or become part of it.
+    private static func firstGroupIfFullAccount(_ match: NSRange, in text: NSString) -> NSRange? {
+        var length = 0
+        while length < match.length {
+            let unit = text.character(at: match.location + length)
+            guard unit >= 48 && unit <= 57 else { break }   // stop at the first non-digit
+            length += 1
+        }
+        guard length < match.length, length >= 6,
+              text.character(at: match.location + length) == 32   // " "
+        else { return nil }
+        return NSRange(location: match.location, length: length)
     }
 
     /// Digits in a candidate (the grouped form also has dashes or spaces).

@@ -110,6 +110,20 @@ struct BankAccountWordsTests {
         #expect(found("savings acct 123456789 2 times") == ["123456789"])
     }
 
+    // A separate number after a full account number must not hide it or
+    // become part of it: the first group is used alone.
+    @Test(arguments: [
+        ("account number 12345678 5000 dollars", "12345678"),   // unit after the second number
+        ("account number: 12345678 1500", "12345678"),          // second number not taken in
+        ("checking 12345678 1500", "12345678"),                 // weak word, same rule
+        ("acct 123456 789012", "123456"),                       // 6-digit first group is already full
+        ("account number 12345678-9012", "12345678-9012"),      // dash joins: one number
+        ("acct 1234 5678 9012 1500", "1234 5678 9012 1500"),    // short first group: grouped form
+    ])
+    func separateNumberAfterAccountStaysSeparate(text: String, expected: String) {
+        #expect(found(text) == [expected])
+    }
+
     @Test func groupedFormDoesNotStartInsideAGroupedIBAN() {
         // Detector alone (no scanner overlap rule): a grouped number may not
         // start right after "digit + space", so no part of the IBAN is taken.
