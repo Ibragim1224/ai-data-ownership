@@ -47,8 +47,9 @@ struct CreditCardSeparatorTests {
 
     @Test func mirNeedsLuhnAndPrefixAndLength() {
         #expect(matches("2200000000000005").isEmpty)   // Luhn fails
-        #expect(matches("2205000000000006").isEmpty)   // 2205 is not Mir (passes Luhn)
-        #expect(CardNetwork.matching("2205000000000006") == nil)
+        #expect(CreditCardDetector.passesLuhn("2205000000000009"))
+        #expect(matches("2205000000000009").isEmpty)   // 2205 is not Mir (passes Luhn)
+        #expect(CardNetwork.matching("2205000000000009") == nil)
         #expect(CardNetwork.matching("220000000000002") == nil) // 15 digits
     }
 

@@ -13,7 +13,7 @@ import Foundation
 /// 2. Or it is written one group per line: exactly four lines of four digits,
 ///    each line holding only those digits, the lines right after each other.
 /// 3. It is not part of a longer number. Digit groups joined to it with a
-///    dash or a dot count as the same number; a digit group after a *space*
+///    dash, space-dash-space or a dot count as the same number; a digit group after a *space*
 ///    or a line break is fine ("card 4111 1111 1111 1111 2 times").
 /// 4. It starts with a known card network prefix and has a length that
 ///    network uses (see `CardNetwork`).
@@ -140,7 +140,8 @@ public struct CreditCardDetector: Detector {
     }
 
     /// True if a separator glues two digit groups into one longer number
-    /// ("99-4111...", "1.4111..."): a dash or a dot.
+    /// ("99-4111...", "1.4111...", "4111 ... 1111 - 22"): a dash,
+    /// space-dash-space or a dot.
     private static func joinsNumbers(_ separator: String?) -> Bool {
         guard let separator else { return false }
         return separator.contains("-") || separator == "."
@@ -148,7 +149,8 @@ public struct CreditCardDetector: Detector {
 
     /// True if groups i...j form a valid card number on their own.
     private static func isCard(groups: [Group], from i: Int, to j: Int, fillsWholeLines: Bool) -> Bool {
-        // Neighbours joined with a dash or a dot belong to the same (longer) number.
+        // Neighbours joined with a dash, space-dash-space or a dot belong to
+        // the same (longer) number.
         if joinsNumbers(groups[i].separatorBefore) { return false }
         if j + 1 < groups.count, joinsNumbers(groups[j + 1].separatorBefore) { return false }
 
