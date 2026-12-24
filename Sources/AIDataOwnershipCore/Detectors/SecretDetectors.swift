@@ -126,6 +126,13 @@ public struct PrivateKeyDetector: Detector {
 /// - Code type words are ignored as the whole value: `password: string`,
 ///   `password: Boolean`, `password = null` (from code or database schemas).
 /// - The value must be on the same line, except in form 4.
+/// - In forms 1 and 2, a value without quotes that looks like code is ignored:
+///   a function call (`input("Enter`), an index or generic type
+///   (`os.environ["PW"]`, `Optional[str]`) or a dotted name like `self.password`.
+/// - After "is", ordinary state words like "Expired", "SHA256" or "too" are
+///   ignored as the value ("the password is SHA256 hashed"). The next word
+///   counts only when the value is letters only ("the password is Really too
+///   short"); "my password is River#22 too" is still reported.
 public struct PasswordDetector: Detector {
     public init() {}
 
@@ -195,6 +202,20 @@ public struct PasswordDetector: Detector {
             let strict = shortWord || !(separator == ":" || separator == "=")
             if strict, !Self.looksLikeASecret(value) { continue }
             if onlySpaces, Self.isPlainWord(value) || value.contains("://") { continue }
+            // Code that reads or passes a password (`password = input(...)`,
+            // `password = os.environ["X"]`, `password: Optional[str]`). Only
+            // for values without quotes: `password = "River#22"` is real.
+            let quoted = text[result.range].first.map { $0 == "\"" || $0 == "'" } ?? false
+            if !quoted, Self.looksLikeCode(value) { continue }
+            // "the password is Expired", "the password is SHA256 hashed".
+            // The next word only counts when the value is letters only
+            // ("the password is Really too short"): a value with a digit or a
+            // symbol is reported even before a state word ("River#22 too").
+            if separator.hasPrefix("is"),
+               Self.isStateWord(value)
+                || (value.allSatisfy(\.isLetter) && Self.isStateWord(Self.nextWord(after: result.match.range, in: nsText))) {
+                continue
+            }
             found.append(range)
         }
 
@@ -255,7 +276,7 @@ public struct PasswordDetector: Detector {
     private static let codeTypeWords: Set<String> = [
         "string", "str", "varchar", "char", "text", "int", "integer", "bool", "boolean",
         "null", "nil", "none", "undefined", "true", "false", "required", "optional",
-        "hidden", "hashed",
+        "hidden", "hashed", "secretstr", "secretstring", "securestring",
     ]
 
     /// True when the whole value is a code type word (any case). A trailing
@@ -264,6 +285,68 @@ public struct PasswordDetector: Detector {
         var lower = value.lowercased()
         while let last = lower.last, last == "?" || last == "!" { lower.removeLast() }
         return codeTypeWords.contains(lower)
+    }
+
+    // MARK: Code and ordinary sentences (#54)
+
+    /// A name like `getpass` or a dotted chain like `os.environ`.
+    private static let identifierChain = #"[A-Za-z_][A-Za-z0-9_]*(?:\.[A-Za-z_][A-Za-z0-9_]*)*"#
+
+    /// Values that are code, not a password. The whole pattern is anchored at
+    /// the start of the value, so each check is short.
+    /// 1. A function call: `input("Enter`, `getpass.getpass()`, `read(user)`.
+    ///    A digit right after "(" is not code (`Hunter(22)` could be a password).
+    /// 2. An index or a generic type: `os.environ["DB_PASSWORD"]`, `x[0]`,
+    ///    `Optional[str]`, `List[str]`.
+    /// 3. A dotted name that starts with a usual code object: `self.password`,
+    ///    `config.password`, `process.env.DB_PASSWORD`.
+    private static let codePattern = try! NSRegularExpression(pattern: [
+        identifierChain + #"\((?:\)|"|'|[A-Za-z_]|$)"#,
+        identifierChain + #"\[(?:"[^"\]]*"|'[^'\]]*'|[0-9]+|[A-Za-z_][A-Za-z0-9_.]*)(?:\]|,|\[|$)"#,
+        #"(?:self|this|os|env|process|config|settings|args|request|params|form|user|data)"#
+            + #"(?:\.[A-Za-z_][A-Za-z0-9_]*)+$"#,
+    ].map { "^(?:\($0))" }.joined(separator: "|"))
+
+    /// True when an unquoted value looks like code (see `codePattern`).
+    static func looksLikeCode(_ value: Substring) -> Bool {
+        // A password is never this long; the limit keeps the check cheap.
+        let head = String(value.prefix(300))
+        let range = NSRange(location: 0, length: (head as NSString).length)
+        return codePattern.firstMatch(in: head, range: range) != nil
+    }
+
+    /// Words that describe a password instead of being one, in sentences like
+    /// "the password is Expired" or "the password is SHA256 hashed".
+    private static let stateWords: Set<String> = [
+        "hashed", "encrypted", "salted", "stored", "saved", "expired", "invalid", "valid",
+        "wrong", "correct", "incorrect", "too", "not", "required", "missing", "weak", "strong",
+        "sha1", "sha256", "sha512", "md5", "bcrypt", "argon2", "pbkdf2", "scrypt", "plaintext",
+    ]
+
+    /// True when the whole token (any case, without quotes and ending
+    /// punctuation) is a state word. "Expired2024!" is not: it only starts with one.
+    /// Words joined by "-" count when every part is a state word ("Bcrypt-Encrypted").
+    static func isStateWord(_ token: Substring) -> Bool {
+        var start = token.startIndex
+        var end = token.endIndex
+        while start < end, leadingTrim.contains(token[start]) { start = token.index(after: start) }
+        while start < end, trailingTrim.contains(token[token.index(before: end)]) || "!?".contains(token[token.index(before: end)]) {
+            end = token.index(before: end)
+        }
+        let parts = token[start..<end].lowercased().split(separator: "-", omittingEmptySubsequences: false)
+        return parts.allSatisfy { stateWords.contains(String($0)) }
+    }
+
+    /// The next word after `range` on the same line (at most 40 characters
+    /// are read), or "" if the line ends first.
+    private static func nextWord(after range: NSRange, in text: NSString) -> Substring {
+        let start = range.location + range.length
+        let length = min(40, text.length - start)
+        guard length > 0 else { return "" }
+        let tail = text.substring(with: NSRange(location: start, length: length))
+        let afterSpaces = tail.drop { $0 == " " || $0 == "\t" }
+        guard afterSpaces.count < tail.count else { return "" }   // the word must be separated by a space
+        return afterSpaces.prefix { !$0.isWhitespace }
     }
 
     /// Characters that join or wrap plain words; they don't make a value look secret.
