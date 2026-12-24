@@ -37,6 +37,23 @@ struct CreditCardSeparatorTests {
         #expect(matches(text) == [expected])
     }
 
+    // A security code or expiry date written after the card with " - " or "."
+    // is a new number: the card is still found, and only its digits match.
+    @Test(arguments: [
+        ("my card 4111 1111 1111 1111 - 123", "4111 1111 1111 1111"),
+        ("my card 4111 1111 1111 1111 - 12/28 - 123", "4111 1111 1111 1111"),
+        ("card 4111 1111 1111 1111.50 paid", "4111 1111 1111 1111"),
+        ("my card 4111111111111111 - 123", "4111111111111111"),
+        ("my card 4111111111111111 - 12/28 - 123", "4111111111111111"),
+        ("card 4111111111111111.50 paid", "4111111111111111"),
+        ("card 4111-1111-1111-1111 - 123", "4111-1111-1111-1111"),      // dash card, then " - "
+        ("card 4111.1111.1111.1111 - 123", "4111.1111.1111.1111"),      // dot card, then " - "
+        ("card 4111 - 1111 - 1111 - 1111.50", "4111 - 1111 - 1111 - 1111"), // " - " card, then "."
+    ])
+    func findsCardWithCodeOrDateAfterIt(text: String, expected: String) {
+        #expect(matches(text) == [expected])
+    }
+
     @Test func findsMirCards() {
         #expect(CardNetwork.matching("2200000000000004") == .mir)
         #expect(CardNetwork.matching("2204123456789012343") == .mir)   // 19 digits
@@ -115,6 +132,7 @@ struct CreditCardSeparatorTests {
         "4111.1111.1111.1111.5",          // dot-joined group after it
         "1.4111111111111111",             // dot-joined group before it
         "4111 - 1111 - 1111 - 1111 - 22", // dash-joined group after it
+        "4111111111111111-22",            // plain dash after a card without separators
     ])
     func ignoresNonCards(text: String) {
         #expect(matches(text).isEmpty)

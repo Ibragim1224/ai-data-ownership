@@ -12,9 +12,14 @@ import Foundation
 ///    up by one ("2019 2020 2021 2022") are a list too, not a card.
 /// 2. Or it is written one group per line: exactly four lines of four digits,
 ///    each line holding only those digits, the lines right after each other.
-/// 3. It is not part of a longer number. Digit groups joined to it with a
-///    dash, space-dash-space or a dot count as the same number; a digit group after a *space*
-///    or a line break is fine ("card 4111 1111 1111 1111 2 times").
+/// 3. It is not part of a longer number. Digit groups joined to the front of
+///    it with a dash, space-dash-space or a dot count as the same number. After
+///    it, a group continues the number only if it uses the card's own separator
+///    ("4111-1111-1111-1111-22") or, for a card without separators, a plain dash.
+///    A different separator starts a new number, so a security code or expiry
+///    date written after the card is fine ("4111 1111 1111 1111 - 123",
+///    "4111 1111 1111 1111.50"), and so is a digit group after a *space* or a
+///    line break ("card 4111 1111 1111 1111 2 times").
 /// 4. It starts with a known card network prefix and has a length that
 ///    network uses (see `CardNetwork`).
 /// 5. It passes the Luhn checksum (the check digit every real card has).
@@ -149,14 +154,22 @@ public struct CreditCardDetector: Detector {
 
     /// True if groups i...j form a valid card number on their own.
     private static func isCard(groups: [Group], from i: Int, to j: Int, fillsWholeLines: Bool) -> Bool {
-        // Neighbours joined with a dash, space-dash-space or a dot belong to
-        // the same (longer) number.
-        if joinsNumbers(groups[i].separatorBefore) { return false }
-        if j + 1 < groups.count, joinsNumbers(groups[j + 1].separatorBefore) { return false }
-
         // Inside the span, use one kind of separator only.
         let separators = Set(groups[i...j].dropFirst().compactMap(\.separatorBefore))
         if separators.count > 1 { return false }
+
+        // A group joined to the front with a dash, space-dash-space or a dot
+        // belongs to the same (longer) number: "99-4111...", "1.4111...".
+        if joinsNumbers(groups[i].separatorBefore) { return false }
+        // A group after the span continues the number only if it is joined the
+        // same way as the card's own groups ("4111-1111-1111-1111-22"), or with
+        // a plain dash when the card has no separators ("4111111111111111-22").
+        // Any other separator starts a new number, like a security code or an
+        // expiry date: "4111 1111 1111 1111 - 123", "4111111111111111.50".
+        if j + 1 < groups.count, let next = groups[j + 1].separatorBefore, joinsNumbers(next) {
+            let ownSeparator = separators.first ?? "-"
+            if next == ownSeparator { return false }
+        }
 
         if separators.first == lineBreak {
             // One group per line: exactly four lines of four digits, and no
