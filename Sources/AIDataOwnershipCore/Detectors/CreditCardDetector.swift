@@ -4,22 +4,30 @@ import Foundation
 ///
 /// A number is reported only when **all** of these are true:
 /// 1. It has 13 to 19 digits, written either without separators or in
-///    groups split by single spaces **or** single dashes (not mixed),
-///    e.g. `4111 1111 1111 1111` or `3782-822463-10005`. Each group has
-///    3 to 6 digits, so a list like "1 2 3 4 ..." is not a card.
-/// 2. It is not part of a longer number. Digit groups joined to it with a
-///    dash count as the same number; a digit group after a *space* is fine
-///    ("card 4111 1111 1111 1111 2 times").
-/// 3. It starts with a known card network prefix and has a length that
+///    groups split by ONE kind of separator (not mixed). Allowed separators:
+///    one space, two spaces, a dash, space-dash-space, a dot, a no-break
+///    space (U+00A0) or a thin space (U+2009), e.g. `4111 1111 1111 1111`,
+///    `4111.1111.1111.1111` or `3782-822463-10005`. Each group has 3 to 6
+///    digits, so a list like "1 2 3 4 ..." is not a card. Groups that count
+///    up by one ("2019 2020 2021 2022") are a list too, not a card.
+/// 2. Or it is written one group per line: exactly four lines of four digits,
+///    each line holding only those digits, the lines right after each other.
+/// 3. It is not part of a longer number. Digit groups joined to it with a
+///    dash or a dot count as the same number; a digit group after a *space*
+///    or a line break is fine ("card 4111 1111 1111 1111 2 times").
+/// 4. It starts with a known card network prefix and has a length that
 ///    network uses (see `CardNetwork`).
-/// 4. It passes the Luhn checksum (the check digit every real card has).
+/// 5. It passes the Luhn checksum (the check digit every real card has).
 public struct CreditCardDetector: Detector {
 
     public init() {}
 
-    // A "chain" is digit groups joined by single spaces or dashes, e.g.
+    // A "chain" is digit groups joined by allowed separators, e.g.
     // "4111 1111 1111 1111 2". Card numbers are searched inside each chain.
-    private static let chainPattern = try! NSRegularExpression(pattern: #"\d+(?:[- ]\d+)*"#)
+    // Every separator choice has a fixed length, so the pattern stays linear.
+    private static let chainPattern = try! NSRegularExpression(
+        pattern: #"\d+(?:(?: - |  |[- .\u00A0\u2009]|\r?\n)\d+)*"#
+    )
 
     public func detect(in text: String) -> [DetectedMatch] {
         let nsText = text as NSString
@@ -27,7 +35,16 @@ public struct CreditCardDetector: Detector {
         var results: [DetectedMatch] = []
 
         for chain in Self.chainPattern.matches(in: text, range: fullRange) {
-            for cardRange in Self.cardRanges(in: nsText.substring(with: chain.range)) {
+            // For the one-group-per-line form: does the chain fill whole lines?
+            // (Nothing else on the first line before it, nothing after it on the last line.)
+            let before = chain.range.location
+            let after = chain.range.location + chain.range.length
+            let startsLine = before == 0 || nsText.character(at: before - 1) == 0x0A        // "\n"
+            let endsLine = after == nsText.length
+                || nsText.character(at: after) == 0x0A || nsText.character(at: after) == 0x0D // "\n" or "\r"
+
+            let chainText = nsText.substring(with: chain.range)
+            for cardRange in Self.cardRanges(in: chainText, fillsWholeLines: startsLine && endsLine) {
                 let nsRange = NSRange(location: chain.range.location + cardRange.location, length: cardRange.length)
                 if let range = Range(nsRange, in: text) {
                     results.append(DetectedMatch(kind: .creditCard, range: range))
@@ -42,32 +59,54 @@ public struct CreditCardDetector: Detector {
     static let maxCardDigits = 19
     /// Allowed digits per group when a card is written in groups.
     static let cardGroupSizes = 3...6
+    /// Separator used inside a chain for a line break ("\r\n" counts as "\n").
+    private static let lineBreak = "\n"
 
     /// One digit group inside a chain, and the separator that comes before it.
     private struct Group {
         let digits: String
-        let location: Int        // UTF-16 offset inside the chain (all ASCII, so 1 char = 1 unit)
-        let separatorBefore: Character?
+        let location: Int          // UTF-16 offset inside the chain
+        let length: Int            // UTF-16 length of the digits
+        let separatorBefore: String?
     }
 
+    /// Characters that can appear between digit groups in a chain.
+    private static let separatorScalars: Set<Unicode.Scalar> = [" ", "-", ".", "\u{00A0}", "\u{2009}", "\r", "\n"]
+
     /// Finds card numbers inside one chain. Returns ranges relative to the chain.
-    static func cardRanges(in chain: String) -> [NSRange] {
+    /// `fillsWholeLines`: the chain is alone on its lines (needed for the
+    /// one-group-per-line form).
+    static func cardRanges(in chain: String, fillsWholeLines: Bool = false) -> [NSRange] {
         // Split the chain into groups, remembering where each starts.
+        // Offsets are counted in UTF-16 units, like NSString / NSRange.
         var groups: [Group] = []
-        var current = ""
+        var digits = ""
+        var separator = ""
         var start = 0
-        var separator: Character? = nil
-        for (offset, char) in chain.enumerated() {
-            if char.isNumber {
-                if current.isEmpty { start = offset }
-                current.append(char)
+        var offset = 0
+        var previousSeparator: String? = nil
+        for scalar in chain.unicodeScalars {
+            if separatorScalars.contains(scalar) {
+                if !digits.isEmpty {
+                    groups.append(Group(digits: digits, location: start, length: offset - start, separatorBefore: previousSeparator))
+                    digits = ""
+                }
+                separator.unicodeScalars.append(scalar)
             } else {
-                groups.append(Group(digits: current, location: start, separatorBefore: separator))
-                current = ""
-                separator = char
+                if digits.isEmpty {
+                    start = offset
+                    if !separator.isEmpty {
+                        previousSeparator = separator == "\r\n" ? lineBreak : separator
+                        separator = ""
+                    }
+                }
+                digits.unicodeScalars.append(scalar)
             }
+            offset += scalar.utf16.count
         }
-        groups.append(Group(digits: current, location: start, separatorBefore: separator))
+        if !digits.isEmpty {
+            groups.append(Group(digits: digits, location: start, length: offset - start, separatorBefore: previousSeparator))
+        }
 
         // Try spans of whole groups, longest first, left to right.
         // A card has at most 19 digits, so a span stops growing as soon as it
@@ -86,9 +125,11 @@ public struct CreditCardDetector: Detector {
                 if digitCount >= minCardDigits { possibleEnds.append(j) }
                 j += 1
             }
-            let matchedEnd = possibleEnds.reversed().first { isCard(groups: groups, from: i, to: $0) }
+            let matchedEnd = possibleEnds.reversed().first {
+                isCard(groups: groups, from: i, to: $0, fillsWholeLines: fillsWholeLines)
+            }
             if let j = matchedEnd {
-                let end = groups[j].location + groups[j].digits.count
+                let end = groups[j].location + groups[j].length
                 found.append(NSRange(location: groups[i].location, length: end - groups[i].location))
                 i = j + 1
             } else {
@@ -98,25 +139,50 @@ public struct CreditCardDetector: Detector {
         return found
     }
 
+    /// True if a separator glues two digit groups into one longer number
+    /// ("99-4111...", "1.4111..."): a dash or a dot.
+    private static func joinsNumbers(_ separator: String?) -> Bool {
+        guard let separator else { return false }
+        return separator.contains("-") || separator == "."
+    }
+
     /// True if groups i...j form a valid card number on their own.
-    private static func isCard(groups: [Group], from i: Int, to j: Int) -> Bool {
-        // Neighbours joined with a dash belong to the same (longer) number.
-        if groups[i].separatorBefore == "-" { return false }
-        if j + 1 < groups.count, groups[j + 1].separatorBefore == "-" { return false }
+    private static func isCard(groups: [Group], from i: Int, to j: Int, fillsWholeLines: Bool) -> Bool {
+        // Neighbours joined with a dash or a dot belong to the same (longer) number.
+        if joinsNumbers(groups[i].separatorBefore) { return false }
+        if j + 1 < groups.count, joinsNumbers(groups[j + 1].separatorBefore) { return false }
 
         // Inside the span, use one kind of separator only.
         let separators = Set(groups[i...j].dropFirst().compactMap(\.separatorBefore))
         if separators.count > 1 { return false }
 
-        // When a number is split into groups, each group must look like a
-        // card group (3 to 6 digits: 4-4-4-4, 4-6-5, 4-4-4-4-3, ...).
-        // This stops lists like "1 2 3 4 5 ..." from being read as a card.
-        if i != j, groups[i...j].contains(where: { !cardGroupSizes.contains($0.digits.count) }) {
+        if separators.first == lineBreak {
+            // One group per line: exactly four lines of four digits, and no
+            // other text or digit line right before or after them.
+            guard fillsWholeLines, i == 0, j == groups.count - 1, j - i + 1 == 4,
+                  groups[i...j].allSatisfy({ $0.digits.count == 4 }) else { return false }
+        } else if i != j, groups[i...j].contains(where: { !cardGroupSizes.contains($0.digits.count) }) {
+            // When a number is split into groups, each group must look like a
+            // card group (3 to 6 digits: 4-4-4-4, 4-6-5, 4-4-4-4-3, ...).
+            // This stops lists like "1 2 3 4 5 ..." from being read as a card.
             return false
         }
 
+        // Groups that count up by one ("2019 2020 2021 2022", "4110 4111 4112 4113")
+        // are a list of years or counts, not a card.
+        if j - i >= 2, isCountingUp(groups[i...j]) { return false }
+
         let digits = groups[i...j].map(\.digits).joined()
         return CardNetwork.matching(digits) != nil && passesLuhn(digits)
+    }
+
+    /// True if every group is the previous group plus one.
+    private static func isCountingUp(_ groups: ArraySlice<Group>) -> Bool {
+        let numbers = groups.map { Int($0.digits) }
+        return zip(numbers, numbers.dropFirst()).allSatisfy { previous, next in
+            guard let previous, let next else { return false }
+            return next == previous + 1
+        }
     }
 
     /// The Luhn checksum: double every second digit from the right, add
@@ -137,7 +203,7 @@ public struct CreditCardDetector: Detector {
 
 /// Card networks we recognise, with their number prefixes and lengths.
 public enum CardNetwork: String, Sendable, CaseIterable {
-    case visa, mastercard, amex, discover, dinersClub, jcb, unionPay
+    case visa, mastercard, amex, discover, dinersClub, jcb, unionPay, mir
 
     /// The network for a digits-only card number, or nil if no network matches
     /// both the prefix and the length.
@@ -161,6 +227,7 @@ public enum CardNetwork: String, Sendable, CaseIterable {
         case .dinersClub: [300...305, 36...36, 38...39]
         case .jcb: [3528...3589]
         case .unionPay: [62...62]
+        case .mir: [2200...2204]   // Russian Mir cards
         }
     }
 
@@ -174,6 +241,7 @@ public enum CardNetwork: String, Sendable, CaseIterable {
         case .dinersClub: [14, 15, 16, 17, 18, 19]
         case .jcb: [16, 17, 18, 19]
         case .unionPay: [16, 17, 18, 19]
+        case .mir: [16, 17, 18, 19]
         }
     }
 }

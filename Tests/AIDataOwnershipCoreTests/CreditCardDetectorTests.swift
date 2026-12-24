@@ -62,7 +62,7 @@ struct CreditCardDetectorTests {
         "ID 99-4111111111111111",         // dash-joined to a longer number
         "4111-1111-1111-1111-22",         // dash-joined group after it
         "4111-1111 1111-1111",            // mixed separators
-        "4111  1111  1111  1111",         // double spaces are not one number
+        "4111  1111 1111 1111",           // two spaces, then one: mixed separators
         "call +1 555 123 4567",           // phone number
         "4 5 6 7 8 9 0 1 2 3 4 5 6 7 8 9", // single digits (passes Luhn + Visa prefix if joined)
         "41 11 11 11 11 11 11 11",        // groups too small to be card groups
