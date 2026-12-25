@@ -203,15 +203,37 @@ public enum ChatGPTExportParser {
         )
     }
 
-    /// Joins the string parts of a message. Non-text parts (like images,
-    /// which are stored as objects) are ignored.
+    /// Joins the text parts of a message, in order, one per line.
+    ///
+    /// A part is read when it is:
+    /// - a plain string (typed text), or
+    /// - an object with `content_type` "audio_transcription" and a string
+    ///   `text` (words spoken in a voice chat).
+    /// Every other part (images, audio file pointers, unknown objects) is
+    /// ignored, even if it has a `text` key. Audio files are never read.
     private static func extractText(_ content: [String: Any]?) -> String {
         guard let content else { return "" }
         if let parts = content["parts"] as? [Any] {
-            return parts.compactMap { $0 as? String }.joined(separator: "\n")
+            return parts.compactMap(partText).joined(separator: "\n")
         }
         // Some content types (e.g. "code") store a single "text" field instead.
         return (content["text"] as? String) ?? ""
+    }
+
+    /// The content type of a spoken-text part inside `parts`.
+    static let transcriptionContentType = "audio_transcription"
+
+    /// The text of one entry in `parts`, or nil if it holds no readable text.
+    private static func partText(_ part: Any) -> String? {
+        if let text = part as? String { return text }
+        guard let object = part as? [String: Any],
+              object["content_type"] as? String == transcriptionContentType,
+              let text = object["text"] as? String,
+              // Skip empty or blank transcriptions so they add no empty lines.
+              !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
+            return nil
+        }
+        return text
     }
 
     // MARK: - Helpers
