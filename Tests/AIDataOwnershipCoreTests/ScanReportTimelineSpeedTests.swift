@@ -33,17 +33,22 @@ struct ScanReportTimelineSpeedTests {
 
     @Test func farDateTimelineHasNoGapsAndIsFast() {
         let clock = ContinuousClock()
-        var normal: ScanReport?
+        // Calendars other than Gregorian still use the slow month-by-month
+        // walk, so one of them shows how long the walk takes on this machine.
+        var walkCalendar = Calendar(identifier: .buddhist)
+        walkCalendar.timeZone = TimeZone(identifier: "UTC")!
+        let normal = report([jan15of2025, feb20of2025])
         var far: ScanReport?
-        var normalTime = Duration.seconds(1_000)
+        var walked: ScanReport?
         var farTime = Duration.seconds(1_000)
-        // Best of 3, so a slow CI runner doesn't make the test flaky.
+        var walkTime = Duration.seconds(1_000)
+        // Best of 3, taking turns, so a busy CI runner slows both the same way.
         for _ in 0..<3 {
-            normalTime = min(normalTime, clock.measure { normal = report([jan15of2025, feb20of2025]) })
             farTime = min(farTime, clock.measure { far = report([jan15of2025, lastDay]) })
+            walkTime = min(walkTime, clock.measure { walked = report([jan15of2025, lastDay], calendar: walkCalendar) })
         }
         let keys = far?.months.map(\.month) ?? []
-        #expect(normal?.months.map(\.month) == ["2025-01", "2025-02"])
+        #expect(normal.months.map(\.month) == ["2025-01", "2025-02"])
         #expect(keys.first == "2025-01")
         #expect(keys.last == "9999-12")
         #expect(keys.count == (9999 - 2025 + 1) * 12)
@@ -51,10 +56,10 @@ struct ScanReportTimelineSpeedTests {
         #expect(far?.months.first?.messages == 1)
         #expect(far?.months.last?.messages == 1)
         #expect(far?.months.map(\.messages).reduce(0, +) == 2)
-        // About 96,000 empty months still have to be listed, so allow a little
-        // more than the 2-month chat. On Linux the old month-by-month walk took
-        // about 0.12 s here, the month numbers about 0.02 s.
-        #expect(farTime < normalTime * 3 + .milliseconds(100), "2 months: \(normalTime), up to 9999: \(farTime)")
+        #expect(walked?.months.count == keys.count, "the walk lists the same number of months")
+        // Compared with the walk, not with a fixed time: a fixed limit of
+        // 100 ms failed on a busy CI runner although the code was fine.
+        #expect(farTime < walkTime / 2, "month numbers: \(farTime), month-by-month walk: \(walkTime)")
     }
 
     @Test(arguments: [0, -5, 3])
