@@ -276,6 +276,43 @@ struct PasswordSpanishRussianTests {
         #expect(found(in: "password: ayuda@correo-falso.com") == ["ayuda@correo-falso.com"])   // English: no change
     }
 
+    /// The kinds that all detectors together report in `text`.
+    private func kinds(in text: String) -> [FindingKind] {
+        let chat = Conversation(id: "c1", title: "Fake chat", createdAt: nil, updatedAt: nil,
+                                messages: [Message(id: "m1", role: .user, text: text, createdAt: nil)])
+        return Scanner(detectors: AIDataOwnershipCore.defaultDetectors).scan([chat]).map(\.kind)
+    }
+
+    /// "Восстановление пароля: 202-555-0143" is about a phone number.
+    @Test(arguments: [
+        "Recuperar contraseña: +442079460958", "Восстановление пароля: 202-555-0143", "Contraseña:\n202-555-0143",
+        "contraseña: (202)555-0143", "contraseña: +7(495)123-45-67", "contraseña: \"202 555 0143\"", "contraseña: +442079 460958",
+        "contraseña: **+442079460958**", "пароль: 202-555-0143!", "contraseña +442079460958", "mi password es +442079460958.",
+        "contraseña de Netflix: 1-202-555-0143",
+    ])
+    func phoneNumberIsNotAPassword(text: String) {
+        #expect(found(in: text).isEmpty, "false alarm in: \(text)")
+        #expect(kinds(in: text) == [.phone], "\(text)")
+    }
+
+    /// Only a value that the phone detector reports is skipped.
+    @Test func almostAPhoneNumberIsStillFound() {
+        for (text, value) in [
+            ("contraseña 48291037", "48291037"), ("contraseña: 2025550143", "2025550143"),
+            ("пароль: +442079460958Kot", "+442079460958Kot"), ("пароль: Kot+442079460958", "Kot+442079460958"),
+            ("пароль: 202-555-0143#Kot", "202-555-0143#Kot"),
+            ("пароль: Kot:202-555-0143", "Kot:202-555-0143"),
+            ("contraseña=202-555-0143", "202-555-0143"),                    // not a phone after "="
+            ("contraseña de Casa5:(202)555-0143", "202)555-0143"),          // nor after "5:"
+            ("contraseña: +442079460958 20301", "+442079460958"),           // too many digits for a phone
+        ] {
+            #expect(found(in: text) == [value], "\(text)")
+            #expect(kinds(in: text) == [.password], "\(text)")
+        }
+        #expect(kinds(in: "пароль: Kot!Fake91 202-555-0143").sorted { $0.rawValue < $1.rawValue } == [.password, .phone])
+        #expect(found(in: "password: 202-555-0143") == ["202-555-0143"])     // English: no change
+    }
+
     /// Bold marks are not the symbol that makes a word a password.
     @Test func boldMarksAreNotASymbol() {
         for text in ["La contraseña es **incorrecta**", "Пароль: **неверный**", "Пароль: **неверный**.", "Пароль: **неверный!**",
@@ -289,7 +326,43 @@ struct PasswordSpanishRussianTests {
         #expect(found(in: "password: **incorrect**") == ["**incorrect**"])                     // English: no change
     }
 
+    /// Only the bold text inside the value counts, not the words after it.
+    @Test(arguments: [
+        "Пароль: **минимум 8 символов**", "Contraseña: **debe tener 8 caracteres**", "Contraseña: **mínimo 8** caracteres",
+        "Пароль: __минимум 8 символов__", "La contraseña es ***mínimo 8 letras***", "la contraseña es **SHA256 con sal**",
+        "Пароль: **минимум: 8 символов!**",
+    ])
+    func boldSentenceIsNotAPassword(text: String) {
+        #expect(found(in: text).isEmpty, "false alarm in: \(text)")
+    }
+
+    @Test func boldPasswordBeforeOtherWordsIsFound() {
+        #expect(found(in: "Пароль: **Kot!Fake91**") == ["**Kot!Fake91**"])
+        #expect(found(in: "Пароль: **Kot!Fake91 для почты**") == ["**Kot!Fake91"])
+    }
+
     // MARK: Together with the English forms
+
+    /// "DB_PASSWORD" is the name of the next value, not a password.
+    @Test func keyIsNotAValue() {
+        for text in ["contraseña: DB_PASSWORD = River#22", "contraseña: DB_PASSWORD= River#22", "contraseña: DB_PASSWORD =River#22",
+                     "contraseña: DB_PASSWORD: River#22", "пароль: app.password = River#22", "пароль это $DB-PASSWORD = River#22",
+                     "contraseña: \"DB_PASSWORD\" = \"River#22\"", "contraseña: {\"password\": \"River#22\"}",
+                     "contraseña: DB_CONTRASEÑA = River#22", "contraseña: DB_CONTRASEÑA=River#22", "пароль: DB_ПАРОЛЬ： River#22"] {
+            #expect(found(in: text) == ["River#22"], "\(text)")
+        }
+        // The key is not reported either when its value is code or a placeholder.
+        for text in ["contraseña: DB_PASSWORD = os.environ[\"X\"]", "contraseña: DB_PASSWORD=<password>", "contraseña: DB_PASSWORD ="] {
+            #expect(found(in: text).isEmpty, "false alarm in: \(text)")
+        }
+        // Not a key: no ":" or "=" after it, or more than a name before it.
+        for value in ["Gato_pass", "Gato#pass", "password#2030", "Password2030"] {
+            #expect(found(in: "contraseña: \(value) gracias") == [value], "\(value)")
+        }
+        #expect(found(in: "contraseña: Password2030 = Netflix") == ["Password2030"])
+        #expect(found(in: "contraseña: Pass-2030 = Netflix") == ["Pass-2030"])
+        #expect(found(in: "contraseña: Gato#91x,password: River#22") == ["Gato#91x,password", "River#22"])
+    }
 
     /// What the English forms find is never replaced or cut.
     @Test(arguments: [
@@ -336,6 +409,10 @@ struct PasswordSpanishRussianTests {
         // Password words glued together or following each other.
         // Spanish and English words with the same value.
         ("contraseña: DB_PASSWORD=River#22\n", 1),
+        ("contraseña: DB_PASSWORD = River#22\n", 1),
+        ("Пароль: 202-555-0143\n", 0), ("Пароль: **минимум 8 символов**\n", 0),
+        // Several password words that read the same long run of spaces.
+        ("contraseña de contraseña de contraseña: DB_PASSWORD" + String(repeating: " ", count: 2_000) + "\n", 1),
         ("пароль:", 0), ("contraseña de ", 0), ("пароль от сети ", 0), ("contraseña \"", 0), ("пароль <", 0),
         // Long runs of spaces and letters.
         ("пароль от" + String(repeating: " ", count: 2_000) + "\n", 0),

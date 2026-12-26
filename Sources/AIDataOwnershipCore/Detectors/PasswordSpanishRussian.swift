@@ -58,9 +58,12 @@ extension PasswordDetector {
     // MARK: Finding values
 
     /// The values written after a Spanish or Russian password word, or after
-    /// an English one with "es" or "это". Each word reads a limited number of
-    /// words after it, and only the spaces between them can be long. The next
-    /// password word starts after those spaces, so the time grows linearly.
+    /// an English one with "es" or "это".
+    ///
+    /// Speed: each password word reads only a few words after it, but the
+    /// spaces between those can be long. Several password words may read the
+    /// same spaces ("contraseña de contraseña de   …"), but never more than the
+    /// few that stand shortly before them, so the time grows linearly.
     static func spanishAndRussianValues(in text: String) -> [Range<String.Index>] {
         let fullRange = NSRange(location: 0, length: (text as NSString).length)
         return wordPattern.matches(in: text, range: fullRange).compactMap { match in
@@ -204,9 +207,16 @@ extension PasswordDetector {
         // Accents are removed first, so "obtener_contraseña()" is seen as code too.
         if !isQuoted, looksLikeCode(Substring(value.folding(options: .diacriticInsensitive, locale: nil))) { return nil }
         if isEmailAddress(value) { return nil }                              // EmailDetector's job
+        if isPhoneNumber(range, in: reader.text) { return nil }              // PhoneNumberDetector's job
+        if startsWithKey(value, in: reader.text) { return nil }              // "DB_PASSWORD = …"
 
-        // Bold marks are not symbols of the password: "es **incorrecta**".
-        let content = TextReader(text: reader.text, position: range.lowerBound).boldText() ?? value
+        // Bold marks are not symbols of the password: "es **incorrecta**". The
+        // bold text can go on after the value ("**mínimo 8 letras**"): only the
+        // part inside the value counts.
+        var content = value
+        if let bold = TextReader(text: reader.text, position: range.lowerBound).boldText() {
+            content = bold.prefix(upTo: min(bold.endIndex, range.upperBound))
+        }
         // "la contraseña es SHA256"
         if !connector.words.isEmpty, isStateWord(withoutEnding(content)) { return nil }
         guard hasPasswordPart(content) else { return nil }
@@ -225,6 +235,45 @@ extension PasswordDetector {
         return local.count <= EmailDetector.maxLocalLength
             && local.allSatisfy(EmailDetector.isLocalByte) && EmailDetector.isValidLocal(local)
             && domain.allSatisfy(EmailDetector.isDomainByte) && EmailDetector.validDomain(domain) != nil
+    }
+
+    /// True when the whole value is a phone number, or the start of one that
+    /// has spaces, as in "Recuperar contraseña: +44…". The detector also sees
+    /// the characters around the value, so it decides as in the full message:
+    /// a value that is skipped here always gets a phone finding.
+    private static func isPhoneNumber(_ range: Range<String.Index>, in text: String) -> Bool {
+        let core = withoutEnding(text[range], characters: ["!", "?", "…", "*"]).drop { $0 == "*" }
+        // Three characters before: "(" and the two that the detector checks.
+        // 64 after: more than the longest phone number.
+        let start = text.index(core.startIndex, offsetBy: -3, limitedBy: text.startIndex) ?? text.startIndex
+        let end = text.index(core.startIndex, offsetBy: 64, limitedBy: text.endIndex) ?? text.endIndex
+        let window = String(text[start..<end])
+        let coreStart = text[start..<core.startIndex].utf8.count
+        let coreEnd = coreStart + core.utf8.count
+        return PhoneNumberDetector().detect(in: window).contains { phone in
+            window.utf8.distance(from: window.startIndex, to: phone.range.lowerBound) <= coreStart
+                && window.utf8.distance(from: window.startIndex, to: phone.range.upperBound) >= coreEnd
+        }
+    }
+
+    /// What may stand before a key: `{"password": …`, `$DB_PASSWORD = …`.
+    private static let keyOpeners: Set<Character> = ["{", "[", "(", "\"", "'", "`", "$"]
+
+    /// True when the value starts with the name of another value: a name that
+    /// ends with a password word, then ":" or "=". In "contraseña: DB_PASSWORD
+    /// = River#22" only "River#22" is a password, and it is found by itself.
+    private static func startsWithKey(_ value: Substring, in text: String) -> Bool {
+        let name = value.drop { keyOpeners.contains($0) }
+            .prefix { $0.isLetter || $0.isNumber || "_-.".contains($0) }
+        var reader = TextReader(text: text, position: name.endIndex)
+        reader.skipClosingQuote()
+        reader.skipSpaces()
+        guard let sign = reader.next, ":：=".contains(sign) else { return false }
+
+        let string = String(name)
+        let length = (string as NSString).length
+        let lastWord = wordPattern.matches(in: string, range: NSRange(location: 0, length: length)).last
+        return lastWord.map { $0.range.location + $0.range.length == length } ?? false
     }
 
     /// True when at least one word of the value has a digit or a symbol and is
