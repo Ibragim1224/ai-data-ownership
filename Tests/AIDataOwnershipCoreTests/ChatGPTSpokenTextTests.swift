@@ -198,8 +198,10 @@ struct ChatGPTSpokenTextTests {
 
     @Test func typedOnlyChatGivesTheSameReport() throws {
         // The same typed message, with and without extra non-text parts.
+        // An image changes only the number of unread photos.
         let typed = chat([FakeMessage(role: "user", content: parts("\"my password is River#22\""))])
-        let withAudio = chat([FakeMessage(role: "user", content: parts("\"my password is River#22\"", audioPointer, imagePointer))])
+        let withAudio = chat([FakeMessage(role: "user", content: parts("\"my password is River#22\"", audioPointer))])
+        let withImage = chat([FakeMessage(role: "user", content: parts("\"my password is River#22\"", audioPointer, imagePointer))])
         let a = try AIDataOwnershipCore.scanChatGPTExport(data: typed)
         let b = try AIDataOwnershipCore.scanChatGPTExport(data: withAudio)
         #expect(a.findingCount == 1)
@@ -207,6 +209,12 @@ struct ChatGPTSpokenTextTests {
         let encoder = JSONEncoder()
         encoder.outputFormatting = .sortedKeys
         #expect(try encoder.encode(a) == encoder.encode(b))
+
+        let c = try AIDataOwnershipCore.scanChatGPTExport(data: withImage)
+        #expect(c.unreadPhotoCount == 1)
+        let expected = String(decoding: try encoder.encode(a), as: UTF8.self)
+            .replacingOccurrences(of: "\"unreadPhotoCount\":0", with: "\"unreadPhotoCount\":1")
+        #expect(String(decoding: try encoder.encode(c), as: UTF8.self) == expected)
     }
 
     // MARK: Speed

@@ -17,7 +17,8 @@ public struct ScanReport: Codable, Sendable, Equatable {
     /// 4: adds email findings (yellow); older caches have none, so re-scan.
     /// 5: adds phone number findings (yellow); older caches have none, so re-scan.
     /// 6: adds findings from earlier versions of edited messages (`fromEarlierVersion`).
-    public static let currentSchemaVersion = 6
+    /// 7: adds `unreadPhotoCount` and `unreadFileCount`.
+    public static let currentSchemaVersion = 7
     public let schemaVersion: Int
 
     /// Where the data came from, e.g. "chatgpt". Lets us compare Claude or
@@ -36,6 +37,13 @@ public struct ScanReport: Codable, Sendable, Equatable {
     public let scannedMessageCount: Int
     public let firstMessageDate: Date?
     public let lastMessageDate: Date?
+
+    /// Photos and other files the user uploaded. The scan reads text only, so
+    /// these were not checked. Each upload counts once, also when it is listed
+    /// in several messages or chats. 0 means none; `nil` means not counted
+    /// (the reader for this service doesn't look for uploads).
+    public let unreadPhotoCount: Int?
+    public let unreadFileCount: Int?
 
     public let findingCount: Int
     /// One entry per severity (safe, caution, danger), always all three.
@@ -206,6 +214,10 @@ extension ScanReport {
         firstMessageDate = messageDates.min()
         lastMessageDate = messageDates.max()
 
+        let unread = Self.countUploads(in: conversations)
+        unreadPhotoCount = unread?.photos
+        unreadFileCount = unread?.files
+
         // Look up each finding's chat title and message date.
         // Titles are masked once here, so no full value ever reaches the report.
         var titles: [String: String] = [:]
@@ -281,6 +293,29 @@ extension ScanReport {
         var calendar = Calendar(identifier: .gregorian)
         calendar.timeZone = TimeZone(identifier: "UTC")!
         return calendar
+    }
+
+    /// Counts the uploads of all chats, each id once. `nil` when no chat has
+    /// an uploads list. If one id is listed as a photo and as a file (for
+    /// example without a `mime_type`), it is one photo.
+    private static func countUploads(in conversations: [Conversation]) -> (photos: Int, files: Int)? {
+        let lists = conversations.compactMap(\.uploads)
+        guard !lists.isEmpty else { return nil }
+
+        var photoIDs = Set<String>()
+        var fileIDs = Set<String>()
+        // Uploads without an id can't be matched, so each one counts.
+        var photosWithoutID = 0
+        var filesWithoutID = 0
+        for upload in lists.joined() {
+            switch (upload.kind, upload.id) {
+            case (.photo, let id?): photoIDs.insert(id)
+            case (.file, let id?): fileIDs.insert(id)
+            case (.photo, nil): photosWithoutID += 1
+            case (.file, nil): filesWithoutID += 1
+            }
+        }
+        return (photoIDs.count + photosWithoutID, fileIDs.subtracting(photoIDs).count + filesWithoutID)
     }
 
     /// What makes two findings "the same value".

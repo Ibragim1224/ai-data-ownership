@@ -131,7 +131,8 @@ public enum ScanEngine {
                     updatedAt: conversation.updatedAt,
                     messages: conversation.messages.map(withoutText),
                     // Kept so findings from earlier versions keep their date.
-                    earlierMessages: conversation.earlierMessages.map(withoutText)
+                    earlierMessages: conversation.earlierMessages.map(withoutText),
+                    uploads: conversation.uploads
                 ))
                 if let update = tracker.advance(scanned: conversations.count, findings: findings.count) {
                     progress(update)
