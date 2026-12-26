@@ -58,8 +58,9 @@ extension PasswordDetector {
     // MARK: Finding values
 
     /// The values written after a Spanish or Russian password word, or after
-    /// an English one with "es" or "это". Each word reads only a limited piece
-    /// of text, so the scan time grows linearly.
+    /// an English one with "es" or "это". Each word reads a limited number of
+    /// words after it, and only the spaces between them can be long. The next
+    /// password word starts after those spaces, so the time grows linearly.
     static func spanishAndRussianValues(in text: String) -> [Range<String.Index>] {
         let fullRange = NSRange(location: 0, length: (text as NSString).length)
         return wordPattern.matches(in: text, range: fullRange).compactMap { match in
@@ -88,8 +89,8 @@ extension PasswordDetector {
                 skipNetworkName(&ahead)
             } else if prepositions.contains(word) {
                 skipThing(&ahead)
-            } else if !wifiWords.contains(word) {
-                break
+            } else if !wifiWords.contains(word) || !ahead.isAtWordEnd {
+                break                                     // also "Wifi#2030!", a password
             }
             reader = ahead
             found = true
@@ -202,11 +203,28 @@ extension PasswordDetector {
         if !value.contains(where: \.isNumber), Set(value).count == 1 { return nil }   // "________"
         // Accents are removed first, so "obtener_contraseña()" is seen as code too.
         if !isQuoted, looksLikeCode(Substring(value.folding(options: .diacriticInsensitive, locale: nil))) { return nil }
+        if isEmailAddress(value) { return nil }                              // EmailDetector's job
+
+        // Bold marks are not symbols of the password: "es **incorrecta**".
+        let content = TextReader(text: reader.text, position: range.lowerBound).boldText() ?? value
         // "la contraseña es SHA256"
-        if !connector.words.isEmpty, isStateWord(withoutEnding(value)) { return nil }
-        guard hasPasswordPart(value) else { return nil }
-        if connector.isOnlySpaces, !isClearWithoutConnector(value, hasPurpose: hasPurpose) { return nil }
+        if !connector.words.isEmpty, isStateWord(withoutEnding(content)) { return nil }
+        guard hasPasswordPart(content) else { return nil }
+        if connector.isOnlySpaces, !isClearWithoutConnector(content, hasPurpose: hasPurpose) { return nil }
         return range
+    }
+
+    /// True when the whole value is an email address, as in "Recuperar
+    /// contraseña: ayuda@…". "Kot@Fake91" is not one: its domain has no dot.
+    private static func isEmailAddress(_ value: Substring) -> Bool {
+        let core = withoutEnding(value, characters: ["!", "?", "…", "*"]).drop { $0 == "*" }
+        let bytes = Array(core.utf8)
+        guard let at = bytes.firstIndex(of: EmailDetector.atSign) else { return false }
+        let local = bytes[..<at]
+        let domain = bytes[(at + 1)...]
+        return local.count <= EmailDetector.maxLocalLength
+            && local.allSatisfy(EmailDetector.isLocalByte) && EmailDetector.isValidLocal(local)
+            && domain.allSatisfy(EmailDetector.isDomainByte) && EmailDetector.validDomain(domain) != nil
     }
 
     /// True when at least one word of the value has a digit or a symbol and is
@@ -223,14 +241,15 @@ extension PasswordDetector {
 
     /// The rule for a value after only spaces: only digits, or a digit and a
     /// symbol. An ending "?" or "…" is not the symbol ("contraseñas 1Password?").
-    /// After a purpose the word may still be a name, so `nameSymbols` don't count.
+    /// After a purpose, or when it starts with "wifi", the word may still be a
+    /// name ("contraseña wifi_5G"), so `nameSymbols` don't count.
     private static func isClearWithoutConnector(_ value: Substring, hasPurpose: Bool) -> Bool {
         let core = withoutEnding(value, characters: ["?", "…"])
-        let lower = core.lowercased()
-        if wifiWords.contains(where: { lower.hasPrefix($0) }) { return false }   // "contraseña wifi_5G"
         if core.allSatisfy(\.isNumber) { return true }
+        let lower = core.lowercased()
+        let mayBeName = hasPurpose || wifiWords.contains { lower.hasPrefix($0) }
         return core.contains(where: \.isNumber)
-            && core.contains { isSecretSymbol($0) && !(hasPurpose && nameSymbols.contains($0)) }
+            && core.contains { isSecretSymbol($0) && !(mayBeName && nameSymbols.contains($0)) }
     }
 
     /// The text without quotes and sentence punctuation at its end.
@@ -263,8 +282,9 @@ extension PasswordDetector {
 
 // MARK: - Reader
 
-/// Reads a text from left to right. Every read is limited in length, and a
-/// copy can be used to look ahead without moving the original.
+/// Reads a text from left to right. Reading a word, a name or a value is
+/// limited in length; skipping spaces is not. A copy can be used to look ahead
+/// without moving the original.
 private struct TextReader {
     let text: String
     var position: String.Index
@@ -274,6 +294,13 @@ private struct TextReader {
 
     var next: Character? { position < text.endIndex ? text[position] : nil }
     var isAtLineEnd: Bool { next?.isNewline ?? true }
+
+    /// True before a space, a closing quote, a connector or the end of the text.
+    var isAtWordEnd: Bool {
+        guard let c = next else { return true }
+        var ahead = self
+        return c.isWhitespace || "\"'»”".contains(c) || ahead.readConnectorSymbol(afterSpace: false) != nil
+    }
 
     private func character(after index: String.Index) -> Character? {
         let following = text.index(after: index)
@@ -357,6 +384,21 @@ private struct TextReader {
         guard isSeparate else { return nil }
         advance()
         return symbol
+    }
+
+    /// The text inside bold marks that open here ("**muy débil**", "__…__" or
+    /// "***…***"), or nil. The closing marks must end the word, so
+    /// "**Gato**Falso" is not bold text.
+    func boldText() -> Substring? {
+        guard let mark = next, mark == "*" || mark == "_" else { return nil }
+        let line = text[position...].prefix(Self.maxLength).prefix { !$0.isNewline }
+        let marks = line.prefix { $0 == mark }
+        guard marks.count == 2 || marks.count == 3 else { return nil }
+        let rest = line[marks.endIndex...]
+        guard let close = rest.range(of: marks) else { return nil }
+        let after = rest[close.upperBound...].prefix { !$0.isWhitespace }
+        guard after.allSatisfy({ ".,;:!?…)\"'»”".contains($0) }) else { return nil }
+        return rest[..<close.lowerBound]
     }
 
     /// The range from the opening character here to `close`, both included,

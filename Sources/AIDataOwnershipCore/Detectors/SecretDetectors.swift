@@ -231,10 +231,25 @@ public struct PasswordDetector: Detector {
             }
         }
 
-        // Spanish and Russian words (PasswordSpanishRussian.swift).
-        found += Self.spanishAndRussianValues(in: text)
+        // Spanish and Russian words (PasswordSpanishRussian.swift). They only
+        // add values: in "contraseña: DB_PASSWORD=River#22" the English form
+        // already found the exact value, so it stays as it is.
+        let known = Self.withoutOverlaps(found)
+        let added = Self.withoutKnown(Self.spanishAndRussianValues(in: text), known: known)
 
-        return Self.withoutOverlaps(found).map { DetectedMatch(kind: .password, range: $0) }
+        return Self.withoutOverlaps(known + added).map { DetectedMatch(kind: .password, range: $0) }
+    }
+
+    /// The ranges that share no text with `known` (sorted, no overlaps). Both
+    /// lists are read once from left to right, so many values stay fast.
+    private static func withoutKnown(
+        _ ranges: [Range<String.Index>], known: [Range<String.Index>]
+    ) -> [Range<String.Index>] {
+        var index = 0
+        return ranges.sorted { $0.lowerBound < $1.lowerBound }.filter { range in
+            while index < known.count, known[index].upperBound <= range.lowerBound { index += 1 }
+            return index == known.count || range.upperBound <= known[index].lowerBound
+        }
     }
 
     /// Removes quotes and ending punctuation from a value and drops values

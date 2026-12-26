@@ -171,6 +171,28 @@ struct PasswordSpanishRussianTests {
         #expect(found(in: text).isEmpty, "false alarm in: \(text)")
     }
 
+    /// At most three words after the preposition are skipped.
+    @Test func purposeHasAtMostThreeWords() {
+        #expect(found(in: "пароль от моей старой почты: Gato#91x") == ["Gato#91x"])
+        #expect(found(in: "пароль от моей самой старой почты: Gato#91x").isEmpty)
+    }
+
+    /// A password may start with "wifi". A name like "wifi_5G" is still not one.
+    @Test func valueThatStartsWithWifi() {
+        for value in ["WiFi2030!", "Wifi#2030!", "Wi-Fi#2030!", "вайфай#2030!"] {
+            for start in ["пароль", "contraseña:", "contraseña wifi", "contraseña wifi:", "contraseña de Netflix"] {
+                #expect(found(in: "\(start) \(value)") == [value], "\(start) \(value)")
+            }
+        }
+        for text in ["contraseña wifi:Gato#91x", "contraseña wifi=Gato#91x", "contraseña wifi->Gato#91x"] {
+            #expect(found(in: text) == ["Gato#91x"], "\(text)")
+        }
+        for text in ["contraseña wifi.5G", "contraseña wifi@5G", "contraseña wifi/Casa_5G", "contraseña WiFi2030",
+                     "пароль Wi-Fi Dom_2030", "clave del wifi Casa_5G"] {
+            #expect(found(in: text).isEmpty, "false alarm in: \(text)")
+        }
+    }
+
     // MARK: Value rules
 
     /// With only spaces: a digit and a symbol, or only digits.
@@ -225,12 +247,60 @@ struct PasswordSpanishRussianTests {
         #expect(found(in: text).isEmpty, "false alarm in: \(text)")
     }
 
+    /// The limit is 200 characters.
     @Test func longRunIsNotAValue() {
-        #expect(found(in: "пароль: " + String(repeating: "a1", count: 100)).count == 1)
-        #expect(found(in: "пароль: " + String(repeating: "a1", count: 101)).isEmpty)
+        let longest = String(repeating: "a1", count: 100)
+        #expect(found(in: "пароль: " + longest) == [longest])
+        #expect(found(in: "пароль: " + longest + "a").isEmpty)
         #expect(found(in: "contraseña").isEmpty)
         #expect(found(in: "contraseña de").isEmpty)
         #expect(found(in: "contraseña es ").isEmpty)
+    }
+
+    /// "Восстановление пароля: support@…" is about an email address.
+    @Test func emailAddressIsNotAPassword() {
+        for email in ["ayuda@correo-falso.com", "support@fake.invalid"] {
+            for text in ["Recuperar contraseña: \(email)", "Восстановление пароля: \(email).", "contraseña: **\(email)**",
+                         "contraseña:\n\(email)", "пароль \(email)", "mi password es \(email)!"] {
+                #expect(found(in: text).isEmpty, "false alarm in: \(text)")
+            }
+        }
+        let text = "Recuperar contraseña: ayuda@correo-falso.com"
+        let chat = Conversation(id: "c1", title: "Fake chat", createdAt: nil, updatedAt: nil,
+                                messages: [Message(id: "m1", role: .user, text: text, createdAt: nil)])
+        #expect(Scanner(detectors: AIDataOwnershipCore.defaultDetectors).scan([chat]).map(\.kind) == [.email])
+
+        for value in ["Kot@Fake91", "Kot#1@correo-falso.com", "ana@correo-falso.com:Gato#91x", "ana@Gato#91.falso", "@Gato.falso"] {
+            #expect(found(in: "пароль: \(value)") == [value])
+        }
+        #expect(found(in: "password: ayuda@correo-falso.com") == ["ayuda@correo-falso.com"])   // English: no change
+    }
+
+    /// Bold marks are not the symbol that makes a word a password.
+    @Test func boldMarksAreNotASymbol() {
+        for text in ["La contraseña es **incorrecta**", "Пароль: **неверный**", "Пароль: **неверный**.", "Пароль: **неверный!**",
+                     "Пароль: __неверный__", "Пароль: ***неверный***", "Contraseña: **bastante débil**", "Contraseña:\n**incorrecta**",
+                     "la contraseña es **SHA256**", "Пароль: **15.01.2030**", "contraseñas **1Password**"] {
+            #expect(found(in: text).isEmpty, "false alarm in: \(text)")
+        }
+        for value in ["**Kot!Fake91**", "**Gato2030**", "**Gato**Falso", "**GatoFalso", "GatoFalso**", "****Gato****", "*GatoFalso*"] {
+            #expect(found(in: "пароль: \(value)") == [value])
+        }
+        #expect(found(in: "password: **incorrect**") == ["**incorrect**"])                     // English: no change
+    }
+
+    // MARK: Together with the English forms
+
+    /// What the English forms find is never replaced or cut.
+    @Test(arguments: [
+        ("contraseña: DB_PASSWORD=\"River 22 falso\"", ["River 22 falso"]),
+        ("пароль это PASSWORD='Kot 91 fake'", ["Kot 91 fake"]),
+        ("La contraseña es password:River#22", ["River#22"]),
+        ("Пароль:\nDB_PASSWORD=River#22", ["River#22"]),
+        ("contraseña: Gato#91x password: River#22, пароль: Kot!Fake91", ["Gato#91x", "River#22", "Kot!Fake91"]),
+    ])
+    func englishFindingsStay(text: String, values: [String]) {
+        #expect(found(in: text) == values, "\(text)")
     }
 
     // MARK: Output
@@ -264,6 +334,8 @@ struct PasswordSpanishRussianTests {
         ("Я забыл пароль от почты и сменил пароль на новый. Пароль должен быть длинным. Пароль: Kot!Fake91\n", 1),
         ("Olvidé la contraseña de mi cuenta de correo. La clave del wifi es larga. Contraseña: Gato#Falso91\n", 1),
         // Password words glued together or following each other.
+        // Spanish and English words with the same value.
+        ("contraseña: DB_PASSWORD=River#22\n", 1),
         ("пароль:", 0), ("contraseña de ", 0), ("пароль от сети ", 0), ("contraseña \"", 0), ("пароль <", 0),
         // Long runs of spaces and letters.
         ("пароль от" + String(repeating: " ", count: 2_000) + "\n", 0),
