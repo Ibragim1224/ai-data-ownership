@@ -108,6 +108,8 @@ public struct PrivateKeyDetector: Detector {
 ///    "password" must end the phrase ("... as my password manager" is ignored).
 /// 4. Value on the next line, after `Password:` and a line break. That line
 ///    must be a single token.
+/// 5. Spanish and Russian password words, and "es" or "это" after an English
+///    one. They have their own rules, see PasswordSpanishRussian.swift.
 ///
 /// Rules for the value:
 /// - At least 6 characters (after removing quotes and ending punctuation).
@@ -137,7 +139,7 @@ public struct PasswordDetector: Detector {
     public init() {}
 
     /// The password words. Longer words come first so "pwd" is not read as "pw".
-    private static let words = "(passcode|passwords?|passwd|pwd|pass|pw)"
+    static let words = "(passcode|passwords?|passwd|pwd|pass|pw)"
 
     // Forms 1 and 2. Group 1 = word, group 2 = separator ("" = only spaces), group 3 = value.
     // `(?<![A-Za-z])` instead of `\b`: `\b` fails after "_" (DB_PASSWORD).
@@ -174,7 +176,7 @@ public struct PasswordDetector: Detector {
     /// sentence punctuation. "!" and "?" are kept because passwords often end
     /// with them ("Password123!").
     private static let leadingTrim: Set<Character> = ["\"", "'", "`", "("]
-    private static let trailingTrim: Set<Character> = ["\"", "'", "`", ".", ",", ";", ":", ")"]
+    static let trailingTrim: Set<Character> = ["\"", "'", "`", ".", ",", ";", ":", ")"]
 
     public func detect(in text: String) -> [DetectedMatch] {
         let nsText = text as NSString
@@ -229,16 +231,28 @@ public struct PasswordDetector: Detector {
             }
         }
 
+        // Spanish and Russian words (PasswordSpanishRussian.swift).
+        found += Self.spanishAndRussianValues(in: text)
+
         return Self.withoutOverlaps(found).map { DetectedMatch(kind: .password, range: $0) }
     }
 
     /// Removes quotes and ending punctuation from a value and drops values
     /// that are too short, placeholders or code type words.
-    private static func trimmed(_ range: Range<String.Index>, in text: String) -> Range<String.Index>? {
+    /// `extra` characters are removed from both ends too.
+    static func trimmed(
+        _ range: Range<String.Index>, in text: String, alsoTrimming extra: Set<Character> = []
+    ) -> Range<String.Index>? {
         var lower = range.lowerBound
         var upper = range.upperBound
-        while lower < upper, leadingTrim.contains(text[lower]) { lower = text.index(after: lower) }
-        while lower < upper, trailingTrim.contains(text[text.index(before: upper)]) { upper = text.index(before: upper) }
+        while lower < upper, leadingTrim.contains(text[lower]) || extra.contains(text[lower]) {
+            lower = text.index(after: lower)
+        }
+        while lower < upper {
+            let last = text.index(before: upper)
+            guard trailingTrim.contains(text[last]) || extra.contains(text[last]) else { break }
+            upper = last
+        }
         let value = text[lower..<upper]
         guard value.count >= 6, !isPlaceholder(value), !isCodeTypeWord(value) else { return nil }
         return lower..<upper
@@ -370,7 +384,7 @@ public struct PasswordDetector: Detector {
 
     /// A symbol that makes a value look like a secret. Apostrophes don't
     /// count: they are part of English words ("wouldn't").
-    private static func isSecretSymbol(_ c: Character) -> Bool {
+    static func isSecretSymbol(_ c: Character) -> Bool {
         !c.isLetter && !c.isNumber && !c.isWhitespace && !plainSymbols.contains(c) && c != "'" && c != "’"
     }
 

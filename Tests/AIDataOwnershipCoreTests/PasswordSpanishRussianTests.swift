@@ -1,0 +1,295 @@
+import Foundation
+import Testing
+@testable import AIDataOwnershipCore
+
+// Tests for issue #72: passwords written with Spanish or Russian words.
+// All data here is fake. The values only copy the shape of real passwords.
+
+@Suite("Password detector: Spanish and Russian words (#72)")
+struct PasswordSpanishRussianTests {
+    let detector = PasswordDetector()
+
+    /// Values the detector reports in `text` (as plain strings).
+    private func found(in text: String) -> [String] {
+        detector.detect(in: text).map { String(text[$0.range]) }
+    }
+
+    // MARK: Examples from the issue
+
+    static let mustBeFound: [(text: String, value: String)] = [
+        ("La contraseña es Gato#Falso91", "Gato#Falso91"),
+        ("contrasena:Prueba_4821", "Prueba_4821"),
+        ("La clave del wifi es CasaFalsa2030!", "CasaFalsa2030!"),
+        ("contraseña de Netflix: Palomitas!77", "Palomitas!77"),
+        ("Пароль от wifi: DomTest2030", "DomTest2030"),
+        ("с паролем Primer#4821", "Primer#4821"),
+        ("пароль это Vydumka$55", "Vydumka$55"),
+        ("пароль：Lozh-2041", "Lozh-2041"),
+        ("мой password это River#22", "River#22"),
+        ("пароль Wi-Fi: Kot!Fake91", "Kot!Fake91"),
+    ]
+
+    @Test(arguments: mustBeFound.indices)
+    func exampleIsFound(index: Int) {
+        let example = Self.mustBeFound[index]
+        #expect(found(in: example.text) == [example.value], "\(example.text)")
+    }
+
+    static let mustNotBeFound = [
+        "Olvidé mi contraseña", "La contraseña es incorrecta", "La contraseña debe tener 8 caracteres",
+        "Contraseña: pendiente", "La clave del éxito es la constancia", "El código postal es 28013",
+        "¿Cuál es la contraseña del wifi_5G?", "я забыл пароль", "Пароль неверный",
+        "Пароль должен содержать не менее 8 символов", "Пароль: отправил в личку",
+        "Смени пароль до 15.01.2030", "Какой пароль от WiFi-5G?", "Код ошибки: 0x80070005",
+        "Ключ от квартиры: под ковриком", "¡La contraseña es incorrecta!", "Пароль неверный?",
+        "contraseñas 1Password", "Пароль WPA2-PSK", "la contraseña es SHA256",
+    ]
+
+    @Test(arguments: mustNotBeFound)
+    func exampleIsNotFound(text: String) {
+        #expect(found(in: text).isEmpty, "false alarm in: \(text)")
+    }
+
+    // MARK: Words
+
+    static let spanishWords = [
+        "contraseña", "contraseñas", "contrasena", "contrasenas", "clave de acceso", "clave secreta",
+        "clave de wifi", "clave del wifi", "clave de la wifi",
+        "código de acceso", "codigo de acceso", "código de desbloqueo", "codigo de desbloqueo",
+    ]
+    static let russianWords =
+        ["ь", "я", "ю", "ем", "е", "и", "ей", "ям", "ями", "ях"].flatMap { ["парол" + $0, "код-парол" + $0] }
+        + ["", "а", "у", "ом", "е", "ы", "ов", "ам", "ами", "ах"].map { "код\($0) доступа" }
+        + ["кода-пароля", "кодом-паролем", "пин-код", "пинкод", "пассворд", "пасворд"]
+
+    /// Every word, in small and capital letters, with "ñ", "ó" and "й" stored
+    /// as one character and as two, after a colon and after only spaces.
+    @Test(arguments: spanishWords + russianWords)
+    func everyWordForm(word: String) {
+        for word in [word, word.uppercased(), word.capitalized] {
+            for word in [word.precomposedStringWithCanonicalMapping, word.decomposedStringWithCanonicalMapping] {
+                #expect(found(in: "\(word): Gato#91x") == ["Gato#91x"], "\(word) with a colon")
+                #expect(found(in: "ok, \(word) Gato#91x") == ["Gato#91x"], "\(word) with a space")
+            }
+        }
+    }
+
+    @Test func accentsStoredAsTwoCharactersAlsoWorkInConnectors() {
+        #expect(found(in: "la contraseña será Gato2030".decomposedStringWithCanonicalMapping) == ["Gato2030"])
+        #expect(found(in: "пароль такой Gato2030".decomposedStringWithCanonicalMapping) == ["Gato2030"])
+        #expect(found(in: "пароль вайфай: Gato2030".decomposedStringWithCanonicalMapping) == ["Gato2030"])
+    }
+
+    /// Words with other meanings, and password words inside longer words.
+    @Test(arguments: [
+        "clave: Gato#91x", "código: Gato#91x", "код: Gato#91x", "ключ: Gato#91x", "PIN: Gato#91x",
+        "La clave de Netflix: Gato#91x", "код товара: Gato#91x", "clave del wifi_5G: Gato#91x",
+        "парольный: Gato#91x", "беспароль: Gato#91x", "contraseñado: Gato#91x", "пин-кодовый: Gato#91x",
+        "contraseña_hash: Gato#91x",
+    ])
+    func otherWordsDoNotCount(text: String) {
+        #expect(found(in: text).isEmpty, "false alarm in: \(text)")
+    }
+
+    // MARK: Connectors
+
+    @Test(arguments: [
+        "es", "son", "era", "será", "это", "такой", "будет", "вот", "is",
+        "–", ":", "：", "=", "-", "—", "->", "es:", "- это", "— это:", "вот такой:", "ES", "Это",
+    ])
+    func everyConnector(connector: String) {
+        for word in ["contraseña", "пароль"] {
+            #expect(found(in: "\(word) \(connector) Gato2030") == ["Gato2030"], "\(word) \(connector)")
+            // The value needs a digit or a symbol, whatever the connector.
+            for plain in ["Pendiente", "pendiente!", "pendiente…", "Неверный?!", "solo-letras", "GatoFalso"] {
+                #expect(found(in: "\(word) \(connector) \(plain)").isEmpty, "\(word) \(connector) \(plain)")
+            }
+        }
+    }
+
+    @Test(arguments: [
+        "contraseña:Gato2030", "contraseña=Gato2030", "contraseña—Gato2030", "contraseña->Gato2030",
+        "contraseña -Gato2030", "contraseña- Gato2030", "contraseña\u{00A0}— Gato2030",
+        "\"contraseña\": \"Gato2030\"", "\"contraseña wifi\": \"Gato2030\"", "DB_CONTRASEÑA=Gato2030",
+    ])
+    func connectorsWithOtherSpacing(text: String) {
+        #expect(found(in: text) == ["Gato2030"], "\(text)")
+    }
+
+    /// After English words only "es" and "это" are new. Everything else stays.
+    @Test func englishWords() {
+        #expect(found(in: "mi password es Gato#91x") == ["Gato#91x"])
+        #expect(found(in: "el password del wifi es Gato#91x") == ["Gato#91x"])
+        #expect(found(in: "password - это Gato#91x") == ["Gato#91x"])
+        #expect(found(in: "pass es Gato#91x") == ["Gato#91x"])
+        for text in ["password es incorrecta", "password es Incorrecta", "password это SHA256",
+                     "password era Gato#91x", "password будет Gato#91x", "password de Netflix: Gato#91x",
+                     "compass es Gato#91x"] {
+            #expect(found(in: text).isEmpty, "changed: \(text)")
+        }
+        #expect(found(in: "password: “River#22”") == ["“River#22”"])     // the new trimming is not used
+        #expect(found(in: "password: 15.01.2030") == ["15.01.2030"])     // nor the date rule
+        #expect(found(in: "password: sunshine") == ["sunshine"])         // nor the digit-or-symbol rule
+    }
+
+    @Test func valueOnTheNextLineOnlyAfterAColon() {
+        #expect(found(in: "Contraseña:\nGato2030") == ["Gato2030"])
+        #expect(found(in: "Пароль： \r\n  Gato2030 \r\nспасибо") == ["Gato2030"])
+        #expect(found(in: "La contraseña del wifi es:\nGato2030") == ["Gato2030"])
+        for text in ["Contraseña:\nGato2030 gracias", "Contraseña:\n\nGato2030", "Contraseña:\nGracias",
+                     "contraseña es\nGato2030", "contraseña --Gato2030", "contraseña =\nGato2030", "contraseña\nGato#91x"] {
+            #expect(found(in: text).isEmpty, "false alarm in: \(text)")
+        }
+    }
+
+    // MARK: Purpose
+
+    @Test(arguments: [
+        "contraseña wifi: Gato#91x", "contraseña del wifi Gato#91x", "contraseña de la wifi: Gato#91x",
+        "contraseña de Netflix Gato#91x", "contraseña para el correo es Gato#91x",
+        "contraseña de mi cuenta de Gmail es Gato#91x", "contraseña de mi correo electrónico: Gato#91x",
+        "contraseña del router TP-Link_5G: Gato#91x", "contraseña de la red Casa_5G Gato#91x",
+        "contraseña de la red wifi Casa_5G!1 Gato#91x", "contraseña de https://fake.invalid/a?id=1: Gato#91x",
+        "пароль вайфай Gato#91x", "пароль для входа: Gato#91x", "пароль к сайту - Gato#91x",
+        "пароль на телефоне Gato#91x", "пароль от моей старой почты: Gato#91x",
+        "пароль роутера: Gato#91x", "пароль сети Dom_5G это Gato#91x",
+    ])
+    func purposeIsSkipped(text: String) {
+        #expect(found(in: text) == ["Gato#91x"], "\(text)")
+    }
+
+    /// Names are never the value.
+    @Test(arguments: [
+        "la contraseña de Gato#91x", "contraseña para el Gato#91x",
+        "olvidé la contraseña de mi wifi_5G", "contraseña wifi_5G", "contraseña wifi Casa_5G",
+        "contraseña del router Casa#5G", "contraseña de la red wifi Casa#5G", "пароль от сети Dom#5G",
+        "пароль роутера Dom#5G", "пароль от почты ivan_91@fake.invalid", "пароль от сайта fake1.invalid/a_b",
+        "contraseña de https://fake.invalid/a?id=12345678", "¿contraseña de Netflix? Gato#91x",
+        "пароль для входа: отправил",
+    ])
+    func purposeIsNotTheValue(text: String) {
+        #expect(found(in: text).isEmpty, "false alarm in: \(text)")
+    }
+
+    // MARK: Value rules
+
+    /// With only spaces: a digit and a symbol, or only digits.
+    @Test func onlySpaces() {
+        #expect(found(in: "contraseña 48291037") == ["48291037"])
+        #expect(found(in: "пароль Gato2030!") == ["Gato2030!"])
+        for text in ["contraseña Gato2030", "contraseña Gato#Falso", "пароль GatoFalso", "contraseñas 1Password?",
+                     "Пароль WPA2-PSK?", "contraseña 12345", "contraseña https://fake.invalid/r?id=1"] {
+            #expect(found(in: text).isEmpty, "false alarm in: \(text)")
+        }
+    }
+
+    @Test(arguments: [
+        "15.01.2030", "15/01/2030", "15-01-30", "2030-01-15", "15.01.2030г.", "10:30:00", "10:30pm",
+        "10:00-18:00", "2030-01-15T10:30", "15.01.2030!",
+    ])
+    func dateOrTimeIsNotAValue(date: String) {
+        for start in ["contraseña:", "пароль это", "пароль", "Пароль:\n"] {
+            #expect(found(in: "\(start) \(date)").isEmpty, "\(start) \(date)")
+        }
+    }
+
+    @Test func almostADateIsStillFound() {
+        #expect(found(in: "пароль: 48.29.1037") == ["48.29.1037"])
+        #expect(found(in: "пароль: 15.01.2030Gato") == ["15.01.2030Gato"])
+    }
+
+    @Test(arguments: [
+        "contraseña: «Gato#91x»", "contraseña: “Gato#91x”", "la contraseña es ¡Gato#91x¡", "contraseña: ¿Gato#91x¿",
+        "пароль: «Gato#91x».", "contraseña: \"Gato#91x\", gracias", "(contraseña: Gato#91x)",
+    ])
+    func quotesAndPunctuationAreTrimmed(text: String) {
+        #expect(found(in: text) == ["Gato#91x"], "\(text)")
+    }
+
+    @Test func quotedValueMayHaveSpaces() {
+        #expect(found(in: "пароль: «gato falso 91»") == ["gato falso 91"])
+        #expect(found(in: "contraseña: \"no, la sé.\"").isEmpty)
+    }
+
+    /// Placeholders, code, links, state words and short values.
+    @Test(arguments: [
+        "contraseña: ********", "contraseña: ________", "contraseña: <nueva contraseña>", "contraseña: {tu_clave}",
+        "contraseña: {nueva contraseña}", "contraseña: changeme", "contraseña: example123", "contraseña: string?",
+        "contraseña = os.environ[\"X\"]", "contraseña = input(\"Clave\")", "contraseña = obtener_contraseña()",
+        "contraseña = self.contraseña", "if contraseña == otra_clave:", "contraseña := otra_clave",
+        "if contraseña==otra_clave", "contraseña:=otra_clave",
+        "contraseña: https://fake.invalid/reset?id=1", "пароль это SHA256.", "la contraseña era ¡MD5-SHA256!",
+        "пароль: Ab#1",
+    ])
+    func existingChecksApply(text: String) {
+        #expect(found(in: text).isEmpty, "false alarm in: \(text)")
+    }
+
+    @Test func longRunIsNotAValue() {
+        #expect(found(in: "пароль: " + String(repeating: "a1", count: 100)).count == 1)
+        #expect(found(in: "пароль: " + String(repeating: "a1", count: 101)).isEmpty)
+        #expect(found(in: "contraseña").isEmpty)
+        #expect(found(in: "contraseña de").isEmpty)
+        #expect(found(in: "contraseña es ").isEmpty)
+    }
+
+    // MARK: Output
+
+    @Test func valueIsMaskedInFindingsAndTitles() throws {
+        let text = "Hi! La contraseña es Gato#Falso91, пароль: Kot!Fake91"
+        let chat = Conversation(id: "c1", title: "Fake chat", createdAt: nil, updatedAt: nil,
+                                messages: [Message(id: "m1", role: .user, text: text, createdAt: nil)])
+        let findings = Scanner(detectors: AIDataOwnershipCore.defaultDetectors).scan([chat])
+        #expect(findings.map(\.kind) == [.password, .password])
+        #expect(findings.allSatisfy { $0.maskedValue == "********" })
+        let json = String(decoding: try JSONEncoder().encode(ScanReport(conversations: [chat], findings: findings)),
+                          as: UTF8.self)
+        for piece in ["Gato", "Falso91", "Kot", "Fake91"] { #expect(!json.contains(piece)) }
+        #expect(Masker.maskTitle("Пароль от wifi: DomTest2030", detectors: []) == "Пароль от wifi: ********")
+    }
+
+    // MARK: Speed
+
+    private func bestTime(_ text: String) -> Double {
+        (0..<3).map { _ in
+            let start = Date()
+            _ = detector.detect(in: text)
+            return Date().timeIntervalSince(start)
+        }.min() ?? 0
+    }
+
+    /// Texts that repeat many password words, and the values found per repeat.
+    static let speedChunks: [(chunk: String, values: Int)] = [
+        // Ordinary Russian and Spanish sentences with one fake password each.
+        ("Я забыл пароль от почты и сменил пароль на новый. Пароль должен быть длинным. Пароль: Kot!Fake91\n", 1),
+        ("Olvidé la contraseña de mi cuenta de correo. La clave del wifi es larga. Contraseña: Gato#Falso91\n", 1),
+        // Password words glued together or following each other.
+        ("пароль:", 0), ("contraseña de ", 0), ("пароль от сети ", 0), ("contraseña \"", 0), ("пароль <", 0),
+        // Long runs of spaces and letters.
+        ("пароль от" + String(repeating: " ", count: 2_000) + "\n", 0),
+        ("contraseña: " + String(repeating: "a", count: 2_000) + "\n", 0),
+    ]
+
+    @Test(arguments: speedChunks.indices)
+    func runTimeGrowsLinearly(index: Int) {
+        // 4x more input should take about 4x longer; quadratic code ~16x.
+        let (chunk, values) = Self.speedChunks[index]
+        let count = max(1, 100_000 / chunk.utf8.count)
+        let smallText = String(repeating: chunk, count: count)
+        let largeText = String(repeating: chunk, count: count * 4)
+        let small = max(bestTime(smallText), 0.002)
+        let large = bestTime(largeText)
+        #expect(large < small * 8, "100 KB: \(small) s, 400 KB: \(large) s")
+        if values > 0 { #expect(found(in: largeText).count == count * 4 * values) }
+    }
+
+    @Test(arguments: ["пароль", "contraseña de", "пароль это", "contraseña:", "clave"])
+    func longSpaceRunGrowsLinearly(word: String) {
+        let smallText = word + String(repeating: " ", count: 50_000) + "\n"
+        let largeText = word + String(repeating: " ", count: 200_000) + "\n"
+        #expect(found(in: largeText).isEmpty)
+        let small = max(bestTime(smallText), 0.002)
+        let large = bestTime(largeText)
+        #expect(large < small * 8, "50,000 spaces: \(small) s, 200,000 spaces: \(large) s")
+    }
+}
