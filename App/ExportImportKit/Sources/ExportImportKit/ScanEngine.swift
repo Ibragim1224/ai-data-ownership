@@ -121,14 +121,17 @@ public enum ScanEngine {
             try ChatGPTExportParser.forEachConversation(contentsOf: url) { conversation in
                 try Task.checkCancellation()
                 findings.append(contentsOf: scanner.scan([conversation]))
+                func withoutText(_ message: Message) -> Message {
+                    Message(id: message.id, role: message.role, text: "", createdAt: message.createdAt)
+                }
                 conversations.append(Conversation(
                     id: conversation.id,
                     title: conversation.title,
                     createdAt: conversation.createdAt,
                     updatedAt: conversation.updatedAt,
-                    messages: conversation.messages.map {
-                        Message(id: $0.id, role: $0.role, text: "", createdAt: $0.createdAt)
-                    }
+                    messages: conversation.messages.map(withoutText),
+                    // Kept so findings from earlier versions keep their date.
+                    earlierMessages: conversation.earlierMessages.map(withoutText)
                 ))
                 if let update = tracker.advance(scanned: conversations.count, findings: findings.count) {
                     progress(update)

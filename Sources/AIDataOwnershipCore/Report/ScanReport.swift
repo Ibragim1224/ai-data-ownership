@@ -16,7 +16,8 @@ public struct ScanReport: Codable, Sendable, Equatable {
     /// 3: adds `groups` (the same value found in several places = one group).
     /// 4: adds email findings (yellow); older caches have none, so re-scan.
     /// 5: adds phone number findings (yellow); older caches have none, so re-scan.
-    public static let currentSchemaVersion = 5
+    /// 6: adds findings from earlier versions of edited messages (`fromEarlierVersion`).
+    public static let currentSchemaVersion = 6
     public let schemaVersion: Int
 
     /// Where the data came from, e.g. "chatgpt". Lets us compare Claude or
@@ -24,6 +25,7 @@ public struct ScanReport: Codable, Sendable, Equatable {
     public let source: String?
 
     // MARK: Totals
+    // Messages and dates count the visible threads only, not earlier versions.
 
     public let conversationCount: Int
     /// All messages in the visible threads (user, assistant, system, tool).
@@ -43,7 +45,9 @@ public struct ScanReport: Codable, Sendable, Equatable {
 
     // MARK: Timeline
 
-    /// Every month from the first to the last message, with no gaps.
+    /// Every month from the first to the last message or finding, with no
+    /// gaps. A month can have findings and 0 messages: findings from earlier
+    /// versions count here, the earlier versions themselves don't.
     public let months: [MonthStats]
     /// The month with the most findings that need attention (yellow or red).
     /// `nil` when there are none. On a tie, the earlier month wins.
@@ -54,6 +58,7 @@ public struct ScanReport: Codable, Sendable, Equatable {
     /// Up to 5 chats with the most red findings, most first.
     public let topRedConversations: [ConversationCount]
     /// Every finding, in chat and message order, with masked values only.
+    /// In each chat, findings from earlier versions come last.
     public let findings: [ReportFinding]
     /// The findings grouped by **unique value**: the same password pasted
     /// into 4 chats is one group ("found in 4 chats"); two different
@@ -136,6 +141,9 @@ public struct ScanReport: Codable, Sendable, Equatable {
         public let severity: Severity
         /// Already masked by the Scanner. Never the full value.
         public let maskedValue: String
+        /// True when the value was found only in an earlier version of the
+        /// chat (e.g. before an edit), not in the messages the chat shows now.
+        public internal(set) var fromEarlierVersion = false
     }
 
     /// One unique sensitive value and everywhere it was found.
@@ -202,22 +210,28 @@ extension ScanReport {
         // Titles are masked once here, so no full value ever reaches the report.
         var titles: [String: String] = [:]
         var dates: [String: [String: Date]] = [:]   // conversation id -> message id -> date
+        var earlierDates: [String: [String: Date]] = [:]   // the same for earlier versions
         for conversation in conversations {
             titles[conversation.id] = Masker.maskTitle(conversation.title, detectors: titleDetectors)
             for message in conversation.messages {
                 if let date = message.createdAt { dates[conversation.id, default: [:]][message.id] = date }
             }
+            for message in conversation.earlierMessages {
+                if let date = message.createdAt { earlierDates[conversation.id, default: [:]][message.id] = date }
+            }
         }
         let reportFindings = findings.map { finding in
-            ReportFinding(
+            let messageDates = finding.fromEarlierVersion ? earlierDates : dates
+            return ReportFinding(
                 conversationId: finding.conversationId,
                 conversationTitle: titles[finding.conversationId] ?? "",
                 messageId: finding.messageId,
-                messageDate: dates[finding.conversationId]?[finding.messageId],
+                messageDate: messageDates[finding.conversationId]?[finding.messageId],
                 role: finding.role,
                 kind: finding.kind,
                 severity: finding.severity,
-                maskedValue: finding.maskedValue
+                maskedValue: finding.maskedValue,
+                fromEarlierVersion: finding.fromEarlierVersion
             )
         }
         self.findings = reportFindings
@@ -250,9 +264,12 @@ extension ScanReport {
             .prefix(topLimit)
             .map { $0 }
 
+        // If only earlier versions were scanned and something was found there,
+        // there is data: a missing score would show "No data" and hide it.
+        let foundInEarlierVersion = findings.contains(where: \.fromEarlierVersion)
         let score = Self.privacyScore(
             conversationCount: conversations.count,
-            scannedMessageCount: scannedMessageCount,
+            scannedMessageCount: foundInEarlierVersion ? max(scannedMessageCount, 1) : scannedMessageCount,
             groups: findingGroups
         )
         privacyScore = score

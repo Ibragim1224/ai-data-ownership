@@ -17,7 +17,8 @@ public enum ChatGPTExportParserError: Error, Equatable {
 /// How the export stores a chat: `mapping` is a tree of nodes
 /// (`{ id, message?, parent?, children[] }`). Editing a message creates a new
 /// branch. The visible thread is found by starting at `current_node` and
-/// walking `parent` links back to the root, then reversing.
+/// walking `parent` links back to the root, then reversing. Messages on the
+/// other branches go into `Conversation.earlierMessages`.
 ///
 /// Memory: exports can be hundreds of MB. Instead of turning the whole file
 /// into Foundation objects at once, the parser finds where each conversation
@@ -109,21 +110,40 @@ public enum ChatGPTExportParser {
         let mapping = (dict["mapping"] as? [String: Any]) ?? [:]
         let nodeIDs = visibleThread(mapping: mapping, currentNode: dict["current_node"] as? String)
 
-        let messages = nodeIDs.compactMap { nodeID -> Message? in
-            guard let node = mapping[nodeID] as? [String: Any],
-                  let message = node["message"] as? [String: Any] else {
-                return nil // nodes without a message (e.g. the root) are skipped
-            }
-            return parseMessage(message, fallbackID: nodeID)
-        }
+        let messages = nodeIDs.compactMap { message(nodeID: $0, mapping: mapping) }
 
         return Conversation(
             id: id,
             title: (dict["title"] as? String) ?? "",
             createdAt: date(dict["create_time"]),
             updatedAt: date(dict["update_time"]),
-            messages: messages
+            messages: messages,
+            earlierMessages: earlierMessages(mapping: mapping, visible: Set(nodeIDs))
         )
+    }
+
+    /// The message of one node, or nil for nodes without a readable message (e.g. the root).
+    private static func message(nodeID: String, mapping: [String: Any]) -> Message? {
+        guard let node = mapping[nodeID] as? [String: Any],
+              let message = node["message"] as? [String: Any] else { return nil }
+        return parseMessage(message, fallbackID: nodeID)
+    }
+
+    /// Every message that is not on the visible thread, read with the same
+    /// rules. The order is always the same: by date (undated first), then node id.
+    ///
+    /// Goes through the nodes as a flat list and never follows links, so
+    /// loops and missing parents can't cause trouble.
+    private static func earlierMessages(mapping: [String: Any], visible: Set<String>) -> [Message] {
+        mapping.keys
+            .filter { !visible.contains($0) }
+            .compactMap { id in message(nodeID: id, mapping: mapping).map { (nodeID: id, message: $0) } }
+            .sorted { a, b in
+                let dateA = a.message.createdAt ?? .distantPast
+                let dateB = b.message.createdAt ?? .distantPast
+                return dateA != dateB ? dateA < dateB : a.nodeID < b.nodeID
+            }
+            .map(\.message)
     }
 
     /// Returns the node IDs of the visible thread, root first.
