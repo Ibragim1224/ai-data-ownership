@@ -13,6 +13,10 @@ public struct Conversation: Sendable, Equatable {
     /// the text of a message before it was edited. They are scanned too, but
     /// never counted in the statistics. Empty when the reader doesn't support it.
     public let earlierMessages: [Message]
+    /// Photos and files the user added, in visible and earlier messages.
+    /// The same upload can be listed more than once; `ScanReport` counts it once.
+    /// `nil` when the reader doesn't look for uploads, empty when there are none.
+    public let uploads: [Upload]?
 
     public init(
         id: String,
@@ -20,7 +24,8 @@ public struct Conversation: Sendable, Equatable {
         createdAt: Date?,
         updatedAt: Date?,
         messages: [Message],
-        earlierMessages: [Message] = []
+        earlierMessages: [Message] = [],
+        uploads: [Upload]? = nil
     ) {
         self.id = id
         self.title = title
@@ -28,5 +33,6 @@ public struct Conversation: Sendable, Equatable {
         self.updatedAt = updatedAt
         self.messages = messages
         self.earlierMessages = earlierMessages
+        self.uploads = uploads
     }
 }

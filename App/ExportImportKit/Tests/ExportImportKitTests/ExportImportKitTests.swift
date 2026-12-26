@@ -81,6 +81,31 @@ struct ImportAndScanTests {
         #expect(summary.firstDate == Date(timeIntervalSince1970: 1_773_532_800))
     }
 
+    @Test func uploadsAreCountedOnceAcrossFiles() throws {
+        // Issue #71: the same fake photo in two export files, plus one fake PDF.
+        let temp = try makeTempFolder()
+        defer { try? FileManager.default.removeItem(at: temp) }
+        func write(_ name: String, attachments: String) throws -> URL {
+            let file = temp.appendingPathComponent(name)
+            let export = """
+            [{"id": "\(name)", "title": "Fake chat", "current_node": "u",
+              "mapping": {"u": {"id": "u", "parent": null, "children": [], "message": {
+                "id": "u", "author": {"role": "user"},
+                "content": {"content_type": "multimodal_text", "parts": [
+                  {"content_type": "image_asset_pointer", "asset_pointer": "sediment://file_FAKE1"}]},
+                "metadata": {"attachments": [\(attachments)]}}}}}]
+            """
+            try Data(export.utf8).write(to: file)
+            return file
+        }
+        let first = try write("conversations-000.json", attachments: "")
+        let second = try write("conversations-001.json", attachments: #"{"id": "file_FAKE2", "mime_type": "application/pdf"}"#)
+
+        let report = try ScanEngine.scan(conversationsAt: [first, second]).report
+        #expect(report.unreadPhotoCount == 1)
+        #expect(report.unreadFileCount == 1)
+    }
+
     @Test func ssnAloneInTitleIsMaskedInTheFinalReport() throws {
         // Issue #29: a fake SSN with no context word in the title.
         let temp = try makeTempFolder()

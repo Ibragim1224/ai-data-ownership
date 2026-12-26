@@ -294,7 +294,8 @@ struct EarlierVersionsReportTests {
         let chats = try ChatGPTExportParser.parse(contentsOf: url)
         #expect(chats.allSatisfy { $0.earlierMessages.isEmpty })
         let visibleOnly = chats.map {
-            Conversation(id: $0.id, title: $0.title, createdAt: $0.createdAt, updatedAt: $0.updatedAt, messages: $0.messages)
+            Conversation(id: $0.id, title: $0.title, createdAt: $0.createdAt, updatedAt: $0.updatedAt,
+                         messages: $0.messages, uploads: $0.uploads)
         }
         let scanner = Scanner(detectors: AIDataOwnershipCore.defaultDetectors)
         let result = ScanReport(conversations: visibleOnly, findings: scanner.scan(visibleOnly), source: "chatgpt")
@@ -337,7 +338,7 @@ struct EarlierVersionsReportTests {
         for secret in ["River#22", "my password", "4111 1111", "my card"] {
             #expect(!json.contains(secret), "report JSON leaked text")
         }
-        #expect(ScanReport.currentSchemaVersion == 6)
+        #expect(ScanReport.currentSchemaVersion == 7)
         #expect(try JSONDecoder().decode(ScanReport.self, from: data) == result)
         #expect(result.findings.map(\.fromEarlierVersion) == [false, true])
     }

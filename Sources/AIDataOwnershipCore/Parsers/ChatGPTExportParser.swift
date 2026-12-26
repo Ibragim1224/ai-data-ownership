@@ -118,7 +118,8 @@ public enum ChatGPTExportParser {
             createdAt: date(dict["create_time"]),
             updatedAt: date(dict["update_time"]),
             messages: messages,
-            earlierMessages: earlierMessages(mapping: mapping, visible: Set(nodeIDs))
+            earlierMessages: earlierMessages(mapping: mapping, visible: Set(nodeIDs)),
+            uploads: uploads(mapping: mapping)
         )
     }
 
@@ -202,8 +203,7 @@ public enum ChatGPTExportParser {
     // MARK: - Messages
 
     private static func parseMessage(_ dict: [String: Any], fallbackID: String) -> Message? {
-        let metadata = dict["metadata"] as? [String: Any]
-        if (metadata?["is_visually_hidden_from_conversation"] as? Bool) == true {
+        if isHidden(dict) {
             return nil // hidden helper messages (e.g. system prompts) are not part of the chat
         }
 
@@ -221,6 +221,11 @@ public enum ChatGPTExportParser {
             text: text,
             createdAt: date(dict["create_time"])
         )
+    }
+
+    private static func isHidden(_ message: [String: Any]) -> Bool {
+        let metadata = message["metadata"] as? [String: Any]
+        return (metadata?["is_visually_hidden_from_conversation"] as? Bool) == true
     }
 
     /// Joins the text parts of a message, in order, one per line.
@@ -254,6 +259,53 @@ public enum ChatGPTExportParser {
             return nil
         }
         return text
+    }
+
+    // MARK: - Uploads
+
+    /// The photos and files in every user message of the chat, visible or not.
+    /// Works on the raw messages, so a message with only a photo (which has no
+    /// text and is skipped as a message) is included. Hidden messages are not.
+    private static func uploads(mapping: [String: Any]) -> [Upload] {
+        // Sorted, so the same export always gives the same list.
+        mapping.keys.sorted().flatMap { nodeID -> [Upload] in
+            guard let node = mapping[nodeID] as? [String: Any],
+                  let message = node["message"] as? [String: Any],
+                  let author = message["author"] as? [String: Any],
+                  author["role"] as? String == Role.user.rawValue,
+                  !isHidden(message) else { return [] }
+            let content = message["content"] as? [String: Any]
+            let metadata = message["metadata"] as? [String: Any]
+            let parts = (content?["parts"] as? [Any]) ?? []
+            let attachments = (metadata?["attachments"] as? [Any]) ?? []
+            return parts.compactMap(photo(part:)) + attachments.compactMap(upload(attachment:))
+        }
+    }
+
+    /// The photo in one entry of `parts`, or nil for text, voice chat audio
+    /// and everything else. `"sediment://file_1"` has the id `"file_1"`.
+    private static func photo(part: Any) -> Upload? {
+        guard let object = part as? [String: Any],
+              object["content_type"] as? String == "image_asset_pointer" else { return nil }
+        var id: String?
+        if let pointer = object["asset_pointer"] as? String, let separator = pointer.range(of: "://") {
+            id = String(pointer[separator.upperBound...])
+        }
+        return Upload(id: usableID(id), kind: .photo)
+    }
+
+    /// One entry of `metadata.attachments`, or nil if it is not an object.
+    private static func upload(attachment: Any) -> Upload? {
+        guard let object = attachment as? [String: Any] else { return nil }
+        let isImage = (object["mime_type"] as? String)?.lowercased().hasPrefix("image/") ?? false
+        return Upload(id: usableID(object["id"]), kind: isImage ? .photo : .file)
+    }
+
+    /// The id if it is a non-blank text, otherwise nil ("no id").
+    private static func usableID(_ value: Any?) -> String? {
+        guard let id = value as? String,
+              !id.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return nil }
+        return id
     }
 
     // MARK: - Helpers
