@@ -112,17 +112,18 @@ struct UnreadUploadsCountedTests {
             ["content_type": type],
             ["content_type": type, "asset_pointer": ""],
             ["content_type": type, "asset_pointer": "sediment://"],
+            ["content_type": type, "asset_pointer": "sediment://"],
             ["content_type": type, "asset_pointer": "no separator"],
             ["content_type": type, "asset_pointer": "no separator"],
             ["content_type": type, "asset_pointer": 7],
             ["content_type": type, "asset_pointer": NSNull()],
         ]
-        #expect(try counts([message(parts: parts)]) == [7, 0])
+        #expect(try counts([message(parts: parts)]) == [8, 0])
 
         let attachments: [Any] = [
-            [String: Any](), ["id": ""], ["id": " "], ["id": " "], ["id": 5], ["id": 5], ["id": NSNull()],
+            [String: Any](), ["id": ""], ["id": ""], ["id": " "], ["id": " "], ["id": 5], ["id": 5], ["id": NSNull()],
         ]
-        #expect(try counts([message(attachments: attachments)]) == [0, 7])
+        #expect(try counts([message(attachments: attachments)]) == [0, 8])
     }
 
     @Test func zeroMeansNoUploads() throws {
