@@ -13,6 +13,9 @@ public struct Finding: Sendable, Equatable {
     /// Where the match is inside the message's `text`.
     /// Only valid for that exact string (`Message.text`).
     public let range: Range<String.Index>
+    /// True when the message is one of `Conversation.earlierMessages`, so the
+    /// chat no longer shows it.
+    public let fromEarlierVersion: Bool
     /// One-way fingerprint of the full value, set by the `Scanner`. Used by
     /// `ScanReport` to count the same value once and different values
     /// separately. Internal on purpose: it is never shown, stored or exported.
@@ -26,7 +29,8 @@ public struct Finding: Sendable, Equatable {
         messageId: String,
         role: Role,
         maskedValue: String,
-        range: Range<String.Index>
+        range: Range<String.Index>,
+        fromEarlierVersion: Bool = false
     ) {
         self.kind = kind
         self.severity = severity
@@ -35,6 +39,7 @@ public struct Finding: Sendable, Equatable {
         self.role = role
         self.maskedValue = maskedValue
         self.range = range
+        self.fromEarlierVersion = fromEarlierVersion
         self.valueFingerprint = nil
     }
 
@@ -47,6 +52,7 @@ public struct Finding: Sendable, Equatable {
         role: Role,
         maskedValue: String,
         range: Range<String.Index>,
+        fromEarlierVersion: Bool,
         valueFingerprint: ValueFingerprint
     ) {
         self.kind = kind
@@ -56,6 +62,7 @@ public struct Finding: Sendable, Equatable {
         self.role = role
         self.maskedValue = maskedValue
         self.range = range
+        self.fromEarlierVersion = fromEarlierVersion
         self.valueFingerprint = valueFingerprint
     }
 }

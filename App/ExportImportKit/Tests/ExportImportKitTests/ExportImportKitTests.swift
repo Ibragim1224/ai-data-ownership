@@ -54,6 +54,33 @@ struct ImportAndScanTests {
         }
     }
 
+    @Test func findingFromAnEarlierVersionKeepsItsDate() throws {
+        // Issue #70: a fake SSN that was edited away in February.
+        let temp = try makeTempFolder()
+        defer { try? FileManager.default.removeItem(at: temp) }
+        let file = temp.appendingPathComponent("conversations.json")
+        let export = """
+        [{"id": "c1", "title": "Fake edited chat", "create_time": 1768435200,
+          "current_node": "new",
+          "mapping": {
+            "root": {"id": "root", "message": null, "parent": null, "children": ["old", "new"]},
+            "old": {"id": "old", "parent": "root", "children": [], "message": {
+              "id": "old", "author": {"role": "user"}, "create_time": 1771113600,
+              "content": {"content_type": "text", "parts": ["Fake: my ssn is 234-56-7890"]}}},
+            "new": {"id": "new", "parent": "root", "children": [], "message": {
+              "id": "new", "author": {"role": "user"}, "create_time": 1773532800,
+              "content": {"content_type": "text", "parts": ["never mind"]}}}
+          }}]
+        """
+        try Data(export.utf8).write(to: file)
+
+        let summary = try ScanEngine.scan(conversationsAt: file)
+        #expect(summary.findings.map(\.date) == [Date(timeIntervalSince1970: 1_771_113_600)])
+        #expect(summary.report.findings.map(\.fromEarlierVersion) == [true])
+        #expect(summary.userMessageCount == 1)
+        #expect(summary.firstDate == Date(timeIntervalSince1970: 1_773_532_800))
+    }
+
     @Test func ssnAloneInTitleIsMaskedInTheFinalReport() throws {
         // Issue #29: a fake SSN with no context word in the title.
         let temp = try makeTempFolder()
