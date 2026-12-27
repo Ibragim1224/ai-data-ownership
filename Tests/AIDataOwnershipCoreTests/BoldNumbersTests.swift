@@ -1,0 +1,75 @@
+import Foundation
+import Testing
+@testable import AIDataOwnershipCore
+
+// Numbers in bold, code or quotes after "social", "savings" or "checking".
+// All numbers are fake.
+
+@Suite("Numbers in bold or quotes")
+struct BoldNumbersTests {
+    private static let ssn = "326-78-6771"
+    private static let account = "254489023"
+
+    private func ssns(_ text: String) -> [String] {
+        SSNDetector().detect(in: text).map { String(text[$0.range]) }
+    }
+
+    private func accounts(_ text: String) -> [String] {
+        BankAccountDetector().detect(in: text).map { String(text[$0.range]) }
+    }
+
+    @Test(arguments: [
+        "my social **\(ssn)**", "my social: **\(ssn)**", "my social is *\(ssn)*", "my social __\(ssn)__",
+        "my social `\(ssn)`", "my social is \"\(ssn)\"", "my social is '\(ssn)'", "my social: \u{201C}\(ssn)\u{201D}",
+        "my social: \u{00AB}\(ssn)\u{00BB}", "my social (\(ssn))", "my social [\(ssn)]",
+        "**Social:** \(ssn)", "My **social** is \(ssn)", "**Social number:** **\(ssn)**",
+    ])
+    func socialAndAMarkedNumber(text: String) {
+        #expect(ssns(text) == [Self.ssn])
+    }
+
+    @Test(arguments: [
+        "social media **\(ssn)**", "**social media** \(ssn)", "social (media) \(ssn)", "social, call **\(ssn)**",
+        "**social**" + String(repeating: " ", count: 13) + ssn,   // "social" is 21 characters before
+    ])
+    func otherWordsInBetweenStillStopIt(text: String) {
+        #expect(ssns(text).isEmpty)
+    }
+
+    @Test(arguments: [
+        "savings account: **\(account)**", "savings: *\(account)*", "savings: __\(account)__", "checking: `\(account)`",
+        "my savings account is \"\(account)\"", "my savings is '\(account)'", "savings: \u{201C}\(account)\u{201D}",
+        "savings: \u{00AB}\(account)\u{00BB}", "**Savings account:** \(account)", "**Savings** account **number** is **\(account)**",
+        "**Checking:** \(account).",
+    ])
+    func savingsAndAMarkedNumber(text: String) {
+        #expect(accounts(text) == [Self.account])
+    }
+
+    @Test(arguments: [
+        "savings: **250000** dollars", "savings: \"250000\" usd", "savings: **250000 dollars**", "**savings:** 250000 dollars",
+        "savings: **$250000**", "savings: $**250000**", "savings: ***250000***dollars",
+        "I saved **1500000** in my savings", "savings goal: **1500000**", "savings (1500000)",
+    ])
+    func amountsAreNotAnAccount(text: String) {
+        #expect(accounts(text).isEmpty)
+    }
+
+    /// 10x more text should take about 10x longer; quadratic code would take ~100x.
+    @Test(arguments: ["**", " *", "savings **", "social \"", "savings: **254489023** "])
+    func manyMarksScanInLinearTime(piece: String) {
+        func bestTime(_ bytes: Int) -> Double {
+            let text = "social savings " + String(repeating: piece, count: bytes / piece.utf8.count)
+                + ". social **\(Self.ssn)** and savings **\(Self.account)**"
+            return (0..<3).map { _ in
+                let start = Date()
+                #expect(ssns(text) == [Self.ssn])
+                #expect(accounts(text).last == Self.account)
+                return Date().timeIntervalSince(start)
+            }.min() ?? 0
+        }
+        let small = max(bestTime(20_000), 0.005)
+        let large = bestTime(200_000)
+        #expect(large < small * 30, "20 KB: \(small) s, 200 KB: \(large) s")
+    }
+}

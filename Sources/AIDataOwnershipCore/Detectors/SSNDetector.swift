@@ -27,8 +27,12 @@ import Foundation
 ///   ("4111 1111 1099 1117").
 /// - The word "social" counts too, but only right before the number
 ///   ("my social: 123-45-6789", "social # 123-45-6789"): at most 20
-///   characters before it, with only "is", "number", "no", "#", ":" or
-///   spaces in between. So "social media 123-45-6789" is not reported.
+///   characters before it, with only "is", "number", "no", "#", ":",
+///   spaces, quotes, brackets or bold marks ("my social **123-45-6789**") in
+///   between. So "social media 123-45-6789" is not reported.
+///
+/// A number right after the word "passport" ("Passport no. 123456789") is
+/// left to `PassportDetector`, also if a context word is near it.
 ///
 /// Rule 3 can be turned off with `requiresContextWord: false`. Chat titles
 /// use that mode: a title is short ("123-45-6789 tax form"), so there is often
@@ -90,10 +94,11 @@ public struct SSNDetector: Detector {
     private static let longNumberDetectors: [any Detector] = [CreditCardDetector(), IBANDetector()]
 
     // "social" directly before the number, with only "is", "number", "no",
-    // "#", ":" or spaces in between ("my social: ", "social # ").
+    // "#", ":", spaces, bold marks, quotes or brackets in between
+    // ("my social: ", "social # ", "**Social:** ").
     // Run only on the 20 characters before a number, so it is always cheap.
     private static let socialPattern = try! NSRegularExpression(
-        pattern: #"\bsocial(?:\s|:|#|\bis\b|\bnumber\b|\bno\b\.?)*\z"#,
+        pattern: #"\bsocial(?:[\s:#*_`"'“”‘’«»(\[]|\bis\b|\bnumber\b|\bno\b\.?)*\z"#,
         options: [.caseInsensitive]
     )
 
@@ -120,6 +125,8 @@ public struct SSNDetector: Detector {
             let needsContext = requiresContextWord
                 || kind == .itin
                 || Self.contextOnlySeparators.contains(separator)
+            // Titles are only masked, so the kind doesn't matter there.
+            if requiresContextWord, PassportDetector.isLabeled(match.range, in: nsText) { return nil }
             guard !needsContext
                     || hasContextWord(near: match.range, in: nsText)
                     || hasTaxForm(near: match.range, in: nsText, longNumbers: { longNumbers }),
