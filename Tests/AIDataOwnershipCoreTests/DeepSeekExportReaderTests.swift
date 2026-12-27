@@ -202,6 +202,91 @@ struct DeepSeekExportReaderTests {
         }
     }
 
+    /// Writes the same entries as a ZIP and as an unzipped folder.
+    private func zipAndFolder(_ entries: [FakeZip.Entry], in temp: URL) throws -> [URL] {
+        let zip = try FakeZip(entries).write(in: temp)
+        let root = temp.appendingPathComponent("folder")
+        try writeFolder(entries, to: root)
+        return [zip, root]
+    }
+
+    @Test func allSessionFilesCutOffIsAnError() throws {
+        let temp = try makeZipTestFolder()
+        defer { try? FileManager.default.removeItem(at: temp) }
+        let out = temp.appendingPathComponent("out")
+        // Real sessions with the end missing, plus an empty file. The index is
+        // fine, but it is only a hint: it must not hide the damage.
+        let urls = try zipAndFolder([
+            .stored("x/chat_sessions/private-name-1.json", try deepSeekFixture().dropLast(20)),
+            .stored("x/chat_sessions/private-name-2.json", String(secondSession.dropLast(5))),
+            .stored("x/chat_sessions/private-name-3.json", ""),
+            .stored("x/\(DeepSeekExportReader.indexFileName)", index),
+        ], in: temp)
+
+        for url in urls {
+            #expect(throws: DeepSeekExportError.invalidJSON) {
+                try DeepSeekExportReader.read(url, tempDirectory: out)
+            }
+            #expect(filesIn(out).isEmpty)
+            // The one-call scan passes the same error on.
+            #expect(throws: DeepSeekExportError.invalidJSON) {
+                try AIDataOwnershipCore.scanDeepSeekExport(contentsOf: url, tempDirectory: out)
+            }
+            #expect(filesIn(out).isEmpty)
+        }
+        // The error text is fixed: no file names, no content.
+        #expect(DeepSeekExportError.invalidJSON.description == "The file is not valid JSON or is cut off.")
+    }
+
+    @Test func oneGoodSessionBetweenCutOffFilesIsStillRead() throws {
+        let temp = try makeZipTestFolder()
+        defer { try? FileManager.default.removeItem(at: temp) }
+        let cutOff = String(secondSession.dropLast(5))
+        let urls = try zipAndFolder([
+            .stored("x/chat_sessions/1.json", cutOff),
+            .stored("x/chat_sessions/2.json", cutOff),
+            .stored("x/chat_sessions/3.json", secondSession),
+            .stored("x/chat_sessions/4.json", cutOff),
+        ], in: temp)
+        for url in urls {
+            let export = try DeepSeekExportReader.read(url, tempDirectory: temp.appendingPathComponent("out"))
+            #expect(export.conversations.map(\.id) == ["ds-0002"])
+            #expect(export.conversations.map(\.messages.count) == [1])
+            #expect(export.unreadableFileCount == 3)
+        }
+    }
+
+    @Test func sessionWithoutMessagesIsNotAnError() throws {
+        let temp = try makeZipTestFolder()
+        defer { try? FileManager.default.removeItem(at: temp) }
+        let empty = FakeZip.Entry.stored("x/chat_sessions/1.json", #"{"id": "empty", "messages": []}"#)
+        let cutOff = FakeZip.Entry.stored("x/chat_sessions/2.json", String(secondSession.dropLast(5)))
+
+        // Alone, and next to a cut-off file: the empty chat was read, so no error.
+        for (name, entries) in [("alone", [empty]), ("mixed", [empty, cutOff])] {
+            let place = temp.appendingPathComponent(name)
+            try FileManager.default.createDirectory(at: place, withIntermediateDirectories: true)
+            for url in try zipAndFolder(entries, in: place) {
+                let export = try DeepSeekExportReader.read(url, tempDirectory: place.appendingPathComponent("out"))
+                #expect(export.conversations.map(\.id) == ["empty"])
+                #expect(export.conversations.allSatisfy { $0.messages.isEmpty })
+                #expect(export.unreadableFileCount == entries.count - 1)
+            }
+        }
+    }
+
+    @Test func onlySessionsWithoutIDStayACountNotAnError() throws {
+        let temp = try makeZipTestFolder()
+        defer { try? FileManager.default.removeItem(at: temp) }
+        // The JSON is fine, so the export is not damaged: same result as before.
+        for url in try zipAndFolder([.stored("x/chat_sessions/1.json", #"{"title": "no id"}"#)], in: temp) {
+            let export = try DeepSeekExportReader.read(url, tempDirectory: temp.appendingPathComponent("out"))
+            #expect(export.conversations.isEmpty)
+            #expect(export.sessionsWithoutIDCount == 1)
+            #expect(export.unreadableFileCount == 0)
+        }
+    }
+
     @Test func noSessionsGivesAClearError() throws {
         let temp = try makeZipTestFolder()
         defer { try? FileManager.default.removeItem(at: temp) }
