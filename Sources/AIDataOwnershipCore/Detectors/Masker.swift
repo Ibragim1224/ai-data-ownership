@@ -22,8 +22,8 @@ public enum Masker {
             // mask doesn't reveal how long the secret is.
             return fullyHidden
         case .bankAccount, .iban, .passport:
-            // ****1234
-            let chars = Array(value.filter { !$0.isWhitespace })
+            // ****1234 (only letters and digits count, so "0130-00" gives "3000")
+            let chars = Array(value.filter { $0.isLetter || $0.isNumber })
             guard chars.count >= 8 else { return fullyHidden }
             return "****" + String(chars.suffix(4))
         case .email:

@@ -30,70 +30,119 @@ private func matchRanges(_ pattern: NSRegularExpression, in text: String) -> [NS
 /// Finds International Bank Account Numbers (IBANs), e.g.
 /// `DE89 3704 0044 0532 0130 00` or `GB82WEST12345698765432`.
 ///
-/// Rules:
-/// - 2-letter country code + 2 check digits + the account part, in capitals.
-///   Single spaces between characters are allowed (usually groups of 4).
+/// Rules for every form:
+/// - 2-letter country code + 2 check digits + the account part. The letters
+///   are all capitals or all lowercase, not mixed.
+/// - Written without separators, or with ONE kind of separator: a space, a
+///   no-break space (U+00A0), a narrow no-break space (U+202F) or a dash.
 /// - The total length must match the official length for that country
 ///   (`IBANDetector.lengths`). Unknown country codes are ignored.
 /// - It must pass the ISO 13616 mod-97 check: move the first 4 characters to
 ///   the end, turn letters into numbers (A=10 … Z=35), and the result
 ///   divided by 97 must leave 1.
+///
+/// Lowercase letters and dashes are also common in ordinary words, UUIDs,
+/// hashes and order codes, and 1 of 97 such texts passes the check by chance.
+/// So those two forms have extra rules:
+/// - Separators must split the number into groups of 4 (the last group may
+///   be shorter), as IBANs are printed.
+/// - The account part must look like that country's accounts
+///   (see `looksLikeAccount`).
+/// - With dashes, no digit group may be joined to the front or the end with
+///   another dash: that is a longer code.
 public struct IBANDetector: Detector {
     public init() {}
 
-    // Candidate: CC + 2 digits + 11-30 more capitals/digits, single spaces allowed.
-    // The whole candidate sits inside a lookahead `(?=( … ))`, so each match
-    // is zero-width and only marks a possible START; group 1 holds the
-    // longest candidate from there. Because the matches don't use up any
-    // text, candidates may overlap: an IBAN that follows another one (or
-    // follows a candidate that failed the checks) still gets its own match.
-    private static let pattern = try! NSRegularExpression(
-        pattern: #"(?<![A-Za-z0-9])(?=([A-Z]{2}[0-9]{2}(?: ?[A-Z0-9]){11,30})(?![A-Za-z0-9]))"#
-    )
+    private static let dash = UInt16(UInt8(ascii: "-"))
+    /// Space, no-break space, narrow no-break space, dash.
+    private static let separators: Set<UInt16> = [0x20, 0xA0, 0x202F, dash]
 
     public func detect(in text: String) -> [DetectedMatch] {
-        let nsText = text as NSString
+        // UTF-16 units, so the offsets fit NSRange.
+        let units = Array(text.utf16)
         var results: [DetectedMatch] = []
-        var nextFree = 0   // UTF-16 offset where the last accepted IBAN ended
-
-        for match in Self.pattern.matches(in: text, range: NSRange(location: 0, length: nsText.length)) {
-            let candidate = match.range(at: 1)
-            // Skip starts inside an IBAN we already accepted. If a candidate
-            // fails, nothing is skipped, so the next start is tried as well.
-            guard candidate.location >= nextFree,
-                  let length = Self.acceptedLength(nsText.substring(with: candidate)),
-                  let range = Range(NSRange(location: candidate.location, length: length), in: text)
-            else { continue }
-            results.append(DetectedMatch(kind: .iban, range: range))
-            nextFree = candidate.location + length
+        var i = 0
+        // Every possible start is tried. One try reads at most one IBAN
+        // (33 characters + separators), so the time grows with the text.
+        while i < units.count {
+            if Self.canStart(at: i, in: units),
+               let end = Self.end(ofIBANAt: i, in: units),
+               let range = Range(NSRange(location: i, length: end - i), in: text) {
+                results.append(DetectedMatch(kind: .iban, range: range))
+                i = end
+            } else {
+                i += 1
+            }
         }
         return results
     }
 
-    /// How many characters at the start of `candidate` form a valid IBAN,
-    /// or nil if they don't.
-    ///
-    /// The candidate may run on into a following word in capitals
-    /// ("… 0130 00 OK") or a second IBAN, so it is cut at the country's
-    /// official length. The candidate is plain ASCII (A-Z, 0-9, space), so
-    /// 1 character = 1 UTF-16 unit.
-    static func acceptedLength(_ candidate: String) -> Int? {
-        let chars = Array(candidate)
-        guard let length = lengths[String(chars.prefix(2))] else { return nil }
-
-        // Take characters until we have `length` letters/digits (spaces don't count).
-        var compact = ""
-        var end = 0
-        for char in chars where compact.count < length {
-            if char != " " { compact.append(char) }
-            end += 1
-        }
-        // Must have the full length, and must end at a group boundary
-        // (end of candidate or a space), not in the middle of a group.
-        guard compact.count == length, end == chars.count || chars[end] == " ",
-              passesMod97(compact) else { return nil }
-        return end
+    /// True if 2 letters + 2 digits start here, not in the middle of a word.
+    private static func canStart(at i: Int, in units: [UInt16]) -> Bool {
+        i + 4 <= units.count
+            && isLetter(units[i]) && isLetter(units[i + 1]) && isDigit(units[i + 2]) && isDigit(units[i + 3])
+            && (i == 0 || !isLetterOrDigit(units[i - 1]))
     }
+
+    /// Where the IBAN that starts at `start` ends, or nil if there is none.
+    ///
+    /// Reads exactly as many letters and digits as the country's IBANs have,
+    /// so a following word ("… 0130 00 ok") or a second IBAN is never included.
+    private static func end(ofIBANAt start: Int, in units: [UInt16]) -> Int? {
+        let country = String(decoding: units[start..<start + 2], as: UTF16.self).uppercased()
+        guard let length = lengths[country] else { return nil }
+
+        let lowercase = isLowercase(units[start])
+        var compact = ""                 // the IBAN in capitals, without separators
+        var separator: UInt16?           // the separator this number uses
+        var separatorsBetweenGroups = 0  // separators after 4, 8, 12, ... characters
+        var separatorsInsideGroups = 0   // separators anywhere else
+        var i = start
+        while compact.utf8.count < length {
+            guard i < units.count else { return nil }
+            if !isLetterOrDigit(units[i]) {
+                // Must be a single separator, the same one as before.
+                guard separators.contains(units[i]), separator == nil || separator == units[i],
+                      i + 1 < units.count, isLetterOrDigit(units[i + 1]) else { return nil }
+                separator = units[i]
+                if compact.utf8.count % 4 == 0 { separatorsBetweenGroups += 1 } else { separatorsInsideGroups += 1 }
+                i += 1
+            }
+            if isLetter(units[i]), isLowercase(units[i]) != lowercase { return nil }
+            let unit = UInt8(units[i])   // safe: letters and digits are ASCII here
+            compact.unicodeScalars.append(Unicode.Scalar(isLowercase(units[i]) ? unit - 32 : unit))
+            i += 1
+        }
+        // Must end at the end of a group, not in the middle.
+        guard i == units.count || !isLetterOrDigit(units[i]) else { return nil }
+
+        // The extra rules for the forms that look like ordinary text or codes.
+        if lowercase || separator == dash {
+            let inGroupsOfFour = separatorsInsideGroups == 0 && separatorsBetweenGroups == (length - 1) / 4
+            guard separator == nil || inGroupsOfFour, looksLikeAccount(compact, country: country) else { return nil }
+        }
+        if separator == dash {
+            let digitsBefore = start >= 2 && units[start - 1] == dash && isDigit(units[start - 2])
+            let digitsAfter = i + 1 < units.count && units[i] == dash && isDigit(units[i + 1])
+            if digitsBefore || digitsAfter { return nil }
+        }
+        return passesMod97(compact) ? i : nil
+    }
+
+    /// Stops words and hex codes. In many countries the account part has only
+    /// digits (`digitsOnlyCountries`). In the others, at least half of the
+    /// whole IBAN must be digits, which is true for the published examples.
+    private static func looksLikeAccount(_ compact: String, country: String) -> Bool {
+        let digits = compact.utf8.filter { $0 >= 48 && $0 <= 57 }.count
+        if digitsOnlyCountries.contains(country) { return digits == compact.utf8.count - 2 }
+        return digits * 2 >= compact.utf8.count
+    }
+
+    // ASCII checks on one UTF-16 unit.
+    private static func isDigit(_ unit: UInt16) -> Bool { unit >= 48 && unit <= 57 }
+    private static func isLowercase(_ unit: UInt16) -> Bool { unit >= 97 && unit <= 122 }
+    private static func isLetter(_ unit: UInt16) -> Bool { isLowercase(unit) || (unit >= 65 && unit <= 90) }
+    private static func isLetterOrDigit(_ unit: UInt16) -> Bool { isLetter(unit) || isDigit(unit) }
 
     /// ISO 13616 / ISO 7064 mod-97-10 check on a compact IBAN (no spaces).
     static func passesMod97(_ iban: String) -> Bool {
@@ -109,6 +158,13 @@ public struct IBANDetector: Detector {
         }
         return remainder == 1
     }
+
+    /// Countries whose account part has only digits (SWIFT IBAN registry).
+    static let digitsOnlyCountries: Set<String> = [
+        "AE", "AT", "BA", "BE", "BI", "CR", "CZ", "DE", "DJ", "DK", "EE", "EG", "ES", "FI", "FO", "GL",
+        "HR", "HU", "IL", "IS", "LT", "LY", "ME", "MN", "MR", "NO", "PL", "PT", "RS", "SD", "SE", "SI",
+        "SK", "SO", "ST", "TL", "TN", "VA", "XK",
+    ]
 
     /// Official IBAN lengths by country (SWIFT IBAN registry).
     static let lengths: [String: Int] = [
