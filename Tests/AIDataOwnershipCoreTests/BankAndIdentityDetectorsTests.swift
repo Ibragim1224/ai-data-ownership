@@ -83,7 +83,7 @@ struct IBANDetectorTests {
         "DE89 3704 0044 0532 0130",         // too short for Germany
         "DE89370400440532013000123",        // too long, glued digits
         "ZZ89 3704 0044 0532 0130 00",      // unknown country
-        "de89 3704 0044 0532 0130 00",      // lowercase
+        "de88 3704 0044 0532 0130 00",      // lowercase, wrong check digits
         "ABCD1234EFGH5678",                 // random code
         "DE89 3704 0044 0532 0130 0",       // cut in the middle of a group
     ])
