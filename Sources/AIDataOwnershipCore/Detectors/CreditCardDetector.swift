@@ -41,11 +41,12 @@ public struct CreditCardDetector: Detector {
 
     // Computer codes: a UUID, or a whole word of 24 or more hex characters
     // (MongoDB ids have 24, MD5 32, SHA-1 40, SHA-256 64), with or without
-    // "0x". Not a code: stripe data, "4111111111111111D2512201..." with
-    // an optional "F" at the end. A word can only start after a character that is not a letter or
-    // digit and is never given back ("++"), so the search stays linear.
+    // "0x". Not a code: stripe data, "4111111111111111D2512201..." with an
+    // optional "F" at the end. A word can only start after a character that
+    // is not a letter or digit and is never given back ("++"), so the search
+    // stays linear.
     private static let codePattern = try! NSRegularExpression(
-        pattern: #"(?<![0-9A-Za-z])(?:[0-9A-Fa-f]{8}(?:-[0-9A-Fa-f]{4}){3}-[0-9A-Fa-f]{12}|(?![0-9]{13,19}+[Dd][0-9]++[Ff]?(?![0-9A-Za-z]))(?:0[xX])?[0-9A-Fa-f]{24,}+)(?![0-9A-Za-z])"#
+        pattern: #"(?<![0-9A-Za-z])(?:[0-9A-Fa-f]{8}(?:-[0-9A-Fa-f]{4}){3}-[0-9A-Fa-f]{12}|(?!(?:0[xX])?[0-9]{13,19}+[Dd][0-9]++[Ff]?(?![0-9A-Za-z]))(?:0[xX])?[0-9A-Fa-f]{24,}+)(?![0-9A-Za-z])"#
     )
 
     public func detect(in text: String) -> [DetectedMatch] {

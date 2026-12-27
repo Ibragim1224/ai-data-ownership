@@ -32,7 +32,9 @@ struct SSNTaxFormNumberTests {
         // IBAN
         "DE29 3704 1040 0532 0130 00", "GB13 WEST 1099 5698 7654 32",
         // prices
-        "$1099", "\u{20AC}1040",
+        "$1099", "\u{20AC}1040", "\u{00A3}1040", "\u{00A5}1099",
+        // a longer number that ends or starts with the digits
+        "ref 21099", "ref 10405",
     ])
     func insideALongNumberOrAsAPriceItIsNotATaxForm(value: String) {
         #expect(matches("order 326786771, \(value)").isEmpty)

@@ -48,15 +48,22 @@ struct CreditCardInCodeTests {
     @Test(arguments: [
         "card\(card)", "a\(card)", "\(card)abc", "x\(card)y",        // short words
         "a\(card)cdefab",                                             // 23 hex characters: one less than a code
-        "abc\(card)defag",                                            // 24, but "g" is not hex
+        "ab\(card)cdefabg",                                          // 24 hex characters, but the word goes on with "g"
+        "abc\(card)defag",                                           // 23 hex characters, then "g"
         "cc=\(card)&id=\(commit)",
         "\(commit) \(card)", "\(card) \(commit)",
         "\(uuid) \(card)", "\(uuid),\(card),\(uuid)",
         // magnetic stripe data: card number, D, expiry date and more digits
         "track2 \(card)D2512201", "\(card)D25122010000000F", "\(card)d2512201000",
+        "0x\(card)D2512201000",
     ])
     func cardNextToLettersOrACodeIsStillFound(text: String) {
         #expect(matches(text) == [Self.card])
+    }
+
+    @Test(arguments: ["378282246310005", "4111111111111111110"])
+    func stripeDataOfShorterAndLongerCards(card: String) {
+        #expect(matches("\(card)D25122010000000000") == [card])
     }
 
     @Test func cardInGroupsAfterACodeThatEndsInDigits() {
