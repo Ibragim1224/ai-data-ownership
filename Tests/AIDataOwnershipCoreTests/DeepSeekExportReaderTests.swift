@@ -214,8 +214,8 @@ struct DeepSeekExportReaderTests {
         let temp = try makeZipTestFolder()
         defer { try? FileManager.default.removeItem(at: temp) }
         let out = temp.appendingPathComponent("out")
-        // Real sessions with the end missing, plus an empty file. The index is
-        // fine, but it is only a hint: it must not hide the damage.
+        // Full fake sessions with the end missing, plus an empty file. The index
+        // is fine, but it is only a hint: it must not hide the damage.
         let urls = try zipAndFolder([
             .stored("x/chat_sessions/private-name-1.json", try deepSeekFixture().dropLast(20)),
             .stored("x/chat_sessions/private-name-2.json", String(secondSession.dropLast(5))),
@@ -236,6 +236,28 @@ struct DeepSeekExportReaderTests {
         }
         // The error text is fixed: no file names, no content.
         #expect(DeepSeekExportError.invalidJSON.description == "The file is not valid JSON or is cut off.")
+    }
+
+    /// One unreadable file is enough for the error when no chat was read.
+    @Test func oneCutOffFileAndNoChatIsAnError() throws {
+        let temp = try makeZipTestFolder()
+        defer { try? FileManager.default.removeItem(at: temp) }
+        let cutOff = #"{"id": "a", "messages": ["#
+        let noID = #"{"title": "no id"}"#
+
+        // Alone, and next to a session without an id (it is not a chat we read).
+        for (name, files) in [("alone", [cutOff]), ("mixed", [noID, cutOff])] {
+            let place = temp.appendingPathComponent(name)
+            try FileManager.default.createDirectory(at: place, withIntermediateDirectories: true)
+            let entries = files.enumerated().map { number, text in
+                FakeZip.Entry.stored("x/chat_sessions/\(number + 1).json", text)
+            }
+            for url in try zipAndFolder(entries, in: place) {
+                #expect(throws: DeepSeekExportError.invalidJSON, "\(name): \(url.lastPathComponent)") {
+                    try DeepSeekExportReader.read(url, tempDirectory: place.appendingPathComponent("out"))
+                }
+            }
+        }
     }
 
     @Test func oneGoodSessionBetweenCutOffFilesIsStillRead() throws {

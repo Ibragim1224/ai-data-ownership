@@ -35,8 +35,8 @@ public enum DeepSeekExportReader {
 
     /// Reads one export: a ZIP or an unzipped folder.
     /// Throws `DeepSeekExportError.noChatSessions`, `DeepSeekExportError.invalidJSON`
-    /// (session files were found, but no chat could be read), or a `ZipError`
-    /// (`.notAZip` for a file that is not a ZIP or is cut off).
+    /// (at least one session file was unreadable and no chat could be read), or
+    /// a `ZipError` (`.notAZip` for a file that is not a ZIP or is cut off).
     public static func read(
         _ url: URL,
         tempDirectory: URL = ExportZipReader.defaultTempDirectory,
