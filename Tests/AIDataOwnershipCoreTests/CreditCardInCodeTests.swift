@@ -39,6 +39,7 @@ struct CreditCardInCodeTests {
         "urn:uuid:\(uuid)",
         "\(commit) \(uuid) \(commit)",
         "key ab12cd34ef56ab12cd34ef4539 4787 8636 0008",             // the last digits of a code, then more groups
+        "\(card)abcdefab", "\(card)D2512201abc",                     // looks like stripe data at first, but is not
     ])
     func codeIsNotACard(text: String) {
         #expect(matches(text).isEmpty)

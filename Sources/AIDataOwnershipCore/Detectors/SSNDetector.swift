@@ -23,8 +23,8 @@ import Foundation
 /// - SSN words: "SSN", "S.S.N.", "SS#", "social security", "soc sec", "ITIN".
 /// - Tax form words: "tax ID", "taxpayer ID", "taxpayer identification",
 ///   "TIN", "W-2", "W-4", "W-9", "1040", "1099". The last two do not count
-///   as a price ("$1099") or inside a card, IBAN, bank account, phone number
-///   or password that its own detector finds ("4111 1111 1099 1111").
+///   as a price ("$1099") or inside a card number or an IBAN
+///   ("4111 1111 1099 1117").
 /// - The word "social" counts too, but only right before the number
 ///   ("my social: 123-45-6789", "social # 123-45-6789"): at most 20
 ///   characters before it, with only "is", "number", "no", "#", ":" or
@@ -80,13 +80,14 @@ public struct SSNDetector: Detector {
     )
 
     // The tax forms 1040 and 1099. Their names are plain numbers, so
-    // `isTaxForm` also checks that they are not part of something else.
+    // `hasTaxForm` also checks that they are not part of a longer number.
     private static let taxFormPattern = try! NSRegularExpression(pattern: #"(?<![$€£¥])\b(?:1040|1099)\b"#)
 
-    /// Detectors for values that can contain the digits 1040 or 1099.
-    private static let otherDetectors: [any Detector] = [
-        CreditCardDetector(), IBANDetector(), BankAccountDetector(), PhoneNumberDetector(), PasswordDetector(),
-    ]
+    /// Detectors for longer numbers that can contain 1040 or 1099.
+    /// Only the ones with a checksum: an account number, a phone number or a
+    /// password is a guess, and a wrong guess here would hide a real SSN
+    /// ("bank account 1099 2024, 123-45-6789").
+    private static let longNumberDetectors: [any Detector] = [CreditCardDetector(), IBANDetector()]
 
     // "social" directly before the number, with only "is", "number", "no",
     // "#", ":" or spaces in between ("my social: ", "social # ").
@@ -104,7 +105,7 @@ public struct SSNDetector: Detector {
         let fullRange = NSRange(location: 0, length: nsText.length)
         // Searched at most once per text, and only if 1040 or 1099 is the
         // only context word near a number.
-        lazy var otherValues = Self.otherValues(in: text)
+        lazy var longNumbers = Self.longNumbers(in: text)
 
         return Self.numberPattern.matches(in: text, range: fullRange).compactMap { match in
             let area = nsText.substring(with: match.range(at: 1))
@@ -121,7 +122,7 @@ public struct SSNDetector: Detector {
                 || Self.contextOnlySeparators.contains(separator)
             guard !needsContext
                     || hasContextWord(near: match.range, in: nsText)
-                    || hasTaxForm(near: match.range, in: nsText, otherValues: { otherValues }),
+                    || hasTaxForm(near: match.range, in: nsText, longNumbers: { longNumbers }),
                   let range = Range(match.range, in: text) else {
                 return nil
             }
@@ -173,44 +174,24 @@ public struct SSNDetector: Detector {
                 NSRange(location: NSMaxRange(range), length: end - NSMaxRange(range))]
     }
 
-    /// True if "1040" or "1099" is near `range` as the name of a tax form.
-    private func hasTaxForm(near range: NSRange, in text: NSString, otherValues: () -> [NSRange]) -> Bool {
+    /// True if "1040" or "1099" is near `range` as the name of a tax form, not
+    /// as a part of a card number or an IBAN.
+    private func hasTaxForm(near range: NSRange, in text: NSString, longNumbers: () -> IndexSet) -> Bool {
         windows(around: range, in: text).contains { window in
             Self.ranges(of: Self.taxFormPattern, in: text, range: window).contains { form in
-                Self.isTaxForm(form, near: range, otherValues: otherValues())
+                !longNumbers().contains(integersIn: form.lowerBound..<form.upperBound)
             }
         }
     }
 
-    /// False if `form` is inside a card, an account number, a password or
-    /// another value. A value that also covers the number itself doesn't
-    /// count: "1099 123456789" is a form and a number, not one account.
-    private static func isTaxForm(_ form: NSRange, near number: NSRange, otherValues: [NSRange]) -> Bool {
-        // Binary search: the last value that starts at or before the form.
-        var low = 0, high = otherValues.count
-        while low < high {
-            let middle = (low + high) / 2
-            if otherValues[middle].location <= form.location { low = middle + 1 } else { high = middle }
+    /// All positions (UTF-16) that are inside a card number or an IBAN.
+    private static func longNumbers(in text: String) -> IndexSet {
+        var positions = IndexSet()
+        for match in longNumberDetectors.flatMap({ $0.detect(in: text) }) {
+            let range = NSRange(match.range, in: text)
+            positions.insert(integersIn: range.lowerBound..<range.upperBound)
         }
-        guard low > 0 else { return true }
-        let value = otherValues[low - 1]
-        let isInside = NSMaxRange(value) >= NSMaxRange(form)
-        return !isInside || NSIntersectionRange(value, number).length > 0
-    }
-
-    /// Where the other detectors find something, in text order.
-    /// Ranges that overlap are joined into one.
-    private static func otherValues(in text: String) -> [NSRange] {
-        let found = otherDetectors.flatMap { $0.detect(in: text) }.map { NSRange($0.range, in: text) }
-        var joined: [NSRange] = []
-        for range in found.sorted(by: { $0.location < $1.location }) {
-            if let last = joined.last, NSMaxRange(last) > range.location {
-                joined[joined.count - 1] = NSUnionRange(last, range)
-            } else {
-                joined.append(range)
-            }
-        }
-        return joined
+        return positions
     }
 
     private static func matches(_ pattern: NSRegularExpression, in text: NSString, range: NSRange) -> Bool {

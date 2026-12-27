@@ -2,9 +2,8 @@ import Foundation
 import Testing
 @testable import AIDataOwnershipCore
 
-// "1040" and "1099" are not tax forms inside a card, IBAN, account, phone
-// number or password that its own detector finds, or as a price. In all other
-// places they stay context words. All numbers are fake.
+// "1040" and "1099" are not tax forms inside a card number or an IBAN, or as a
+// price. In all other places they stay context words. All numbers are fake.
 
 @Suite("SSN detector: 1040 and 1099 inside other values")
 struct SSNTaxFormNumberTests {
@@ -30,15 +29,12 @@ struct SSNTaxFormNumberTests {
         "4111  1111  1099  1117", "4111 - 1111 - 1099 - 1117",
         "4111\u{00A0}1111\u{00A0}1099\u{00A0}1117", "4111\u{2009}1111\u{2009}1099\u{2009}1117",
         "\n4111\n1111\n1099\n1117\n",
-        // IBAN, bank account, phone, password
+        // IBAN
         "DE29 3704 1040 0532 0130 00", "GB13 WEST 1099 5698 7654 32",
-        "account number 1099 4455 6677", "account number 1099-518297",
-        "202-555-1040", "call (202) 555 1099",
-        "password: Falcon#1040!",
         // prices
         "$1099", "\u{20AC}1040",
     ])
-    func insideAnotherValueItIsNotATaxForm(value: String) {
+    func insideALongNumberOrAsAPriceItIsNotATaxForm(value: String) {
         #expect(matches("order 326786771, \(value)").isEmpty)
         #expect(matches("\(value), order 326786771").isEmpty)
     }
@@ -61,18 +57,17 @@ struct SSNTaxFormNumberTests {
         "1040 4111 1111 1099 1117 \(ssn)",
         // words that other detectors look for
         "bank account and 1040 \(ssn)", "account 1099 \(ssn)", "password for my 1040: \(ssn)", "phone and 1040 \(ssn)",
+        // form names that look like an account number, a password or a phone number
+        "My bank account gets the 1040-2023 refund. Mine is \(ssn)", "acct for 2023 1040: \(ssn)",
+        "bank account 1099 2024, \(ssn)", "bank account: my 1099 52000 total, \(ssn)",
+        "acct 1099 52000 48000 for \(ssn)", "account number 1099-52000, \(ssn)",
+        "Reset my portal password - 1099-NEC is missing, mine is \(ssn)", "password \"my 1099 form\", \(ssn)",
+        "472 643 1099, \(ssn)",
         // another context word next to a card
         "SSN \(ssn) card 4111 1111 1099 1117",
     ])
     func nextToOtherNumbersItIsStillATaxForm(text: String) {
         #expect(matches(text) == [Self.ssn])
-    }
-
-    @Test func aValueThatCoversTheNumberItselfDoesNotHideTheForm() {
-        // The account detector reads "1099 326786771" as one number.
-        let text = "account number for 1099 326786771"
-        #expect(BankAccountDetector().detect(in: text).map { String(text[$0.range]) } == ["1099 326786771"])
-        #expect(matches(text) == ["326786771"])
     }
 
     @Test func twoPeopleOnOneForm() {
@@ -90,7 +85,7 @@ struct SSNTaxFormNumberTests {
     // MARK: Speed
 
     /// Many forms, cards and SSN-shaped numbers close together.
-    @Test(arguments: ["1040 2023 ", "order 326786771, 4111 1111 1099 1117, ", "account number 1099 4455 6677 for 326786771. "])
+    @Test(arguments: ["1040 2023 ", "order 326786771, 4111 1111 1099 1117, ", "326786771 DE29 3704 1040 0532 0130 00 "])
     func manyFormNumbersScanInLinearTime(piece: String) {
         func bestTime(_ bytes: Int) -> Double {
             let text = String(repeating: piece, count: bytes / piece.utf8.count)
