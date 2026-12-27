@@ -22,9 +22,9 @@ import Foundation
 /// characters before or after the number:
 /// - SSN words: "SSN", "S.S.N.", "SS#", "social security", "soc sec", "ITIN".
 /// - Tax form words: "tax ID", "taxpayer ID", "taxpayer identification",
-///   "TIN", "W-2", "W-4", "W-9", "1040", "1099". The last two must stand
-///   alone: the digits 1040 inside a card, IBAN, account or phone number, in
-///   a price ("$1099") or in a password ("Falcon#1040!") are not a tax form.
+///   "TIN", "W-2", "W-4", "W-9", "1040", "1099". The last two do not count
+///   as a price ("$1099") or inside a card, IBAN, bank account, phone number
+///   or password that its own detector finds ("4111 1111 1099 1111").
 /// - The word "social" counts too, but only right before the number
 ///   ("my social: 123-45-6789", "social # 123-45-6789"): at most 20
 ///   characters before it, with only "is", "number", "no", "#", ":" or
@@ -70,19 +70,23 @@ public struct SSNDetector: Detector {
 
     // Context words, as whole words, any case:
     // SSN / SSNs, S.S.N., SS# / SS #, social security, soc sec / soc. sec., ITIN,
-    // tax ID, taxpayer ID / identification, TIN, W-2 / W-4 / W-9, and
-    // 1040 / 1099 right after "form", "IRS" or "tax" ("form#1040").
-    // Without such a word, 1040 / 1099 go through `isTaxForm`.
+    // tax ID, taxpayer ID / identification, TIN, W-2 / W-4 / W-9.
     // Every part is a fixed word or uses a single "\s*" (no nested repeats),
     // so the search stays fast on long text.
     private static let contextPattern = try! NSRegularExpression(
         // ("SS#" ends with "#", so it has no "\b" after it.)
-        pattern: #"\b(?:ssns?|s\.s\.n|social\s+security|soc\.?\s*sec|itins?|tax\s*ids?|taxpayer\s+(?:ids?|identification)|tins?|w-[249]|(?:forms?|irs|tax)(?:[ \t]#?|#)(?:1040|1099))\b|\bss[ \t]?#"#,
+        pattern: #"\b(?:ssns?|s\.s\.n|social\s+security|soc\.?\s*sec|itins?|tax\s*ids?|taxpayer\s+(?:ids?|identification)|tins?|w-[249])\b|\bss[ \t]?#"#,
         options: [.caseInsensitive]
     )
 
-    /// The two tax forms whose names are plain numbers.
-    private static let taxFormPattern = try! NSRegularExpression(pattern: #"\b(?:1040|1099)\b"#)
+    // The tax forms 1040 and 1099. Their names are plain numbers, so
+    // `isTaxForm` also checks that they are not part of something else.
+    private static let taxFormPattern = try! NSRegularExpression(pattern: #"(?<![$€£¥])\b(?:1040|1099)\b"#)
+
+    /// Detectors for values that can contain the digits 1040 or 1099.
+    private static let otherDetectors: [any Detector] = [
+        CreditCardDetector(), IBANDetector(), BankAccountDetector(), PhoneNumberDetector(), PasswordDetector(),
+    ]
 
     // "social" directly before the number, with only "is", "number", "no",
     // "#", ":" or spaces in between ("my social: ", "social # ").
@@ -98,14 +102,11 @@ public struct SSNDetector: Detector {
     public func detect(in text: String) -> [DetectedMatch] {
         let nsText = text as NSString
         let fullRange = NSRange(location: 0, length: nsText.length)
+        // Searched at most once per text, and only if 1040 or 1099 is the
+        // only context word near a number.
+        lazy var otherValues = Self.otherValues(in: text)
 
-        let numbers = Self.numberPattern.matches(in: text, range: fullRange)
-        // Where the SSN-shaped numbers start and end. `isTaxForm` stops there:
-        // "1040 123-45-6789" is a form and then a number, not one long number.
-        let starts = Set(numbers.map(\.range.location))
-        let ends = Set(numbers.map { NSMaxRange($0.range) })
-
-        return numbers.compactMap { match in
+        return Self.numberPattern.matches(in: text, range: fullRange).compactMap { match in
             let area = nsText.substring(with: match.range(at: 1))
             let separator = nsText.substring(with: match.range(at: 2))
             let group = nsText.substring(with: match.range(at: 3))
@@ -118,7 +119,9 @@ public struct SSNDetector: Detector {
             let needsContext = requiresContextWord
                 || kind == .itin
                 || Self.contextOnlySeparators.contains(separator)
-            guard !needsContext || hasContextWord(near: match.range, in: nsText, starts: starts, ends: ends),
+            guard !needsContext
+                    || hasContextWord(near: match.range, in: nsText)
+                    || hasTaxForm(near: match.range, in: nsText, otherValues: { otherValues }),
                   let range = Range(match.range, in: text) else {
                 return nil
             }
@@ -153,107 +156,61 @@ public struct SSNDetector: Detector {
     /// digits of the number itself never count as a context word
     /// (e.g. "1040" in 123-45-1040). Only a small piece of text around the
     /// number is searched, so long messages stay fast.
-    private func hasContextWord(near range: NSRange, in text: NSString, starts: Set<Int>, ends: Set<Int>) -> Bool {
-        let start = max(0, range.location - contextWindow)
-        let end = min(text.length, range.location + range.length + contextWindow)
-        let before = NSRange(location: start, length: range.location - start)
-        let after = NSRange(location: range.location + range.length, length: end - range.location - range.length)
-
-        if Self.matches(Self.contextPattern, in: text, range: before)
-            || Self.matches(Self.contextPattern, in: text, range: after) {
+    private func hasContextWord(near range: NSRange, in text: NSString) -> Bool {
+        if windows(around: range, in: text).contains(where: { Self.matches(Self.contextPattern, in: text, range: $0) }) {
             return true
-        }
-        for side in [before, after] {
-            for form in Self.ranges(of: Self.taxFormPattern, in: text, range: side)
-            where Self.isTaxForm(form, in: text, starts: starts, ends: ends) {
-                return true
-            }
         }
         let socialStart = max(0, range.location - Self.socialWindow)
         let socialRange = NSRange(location: socialStart, length: range.location - socialStart)
         return Self.matches(Self.socialPattern, in: text, range: socialRange)
     }
 
-    /// True if the "1040" or "1099" at `form` can be the name of a tax form.
-    /// False if it is part of something else:
-    /// - a price: "$1099";
-    /// - a password: a symbol joins it to a letter or digit ("Falcon#1040!");
-    /// - a longer number: 5 or more other digits are joined to it by spaces
-    ///   ("4111 1111 1099 1111"), or 3 or more by a plain dash or dot
-    ///   ("555-1040"). Years and form numbers don't count ("2023 1040"), unless
-    ///   there are 3 or more other groups and one is something else
-    ///   ("4111 2023 1040 1999"). One short group is fine ("1040 2 copies").
-    static func isTaxForm(_ form: NSRange, in text: NSString, starts: Set<Int>, ends: Set<Int>) -> Bool {
-        func character(_ index: Int) -> unichar? {
-            index >= 0 && index < text.length ? text.character(at: index) : nil
-        }
-        let left = form.location - 1, right = NSMaxRange(form)
-        if let symbol = character(left), currencySymbols.contains(symbol) { return false }
-        // (An SSN-shaped number on the other side of the symbol is not a password: "1040#123-45-6789".)
-        if let symbol = character(left), passwordSymbols.contains(symbol),
-           isLetterOrDigit(character(left - 1)), !ends.contains(left) { return false }
-        if let symbol = character(right), passwordSymbols.contains(symbol),
-           isLetterOrDigit(character(right + 1)), !starts.contains(right + 1) { return false }
+    /// The text up to `contextWindow` characters before and after `range`.
+    private func windows(around range: NSRange, in text: NSString) -> [NSRange] {
+        let start = max(0, range.location - contextWindow)
+        let end = min(text.length, NSMaxRange(range) + contextWindow)
+        return [NSRange(location: start, length: range.location - start),
+                NSRange(location: NSMaxRange(range), length: end - NSMaxRange(range))]
+    }
 
-        // Count the other digits of the same number, to the right and to the left.
-        // At most 4 groups on each side: a card has 4 or 5 groups in total.
-        var otherDigits = 0, otherGroups = 0
-        for step in [1, -1] {
-            var edge = step == 1 ? right : left     // first character outside the last group
-            for _ in 0..<4 {
-                guard let next = nextGroup(from: edge, step: step, character: character) else { break }
-                // Stop at an SSN-shaped number (`ends` is one past its last digit).
-                if step == 1 ? starts.contains(next.digits.lowerBound) : ends.contains(next.digits.upperBound) { break }
-                let digits = text.substring(with: NSRange(next.digits))
-                if !isYearOrForm(digits) { otherDigits += digits.count }
-                otherGroups += 1
-                if otherDigits >= (next.isDashOrDot ? 3 : 5) { return false }
-                if otherGroups >= 3 && otherDigits > 0 { return false }
-                edge = step == 1 ? next.digits.upperBound : next.digits.lowerBound - 1
+    /// True if "1040" or "1099" is near `range` as the name of a tax form.
+    private func hasTaxForm(near range: NSRange, in text: NSString, otherValues: () -> [NSRange]) -> Bool {
+        windows(around: range, in: text).contains { window in
+            Self.ranges(of: Self.taxFormPattern, in: text, range: window).contains { form in
+                Self.isTaxForm(form, near: range, otherValues: otherValues())
             }
         }
-        return true
     }
 
-    /// The digit group after the separator at `edge`, walking right (`step` 1)
-    /// or left (`step` -1). Separators: one or two spaces, a no-break or thin
-    /// space, a dash, a dot, or space-dash-space. Reads at most 20 digits.
-    /// `isDashOrDot`: the separator is one dash or dot, without spaces.
-    private static func nextGroup(
-        from edge: Int, step: Int, character: (Int) -> unichar?
-    ) -> (digits: Range<Int>, isDashOrDot: Bool)? {
-        var i = edge, separator: [unichar] = []
-        while let c = character(i), separatorCharacters.contains(c), separator.count < 4 {
-            separator.append(c)
-            i += step
+    /// False if `form` is inside a card, an account number, a password or
+    /// another value. A value that also covers the number itself doesn't
+    /// count: "1099 123456789" is a form and a number, not one account.
+    private static func isTaxForm(_ form: NSRange, near number: NSRange, otherValues: [NSRange]) -> Bool {
+        // Binary search: the last value that starts at or before the form.
+        var low = 0, high = otherValues.count
+        while low < high {
+            let middle = (low + high) / 2
+            if otherValues[middle].location <= form.location { low = middle + 1 } else { high = middle }
         }
-        let isAllowed = separator.count == 1 || separator == [0x20, 0x20] || separator == [0x20, 0x2D, 0x20]
-        guard isAllowed else { return nil }
-        let first = i
-        while let c = character(i), isDigit(c), abs(i - first) < 20 { i += step }
-        if i == first { return nil }
-        return (step == 1 ? first..<i : (i + 1)..<(first + 1),
-                separator.count == 1 && dashesAndDot.contains(separator[0]))
+        guard low > 0 else { return true }
+        let value = otherValues[low - 1]
+        let isInside = NSMaxRange(value) >= NSMaxRange(form)
+        return !isInside || NSIntersectionRange(value, number).length > 0
     }
 
-    /// A year from 1900 to 2099, or another tax form number.
-    private static func isYearOrForm(_ digits: String) -> Bool {
-        digits == "1040" || digits == "1099"
-            || digits.count == 4 && (digits.hasPrefix("19") || digits.hasPrefix("20"))
-    }
-
-    private static let currencySymbols = Set("$€£¥".utf16)
-    private static let passwordSymbols = Set("#@!$%^*?~".utf16)
-    /// Space, dash, dot, no-break space, thin space, narrow no-break space, en dash, em dash.
-    private static let separatorCharacters = Set(" -.\u{00A0}\u{2009}\u{202F}\u{2013}\u{2014}".utf16)
-
-    private static let dashesAndDot = Set("-.\u{2013}\u{2014}".utf16)
-
-    private static func isDigit(_ c: unichar) -> Bool { (0x30...0x39).contains(c) }
-
-    private static func isLetterOrDigit(_ c: unichar?) -> Bool {
-        guard let c, let scalar = Unicode.Scalar(c) else { return false }
-        return CharacterSet.alphanumerics.contains(scalar)
+    /// Where the other detectors find something, in text order.
+    /// Ranges that overlap are joined into one.
+    private static func otherValues(in text: String) -> [NSRange] {
+        let found = otherDetectors.flatMap { $0.detect(in: text) }.map { NSRange($0.range, in: text) }
+        var joined: [NSRange] = []
+        for range in found.sorted(by: { $0.location < $1.location }) {
+            if let last = joined.last, NSMaxRange(last) > range.location {
+                joined[joined.count - 1] = NSUnionRange(last, range)
+            } else {
+                joined.append(range)
+            }
+        }
+        return joined
     }
 
     private static func matches(_ pattern: NSRegularExpression, in text: NSString, range: NSRange) -> Bool {

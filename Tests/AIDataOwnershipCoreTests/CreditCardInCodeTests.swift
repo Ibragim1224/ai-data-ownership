@@ -51,6 +51,8 @@ struct CreditCardInCodeTests {
         "cc=\(card)&id=\(commit)",
         "\(commit) \(card)", "\(card) \(commit)",
         "\(uuid) \(card)", "\(uuid),\(card),\(uuid)",
+        // magnetic stripe data: card number, D, expiry date and more digits
+        "track2 \(card)D2512201", "\(card)D25122010000000F", "\(card)d2512201000",
     ])
     func cardNextToLettersOrACodeIsStillFound(text: String) {
         #expect(matches(text) == [Self.card])

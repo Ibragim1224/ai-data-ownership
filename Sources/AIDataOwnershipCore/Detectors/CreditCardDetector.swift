@@ -26,7 +26,8 @@ import Foundation
 /// 6. No part of it is inside a computer code: a UUID, or a word of 24 or more
 ///    letters and digits that are all hex (0-9, a-f), like a git commit or a
 ///    SHA-256 hash. Long digit runs in such codes pass the checksum by chance.
-///    Shorter words still count, so "card4111111111111111" is found.
+///    Shorter words still count, so "card4111111111111111" is found. Magnetic
+///    stripe data (number, "D", more digits) looks like hex but holds a card.
 public struct CreditCardDetector: Detector {
 
     public init() {}
@@ -40,10 +41,11 @@ public struct CreditCardDetector: Detector {
 
     // Computer codes: a UUID, or a whole word of 24 or more hex characters
     // (MongoDB ids have 24, MD5 32, SHA-1 40, SHA-256 64), with or without
-    // "0x". A word can only start after a character that is not a letter or
+    // "0x". Not a code: stripe data, "4111111111111111D2512201..." with
+    // an optional "F" at the end. A word can only start after a character that is not a letter or
     // digit and is never given back ("++"), so the search stays linear.
     private static let codePattern = try! NSRegularExpression(
-        pattern: #"(?<![0-9A-Za-z])(?:[0-9A-Fa-f]{8}(?:-[0-9A-Fa-f]{4}){3}-[0-9A-Fa-f]{12}|(?:0[xX])?[0-9A-Fa-f]{24,}+)(?![0-9A-Za-z])"#
+        pattern: #"(?<![0-9A-Za-z])(?:[0-9A-Fa-f]{8}(?:-[0-9A-Fa-f]{4}){3}-[0-9A-Fa-f]{12}|(?![0-9]{13,19}+[Dd][0-9]++[Ff]?(?![0-9A-Za-z]))(?:0[xX])?[0-9A-Fa-f]{24,}+)(?![0-9A-Za-z])"#
     )
 
     public func detect(in text: String) -> [DetectedMatch] {
