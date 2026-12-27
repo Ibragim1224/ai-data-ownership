@@ -123,6 +123,9 @@ struct IBANMoreFormsTests {
         ("be123456-1234-4012", "be123456-1234-4012-adef-0123456789ab"),
         ("no873456-7890-123", "part no873456-7890-123"),
         ("no87 34567890123", "no87 34567890123"),
+        // every group of 4 ends at a separator, but there is an extra one inside a group
+        ("no87 34 56 7890 123", "no87 34 56 7890 123"),
+        ("no87-34-56-7890-123", "no87-34-56-7890-123"),
         // only digits in this country
         ("be19345612344abc", "span be19345612344abc"),
         ("BE32-ABCD-1234-5678", "key BE32-ABCD-1234-5678"),
@@ -141,9 +144,20 @@ struct IBANMoreFormsTests {
         #expect(matches(text).isEmpty)
     }
 
+    /// Exactly half digits is enough, one digit less is not. Both are fake
+    /// and have correct check digits, so only this rule decides.
+    @Test func atLeastHalfOfTheCharactersAreDigits() {
+        let half = "ad211234567890abcdefghij"          // 12 digits of 24
+        let lessThanHalf = "ad24123456789abcdefghijk"  // 11 digits of 24
+        #expect(passesTheOldChecks(half))
+        #expect(passesTheOldChecks(lessThanHalf))
+        #expect(matches("iban \(half) ok") == [half])
+        #expect(matches("iban \(lessThanHalf) ok").isEmpty)
+    }
+
     // MARK: Whole scan
 
-    /// The account part starts with a fake test card number.
+    /// The first two have a fake test card number at the start of the account part.
     @Test(arguments: [" ", "-", nbsp, narrow, ""])
     func noCardOrAccountInsideAnIBAN(separator: String) {
         for iban in ["DE89411111111111111111", "de89411111111111111111", "GB82WEST12345698765432", "nl91abna0417164300"] {
