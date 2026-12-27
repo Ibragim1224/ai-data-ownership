@@ -66,10 +66,12 @@ extension PasswordDetector {
     /// few that stand shortly before them, so the time grows linearly.
     static func spanishAndRussianValues(in text: String) -> [Range<String.Index>] {
         let fullRange = NSRange(location: 0, length: (text as NSString).length)
+        let others = OtherFindings(text: text)
         return wordPattern.matches(in: text, range: fullRange).compactMap { match in
             guard let word = Range(match.range, in: text) else { return nil }
             let isEnglish = match.range(at: 1).location != NSNotFound
             var reader = TextReader(text: text, position: word.upperBound)
+            reader.others = others
             reader.skipClosingQuote()                     // a key like "contraseña": …
             let hasPurpose = skipPurpose(&reader)
             guard let connector = readConnector(&reader) else { return nil }
@@ -206,17 +208,17 @@ extension PasswordDetector {
         if !value.contains(where: \.isNumber), Set(value).count == 1 { return nil }   // "________"
         // Accents are removed first, so "obtener_contraseña()" is seen as code too.
         if !isQuoted, looksLikeCode(Substring(value.folding(options: .diacriticInsensitive, locale: nil))) { return nil }
-        if isEmailAddress(value) { return nil }                              // EmailDetector's job
-        if isPhoneNumber(range, in: reader.text) { return nil }              // PhoneNumberDetector's job
+        if isContactOrIBAN(value, others: reader.others) { return nil }      // another detector's job
         if startsWithKey(value, in: reader.text) { return nil }              // "DB_PASSWORD = …"
 
-        // Bold marks are not symbols of the password: "es **incorrecta**". The
-        // bold text can go on after the value ("**mínimo 8 letras**"): only the
-        // part inside the value counts.
+        // Bold and italic marks are not symbols of the password: "es
+        // **incorrecta**". The marked text can go on after the value ("*mínimo
+        // 8 letras*"): only the part inside the value counts.
         var content = value
-        if let bold = TextReader(text: reader.text, position: range.lowerBound).boldText() {
-            content = bold.prefix(upTo: min(bold.endIndex, range.upperBound))
+        if let marked = TextReader(text: reader.text, position: range.lowerBound).markedText() {
+            content = marked.prefix(upTo: min(marked.endIndex, range.upperBound))
         }
+        if placeholders.contains(withoutEnding(content).lowercased()) { return nil }
         // "la contraseña es SHA256"
         if !connector.words.isEmpty, isStateWord(withoutEnding(content)) { return nil }
         guard hasPasswordPart(content) else { return nil }
@@ -224,11 +226,35 @@ extension PasswordDetector {
         return range
     }
 
-    /// True when the whole value is an email address, as in "Recuperar
-    /// contraseña: ayuda@…". "Kot@Fake91" is not one: its domain has no dot.
+    /// "tu_contraseña", "ваш_пароль": the same idea as "your_password" in
+    /// `isPlaceholder`, which has only English words.
+    private static let placeholders: Set<String> = Set(["tu", "su", "ваш", "твой"].flatMap { owner in
+        ["contraseña", "contrasena", "clave", "пароль", "password"].map { "\(owner)_\($0)" }
+    })
+
+    /// True when the whole value is an email address, a phone number or an
+    /// IBAN, as in "Recuperar contraseña: ayuda@…". It may also be a link:
+    /// "mailto:ayuda@…", "tel:+44…" or "[ayuda@…](mailto:ayuda@…)".
+    private static func isContactOrIBAN(_ value: Substring, others: OtherFindings?) -> Bool {
+        var target = withoutEnding(value, characters: ["!", "?", "…", "*"]).drop { $0 == "*" }
+        if target.first == "[", let middle = target.range(of: "](") {
+            // The text of the link must not be a password: "[Kot!Fake91](mailto:…)".
+            let linkText = target[..<middle.lowerBound].dropFirst()
+            guard !hasDigitOrSymbol(linkText) || isContactOrIBAN(linkText, others: others) else { return false }
+            target = target[middle.upperBound...]
+        }
+        let scheme = ["mailto:", "tel:"].first { target.lowercased().hasPrefix($0) }
+        if let scheme { target = target.dropFirst(scheme.count).prefix { $0 != "?" } }   // without "?subject=…"
+
+        if scheme == "tel:", !target.isEmpty, target.allSatisfy({ "0123456789+-.()".contains($0) }) { return true }
+        return isEmailAddress(target) || isRussianPhoneNumber(target) || others?.cover(target) == true
+    }
+
+    /// True for every valid address, also for "support@fake.invalid", which
+    /// EmailDetector ignores on purpose. "Kot@Fake91" is not an address: its
+    /// domain has no dot.
     private static func isEmailAddress(_ value: Substring) -> Bool {
-        let core = withoutEnding(value, characters: ["!", "?", "…", "*"]).drop { $0 == "*" }
-        let bytes = Array(core.utf8)
+        let bytes = Array(value.utf8)
         guard let at = bytes.firstIndex(of: EmailDetector.atSign) else { return false }
         let local = bytes[..<at]
         let domain = bytes[(at + 1)...]
@@ -237,23 +263,25 @@ extension PasswordDetector {
             && domain.allSatisfy(EmailDetector.isDomainByte) && EmailDetector.validDomain(domain) != nil
     }
 
-    /// True when the whole value is a phone number, or the start of one that
-    /// has spaces, as in "Recuperar contraseña: +44…". The detector also sees
-    /// the characters around the value, so it decides as in the full message:
-    /// a value that is skipped here always gets a phone finding.
-    private static func isPhoneNumber(_ range: Range<String.Index>, in text: String) -> Bool {
-        let core = withoutEnding(text[range], characters: ["!", "?", "…", "*"]).drop { $0 == "*" }
-        // Three characters before: "(" and the two that the detector checks.
-        // 64 after: more than the longest phone number.
-        let start = text.index(core.startIndex, offsetBy: -3, limitedBy: text.startIndex) ?? text.startIndex
-        let end = text.index(core.startIndex, offsetBy: 64, limitedBy: text.endIndex) ?? text.endIndex
-        let window = String(text[start..<end])
-        let coreStart = text[start..<core.startIndex].utf8.count
-        let coreEnd = coreStart + core.utf8.count
-        return PhoneNumberDetector().detect(in: window).contains { phone in
-            window.utf8.distance(from: window.startIndex, to: phone.range.lowerBound) <= coreStart
-                && window.utf8.distance(from: window.startIndex, to: phone.range.upperBound) >= coreEnd
-        }
+    /// "8-495-123-45-67" or "8(495)123 45 67": the Russian form with 8 instead
+    /// of +7. PhoneNumberDetector does not know it, so it gives no finding at
+    /// all. Without separators ("84951234567") it can be a password.
+    private static let russianPhonePattern: NSRegularExpression = {
+        let gap = #"[ \u00A0.–-]"#
+        let area = "[3-9][0-9]{2}"
+        return try! NSRegularExpression(
+            pattern: "^8(?:\(gap)?\\(\(area)\\)\(gap)?|\(gap)\(area)\(gap))"
+                + "[0-9]{3}\(gap)?[0-9]{2}\(gap)?[0-9]{2}(?![0-9])")
+    }()
+
+    /// True when the value is such a number, or the start of one with spaces.
+    private static func isRussianPhoneNumber(_ value: Substring) -> Bool {
+        guard value.first == "8" else { return false }
+        // 24 characters: a little more than the longest form.
+        let window = String(value.base[value.startIndex...].prefix(24))
+        let range = NSRange(location: 0, length: (window as NSString).length)
+        guard let match = russianPhonePattern.firstMatch(in: window, range: range) else { return false }
+        return match.range.length >= value.utf16.count
     }
 
     /// What may stand before a key: `{"password": …`, `$DB_PASSWORD = …`.
@@ -329,6 +357,38 @@ extension PasswordDetector {
     }
 }
 
+// MARK: - Other detectors
+
+/// The phone numbers and IBANs in the whole message, found by their own
+/// detectors. A value that one of them reports keeps that type. The detectors
+/// must see the whole message: "WhatsApp" before a number can make it a phone.
+/// They run once per message, and only when there is a value to check.
+/// (Email addresses are checked by their form, see `isEmailAddress`.)
+private final class OtherFindings {
+    private let text: String
+    init(text: String) { self.text = text }
+
+    /// One list per detector. Each is in text order, without overlaps.
+    private lazy var lists: [[Range<String.Index>]] = {
+        let detectors: [any Detector] = [PhoneNumberDetector(), IBANDetector()]
+        return detectors.map { $0.detect(in: text).map(\.range) }
+    }()
+
+    /// True when one finding covers all of `part`. It may be longer: "+442079"
+    /// can be the start of "+442079 460958".
+    func cover(_ part: Substring) -> Bool {
+        lists.contains { ranges in
+            // Binary search for the first finding that ends at or after the end of `part`.
+            var low = 0, high = ranges.count
+            while low < high {
+                let middle = (low + high) / 2
+                if ranges[middle].upperBound < part.endIndex { low = middle + 1 } else { high = middle }
+            }
+            return low < ranges.count && ranges[low].lowerBound <= part.startIndex
+        }
+    }
+}
+
 // MARK: - Reader
 
 /// Reads a text from left to right. Reading a word, a name or a value is
@@ -337,6 +397,8 @@ extension PasswordDetector {
 private struct TextReader {
     let text: String
     var position: String.Index
+    /// Set by `spanishAndRussianValues`; the short-lived readers don't need it.
+    var others: OtherFindings?
 
     /// Longest value or name. Longer runs without a space are not passwords.
     static let maxLength = 200
@@ -435,14 +497,14 @@ private struct TextReader {
         return symbol
     }
 
-    /// The text inside bold marks that open here ("**muy débil**", "__…__" or
-    /// "***…***"), or nil. The closing marks must end the word, so
-    /// "**Gato**Falso" is not bold text.
-    func boldText() -> Substring? {
+    /// The text inside bold or italic marks that open here ("**muy débil**",
+    /// "*…*", "__…__" or "***…***"), or nil. The closing marks must end the
+    /// word, so "**Gato**Falso" is not marked text.
+    func markedText() -> Substring? {
         guard let mark = next, mark == "*" || mark == "_" else { return nil }
         let line = text[position...].prefix(Self.maxLength).prefix { !$0.isNewline }
         let marks = line.prefix { $0 == mark }
-        guard marks.count == 2 || marks.count == 3 else { return nil }
+        guard marks.count <= 3 else { return nil }
         let rest = line[marks.endIndex...]
         guard let close = rest.range(of: marks) else { return nil }
         let after = rest[close.upperBound...].prefix { !$0.isWhitespace }

@@ -289,10 +289,96 @@ struct PasswordSpanishRussianTests {
         "contraseña: (202)555-0143", "contraseña: +7(495)123-45-67", "contraseña: \"202 555 0143\"", "contraseña: +442079 460958",
         "contraseña: **+442079460958**", "пароль: 202-555-0143!", "contraseña +442079460958", "mi password es +442079460958.",
         "contraseña de Netflix: 1-202-555-0143",
+        // Only a phone because of the context word before it.
+        "contraseña de WhatsApp: 2025550143", "пароль от WhatsApp 2025550143", "пароль от WhatsApp: 2025550143",
+        "My phone, contraseña: 2025550143",
     ])
     func phoneNumberIsNotAPassword(text: String) {
         #expect(found(in: text).isEmpty, "false alarm in: \(text)")
         #expect(kinds(in: text) == [.phone], "\(text)")
+    }
+
+    /// The right number is checked when the message has many.
+    @Test func severalPhoneNumbersInOneMessage() {
+        let numbers = (10..<20).map { "202-555-01\($0)" }
+        let text = numbers.map { "contraseña: \($0)\nпароль: Kot!Fake91\n" }.joined()
+        #expect(found(in: text) == numbers.map { _ in "Kot!Fake91" })
+        #expect(kinds(in: text).filter { $0 == .phone }.count == numbers.count)
+    }
+
+    /// Links to an email address or a phone number keep the findings they had
+    /// before the Spanish and Russian words were added.
+    @Test(arguments: [
+        ("mailto:ayuda@correo-falso.com", [.email]),
+        ("[ayuda@correo-falso.com](mailto:ayuda@correo-falso.com)", [.email, .email]),
+        ("tel:+442079460958", [.phone]),
+        ("[+442079460958](tel:+442079460958)", [.phone, .phone]),
+        ("**[Ayuda](mailto:ayuda@correo-falso.com)**.", [.email]),
+        ("MAILTO:ayuda@correo-falso.com?subject=Clave#1", [.email]),
+        // No finding at all: a placeholder domain, and a number the phone detector does not know.
+        ("mailto:support@fake.invalid", []), ("tel:84951234567", []),
+    ] as [(String, [FindingKind])])
+    func contactLinkIsNotAPassword(link: String, expected: [FindingKind]) {
+        for start in ["Recuperar contraseña:", "Восстановление пароля:", "mi password es"] {
+            let text = "\(start) \(link)"
+            #expect(found(in: text).isEmpty, "false alarm in: \(text)")
+            #expect(kinds(in: text) == expected, "\(text)")
+        }
+    }
+
+    @Test func passwordNextToALinkIsStillFound() {
+        for value in ["[Kot!Fake91](mailto:ana@correo-falso.com", "mailto:Kot#Fake91", "tel:Kot#Fake91",
+                      "[ana@correo-falso.com](Kot#Fake91", "Kot#91,mailto:ana@correo-falso.com"] {
+            #expect(found(in: "пароль: \(value)") == [value])
+        }
+    }
+
+    @Test(arguments: [
+        "Пароль: DE89370400440532013000", "Contraseña: DE89370400440532013000", "Пароль: **DE89370400440532013000**.",
+        "contraseña del banco: GB82WEST12345698765432", "Пароль: DE89 3704 0044 0532 0130 00",
+    ])
+    func ibanIsNotAPassword(text: String) {
+        #expect(found(in: text).isEmpty, "false alarm in: \(text)")
+        #expect(kinds(in: text) == [.iban], "\(text)")
+    }
+
+    @Test func almostAnIBANIsStillFound() {
+        for value in ["DE89370400440532013001", "DE89370400440532013000#Kot"] {       // wrong checksum; more text
+            #expect(found(in: "пароль: \(value)") == [value])
+        }
+        #expect(found(in: "password: DE89370400440532013000") == ["DE89370400440532013000"])   // English: no change
+    }
+
+    /// The Russian phone form that starts with 8. The phone detector does not
+    /// know it, so there is no finding at all.
+    @Test func russianPhoneNumberWithEightIsNotAPassword() {
+        for number in ["8-495-123-45-67", "8(495)123-45-67", "8-(495)-123-45-67", "8.800.123.45.67", "8-916-1234567",
+                       "8(495)123 45 67", "\"8 495 123-45-67\"", "**8-495-123-45-67**", "8-495-123-45-67!"] {
+            for start in ["Восстановление пароля:", "contraseña:", "пароль"] {
+                #expect(kinds(in: "\(start) \(number)").isEmpty, "\(start) \(number)")
+            }
+        }
+        for value in ["8-495-123-45-67#Kot", "8-495-123-45-678", "8-495-123-45-6", "8-195-123-45-67", "9-495-123-45-67",
+                      "84951234567", "Kot8-495-123-45-67"] {
+            #expect(found(in: "пароль: \(value)") == [value])
+        }
+        #expect(found(in: "пароль: 8(495)123 45 678") == ["8(495)123"])              // one digit too many
+        #expect(found(in: "password: 8-495-123-45-67") == ["8-495-123-45-67"])       // English: no change
+    }
+
+    /// The same idea as "your_password" in English.
+    @Test func ownPlaceholdersAreIgnored() {
+        for owner in ["tu", "su", "ваш", "твой"] {
+            for word in ["contraseña", "contrasena", "clave", "пароль", "password"] {
+                for text in ["contraseña: \(owner)_\(word)", "Пароль: **\(owner)_\(word)**.", "mi password es \(owner)_\(word)!"] {
+                    #expect(found(in: text).isEmpty, "false alarm in: \(text)")
+                    #expect(found(in: text.uppercased().decomposedStringWithCanonicalMapping).isEmpty, "capitals: \(text)")
+                }
+            }
+        }
+        for value in ["Luna_7788", "tu_contraseña#91", "tu_gato_falso"] {
+            #expect(found(in: "contraseña: \(value)") == [value])
+        }
     }
 
     /// Only a value that the phone detector reports is skipped.
@@ -317,10 +403,12 @@ struct PasswordSpanishRussianTests {
     @Test func boldMarksAreNotASymbol() {
         for text in ["La contraseña es **incorrecta**", "Пароль: **неверный**", "Пароль: **неверный**.", "Пароль: **неверный!**",
                      "Пароль: __неверный__", "Пароль: ***неверный***", "Contraseña: **bastante débil**", "Contraseña:\n**incorrecta**",
-                     "la contraseña es **SHA256**", "Пароль: **15.01.2030**", "contraseñas **1Password**"] {
+                     "la contraseña es **SHA256**", "Пароль: **15.01.2030**", "contraseñas **1Password**",
+                     "Пароль: *неверный*", "Пароль: _неверный_", "la contraseña es *SHA256*"] {
             #expect(found(in: text).isEmpty, "false alarm in: \(text)")
         }
-        for value in ["**Kot!Fake91**", "**Gato2030**", "**Gato**Falso", "**GatoFalso", "GatoFalso**", "****Gato****", "*GatoFalso*"] {
+        for value in ["**Kot!Fake91**", "**Gato2030**", "**Gato**Falso", "**GatoFalso", "GatoFalso**", "****Gato****", "*Gato2030*",
+                      "*Gato#2030*", "*Gato*Falso", "*GatoFalso", "_Gato_Falso_1"] {
             #expect(found(in: "пароль: \(value)") == [value])
         }
         #expect(found(in: "password: **incorrect**") == ["**incorrect**"])                     // English: no change
@@ -331,6 +419,7 @@ struct PasswordSpanishRussianTests {
         "Пароль: **минимум 8 символов**", "Contraseña: **debe tener 8 caracteres**", "Contraseña: **mínimo 8** caracteres",
         "Пароль: __минимум 8 символов__", "La contraseña es ***mínimo 8 letras***", "la contraseña es **SHA256 con sal**",
         "Пароль: **минимум: 8 символов!**",
+        "Пароль: *минимум 8 символов*", "Contraseña: *mínimo 8 caracteres*", "Contraseña: _mínimo 8 caracteres_",
     ])
     func boldSentenceIsNotAPassword(text: String) {
         #expect(found(in: text).isEmpty, "false alarm in: \(text)")
@@ -339,6 +428,9 @@ struct PasswordSpanishRussianTests {
     @Test func boldPasswordBeforeOtherWordsIsFound() {
         #expect(found(in: "Пароль: **Kot!Fake91**") == ["**Kot!Fake91**"])
         #expect(found(in: "Пароль: **Kot!Fake91 для почты**") == ["**Kot!Fake91"])
+        #expect(found(in: "Contraseña: *Gato#2030*") == ["*Gato#2030*"])
+        #expect(found(in: "Пароль: *Kot!Fake91 для почты*") == ["*Kot!Fake91"])
+        #expect(found(in: "mi contraseña es Gato#2030") == ["Gato#2030"])
     }
 
     // MARK: Together with the English forms
@@ -393,12 +485,24 @@ struct PasswordSpanishRussianTests {
 
     // MARK: Speed
 
-    private func bestTime(_ text: String) -> Double {
-        (0..<3).map { _ in
-            let start = Date()
-            _ = detector.detect(in: text)
-            return Date().timeIntervalSince(start)
-        }.min() ?? 0
+    /// `systemUptime` never jumps, unlike the date and time of the machine.
+    private func time(_ text: String) -> Double {
+        let start = ProcessInfo.processInfo.systemUptime
+        _ = detector.detect(in: text)
+        return ProcessInfo.processInfo.systemUptime - start
+    }
+
+    /// The best times for both texts. They take turns, because all tests run at
+    /// the same time and a busy machine can slow down any single try. It stops
+    /// early when the times are fine; slow (quadratic) code never gets there.
+    private func bestTimes(small: String, large: String) -> (small: Double, large: Double) {
+        var best = (small: Double.infinity, large: Double.infinity)
+        for _ in 0..<10 {
+            best.small = min(best.small, max(time(small), 0.002))
+            best.large = min(best.large, time(large))
+            if best.large < best.small * 8 { break }
+        }
+        return best
     }
 
     /// Texts that repeat many password words, and the values found per repeat.
@@ -406,13 +510,16 @@ struct PasswordSpanishRussianTests {
         // Ordinary Russian and Spanish sentences with one fake password each.
         ("Я забыл пароль от почты и сменил пароль на новый. Пароль должен быть длинным. Пароль: Kot!Fake91\n", 1),
         ("Olvidé la contraseña de mi cuenta de correo. La clave del wifi es larga. Contraseña: Gato#Falso91\n", 1),
-        // Password words glued together or following each other.
         // Spanish and English words with the same value.
         ("contraseña: DB_PASSWORD=River#22\n", 1),
         ("contraseña: DB_PASSWORD = River#22\n", 1),
         ("Пароль: 202-555-0143\n", 0), ("Пароль: **минимум 8 символов**\n", 0),
+        ("Пароль: DE89370400440532013000\n", 0), ("пароль от WhatsApp: 2025550143\n", 0), ("Пароль: 8-495-123-45-67\n", 0),
+        ("contraseña: [ayuda@correo-falso.com](mailto:ayuda@correo-falso.com)\n", 0), ("Пароль: *минимум 8 символов*\n", 0),
+        ("contraseña: " + String(repeating: "[](", count: 60) + "\n", 0),
         // Several password words that read the same long run of spaces.
         ("contraseña de contraseña de contraseña: DB_PASSWORD" + String(repeating: " ", count: 2_000) + "\n", 1),
+        // Password words glued together or following each other.
         ("пароль:", 0), ("contraseña de ", 0), ("пароль от сети ", 0), ("contraseña \"", 0), ("пароль <", 0),
         // Long runs of spaces and letters.
         ("пароль от" + String(repeating: " ", count: 2_000) + "\n", 0),
@@ -426,8 +533,7 @@ struct PasswordSpanishRussianTests {
         let count = max(1, 100_000 / chunk.utf8.count)
         let smallText = String(repeating: chunk, count: count)
         let largeText = String(repeating: chunk, count: count * 4)
-        let small = max(bestTime(smallText), 0.002)
-        let large = bestTime(largeText)
+        let (small, large) = bestTimes(small: smallText, large: largeText)
         #expect(large < small * 8, "100 KB: \(small) s, 400 KB: \(large) s")
         if values > 0 { #expect(found(in: largeText).count == count * 4 * values) }
     }
@@ -437,8 +543,7 @@ struct PasswordSpanishRussianTests {
         let smallText = word + String(repeating: " ", count: 50_000) + "\n"
         let largeText = word + String(repeating: " ", count: 200_000) + "\n"
         #expect(found(in: largeText).isEmpty)
-        let small = max(bestTime(smallText), 0.002)
-        let large = bestTime(largeText)
+        let (small, large) = bestTimes(small: smallText, large: largeText)
         #expect(large < small * 8, "50,000 spaces: \(small) s, 200,000 spaces: \(large) s")
     }
 }
