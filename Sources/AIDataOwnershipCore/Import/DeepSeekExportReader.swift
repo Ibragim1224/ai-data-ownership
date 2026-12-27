@@ -16,6 +16,8 @@ import Foundation
 ///   across the whole ZIP, zip-bomb ratio, no "zip slip", CRC check).
 /// - A session file that can't be read (bad JSON, not UTF-8) is skipped and
 ///   counted in `DeepSeekExport.unreadableFileCount`; the scan goes on.
+///   If there are such files and no chat could be read at all, the export is
+///   damaged: `DeepSeekExportError.invalidJSON` is thrown.
 /// - `chat_session_index.json`, next to `chat_sessions`, is an optional hint:
 ///   it only fills in a missing title or date. If it is missing, broken, or
 ///   does not match the session files, that is fine.
@@ -32,8 +34,9 @@ public enum DeepSeekExportReader {
     public static let indexFileName = "chat_session_index.json"
 
     /// Reads one export: a ZIP or an unzipped folder.
-    /// Throws `DeepSeekExportError.noChatSessions` or a `ZipError`
-    /// (`.notAZip` for a file that is not a ZIP or is cut off).
+    /// Throws `DeepSeekExportError.noChatSessions`, `DeepSeekExportError.invalidJSON`
+    /// (at least one session file was unreadable and no chat could be read), or
+    /// a `ZipError` (`.notAZip` for a file that is not a ZIP or is cut off).
     public static func read(
         _ url: URL,
         tempDirectory: URL = ExportZipReader.defaultTempDirectory,
@@ -73,7 +76,7 @@ public enum DeepSeekExportReader {
                 collector.add($0)
             }
         }
-        return collector.export
+        return try collector.finish()
     }
 
     /// Unpacks one entry to a temp file with our own random name (never the
@@ -148,7 +151,7 @@ public enum DeepSeekExportReader {
             }
             collector.add(data)
         }
-        return collector.export
+        return try collector.finish()
     }
 
     // MARK: - Picking files
@@ -238,6 +241,16 @@ public enum DeepSeekExportReader {
             } catch {
                 export.unreadableFileCount += 1 // bad JSON, not UTF-8, wrong shape
             }
+        }
+
+        /// The result, once every file was added. Throws when files were
+        /// unreadable and no chat was read: an empty result would look as if
+        /// the user had no messages. A valid chat with no messages counts as read.
+        func finish() throws -> DeepSeekExport {
+            if export.conversations.isEmpty && export.unreadableFileCount > 0 {
+                throw DeepSeekExportError.invalidJSON
+            }
+            return export
         }
 
         /// Fills a missing title or date from the index.
