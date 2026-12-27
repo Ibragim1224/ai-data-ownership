@@ -23,6 +23,10 @@ import Foundation
 /// 4. It starts with a known card network prefix and has a length that
 ///    network uses (see `CardNetwork`).
 /// 5. It passes the Luhn checksum (the check digit every real card has).
+/// 6. No part of it is inside a computer code: a UUID, or a word of 24 or more
+///    letters and digits that are all hex (0-9, a-f), like a git commit or a
+///    SHA-256 hash. Long digit runs in such codes pass the checksum by chance.
+///    Shorter words still count, so "card4111111111111111" is found.
 public struct CreditCardDetector: Detector {
 
     public init() {}
@@ -34,10 +38,22 @@ public struct CreditCardDetector: Detector {
         pattern: #"\d+(?:(?: - |  |[- .\u00A0\u2009]|\r?\n)\d+)*"#
     )
 
+    // Computer codes: a UUID, or a whole word of 24 or more hex characters
+    // (MongoDB ids have 24, MD5 32, SHA-1 40, SHA-256 64), with or without
+    // "0x". A word can only start after a character that is not a letter or
+    // digit and is never given back ("++"), so the search stays linear.
+    private static let codePattern = try! NSRegularExpression(
+        pattern: #"(?<![0-9A-Za-z])(?:[0-9A-Fa-f]{8}(?:-[0-9A-Fa-f]{4}){3}-[0-9A-Fa-f]{12}|(?:0[xX])?[0-9A-Fa-f]{24,}+)(?![0-9A-Za-z])"#
+    )
+
     public func detect(in text: String) -> [DetectedMatch] {
         let nsText = text as NSString
         let fullRange = NSRange(location: 0, length: nsText.length)
         var results: [DetectedMatch] = []
+        // Codes are only searched when a possible card was found.
+        // Both lists are in text order, so one index walks through the codes.
+        lazy var codes = Self.codePattern.matches(in: text, range: fullRange).map(\.range)
+        var nextCode = 0
 
         for chain in Self.chainPattern.matches(in: text, range: fullRange) {
             // For the one-group-per-line form: does the chain fill whole lines?
@@ -49,7 +65,23 @@ public struct CreditCardDetector: Detector {
                 || nsText.character(at: after) == 0x0A || nsText.character(at: after) == 0x0D // "\n" or "\r"
 
             let chainText = nsText.substring(with: chain.range)
-            for cardRange in Self.cardRanges(in: chainText, fillsWholeLines: startsLine && endsLine) {
+            let fillsWholeLines = startsLine && endsLine
+            var cardRanges = Self.cardRanges(in: chainText, fillsWholeLines: fillsWholeLines)
+            if cardRanges.isEmpty { continue }
+
+            // Search again without the digit groups that belong to a code.
+            while nextCode < codes.count, NSMaxRange(codes[nextCode]) <= before { nextCode += 1 }
+            var chainCodes: [NSRange] = []
+            var k = nextCode
+            while k < codes.count, codes[k].location < after {
+                chainCodes.append(NSRange(location: codes[k].location - before, length: codes[k].length))
+                k += 1
+            }
+            if !chainCodes.isEmpty {
+                cardRanges = Self.cardRanges(in: chainText, fillsWholeLines: fillsWholeLines, codes: chainCodes)
+            }
+
+            for cardRange in cardRanges {
                 let nsRange = NSRange(location: chain.range.location + cardRange.location, length: cardRange.length)
                 if let range = Range(nsRange, in: text) {
                     results.append(DetectedMatch(kind: .creditCard, range: range))
@@ -73,6 +105,7 @@ public struct CreditCardDetector: Detector {
         let location: Int          // UTF-16 offset inside the chain
         let length: Int            // UTF-16 length of the digits
         let separatorBefore: String?
+        var isInCode = false       // part of a UUID, a hash or another long hex code
     }
 
     /// Characters that can appear between digit groups in a chain.
@@ -81,7 +114,9 @@ public struct CreditCardDetector: Detector {
     /// Finds card numbers inside one chain. Returns ranges relative to the chain.
     /// `fillsWholeLines`: the chain is alone on its lines (needed for the
     /// one-group-per-line form).
-    static func cardRanges(in chain: String, fillsWholeLines: Bool = false) -> [NSRange] {
+    /// `codes`: where computer codes are, in text order and relative to the
+    /// chain. A code can start before the chain or end after it.
+    static func cardRanges(in chain: String, fillsWholeLines: Bool = false, codes: [NSRange] = []) -> [NSRange] {
         // Split the chain into groups, remembering where each starts.
         // Offsets are counted in UTF-16 units, like NSString / NSRange.
         var groups: [Group] = []
@@ -111,6 +146,15 @@ public struct CreditCardDetector: Detector {
         }
         if !digits.isEmpty {
             groups.append(Group(digits: digits, location: start, length: offset - start, separatorBefore: previousSeparator))
+        }
+
+        // Mark the groups that belong to a code (both lists are in text order).
+        var c = 0
+        for g in groups.indices {
+            while c < codes.count, NSMaxRange(codes[c]) <= groups[g].location { c += 1 }
+            if c < codes.count, codes[c].location < groups[g].location + groups[g].length {
+                groups[g].isInCode = true
+            }
         }
 
         // Try spans of whole groups, longest first, left to right.
@@ -154,6 +198,9 @@ public struct CreditCardDetector: Detector {
 
     /// True if groups i...j form a valid card number on their own.
     private static func isCard(groups: [Group], from i: Int, to j: Int, fillsWholeLines: Bool) -> Bool {
+        // Digits of a UUID, a hash or another long hex code are not a card.
+        if groups[i...j].contains(where: \.isInCode) { return false }
+
         // Inside the span, use one kind of separator only.
         let separators = Set(groups[i...j].dropFirst().compactMap(\.separatorBefore))
         if separators.count > 1 { return false }
