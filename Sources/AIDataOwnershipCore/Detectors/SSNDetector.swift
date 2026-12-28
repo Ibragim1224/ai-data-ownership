@@ -22,7 +22,9 @@ import Foundation
 /// characters before or after the number:
 /// - SSN words: "SSN", "S.S.N.", "SS#", "social security", "soc sec", "ITIN".
 /// - Tax form words: "tax ID", "taxpayer ID", "taxpayer identification",
-///   "TIN", "W-2", "W-4", "W-9", "1040", "1099".
+///   "TIN", "W-2", "W-4", "W-9", "1040", "1099". The last two do not count
+///   as a price ("$1099") or inside a card number or an IBAN
+///   ("4111 1111 1099 1117").
 /// - The word "social" counts too, but only right before the number
 ///   ("my social: 123-45-6789", "social # 123-45-6789"): at most 20
 ///   characters before it, with only "is", "number", "no", "#", ":" or
@@ -68,14 +70,24 @@ public struct SSNDetector: Detector {
 
     // Context words, as whole words, any case:
     // SSN / SSNs, S.S.N., SS# / SS #, social security, soc sec / soc. sec., ITIN,
-    // tax ID, taxpayer ID / identification, TIN, W-2 / W-4 / W-9, 1040, 1099.
+    // tax ID, taxpayer ID / identification, TIN, W-2 / W-4 / W-9.
     // Every part is a fixed word or uses a single "\s*" (no nested repeats),
     // so the search stays fast on long text.
     private static let contextPattern = try! NSRegularExpression(
         // ("SS#" ends with "#", so it has no "\b" after it.)
-        pattern: #"\b(?:ssns?|s\.s\.n|social\s+security|soc\.?\s*sec|itins?|tax\s*ids?|taxpayer\s+(?:ids?|identification)|tins?|w-[249]|1040|1099)\b|\bss[ \t]?#"#,
+        pattern: #"\b(?:ssns?|s\.s\.n|social\s+security|soc\.?\s*sec|itins?|tax\s*ids?|taxpayer\s+(?:ids?|identification)|tins?|w-[249])\b|\bss[ \t]?#"#,
         options: [.caseInsensitive]
     )
+
+    // The tax forms 1040 and 1099. Their names are plain numbers, so
+    // `hasTaxForm` also checks that they are not part of a longer number.
+    private static let taxFormPattern = try! NSRegularExpression(pattern: #"(?<![$€£¥])\b(?:1040|1099)\b"#)
+
+    /// Detectors for longer numbers that can contain 1040 or 1099.
+    /// Only the ones with a checksum: an account number, a phone number or a
+    /// password is a guess, and a wrong guess here would hide a real SSN
+    /// ("bank account 1099 2024, 123-45-6789").
+    private static let longNumberDetectors: [any Detector] = [CreditCardDetector(), IBANDetector()]
 
     // "social" directly before the number, with only "is", "number", "no",
     // "#", ":" or spaces in between ("my social: ", "social # ").
@@ -91,6 +103,9 @@ public struct SSNDetector: Detector {
     public func detect(in text: String) -> [DetectedMatch] {
         let nsText = text as NSString
         let fullRange = NSRange(location: 0, length: nsText.length)
+        // Searched at most once per text, and only if 1040 or 1099 is the
+        // only context word near a number.
+        lazy var longNumbers = Self.longNumbers(in: text)
 
         return Self.numberPattern.matches(in: text, range: fullRange).compactMap { match in
             let area = nsText.substring(with: match.range(at: 1))
@@ -105,7 +120,9 @@ public struct SSNDetector: Detector {
             let needsContext = requiresContextWord
                 || kind == .itin
                 || Self.contextOnlySeparators.contains(separator)
-            guard !needsContext || hasContextWord(near: match.range, in: nsText),
+            guard !needsContext
+                    || hasContextWord(near: match.range, in: nsText)
+                    || hasTaxForm(near: match.range, in: nsText, longNumbers: { longNumbers }),
                   let range = Range(match.range, in: text) else {
                 return nil
             }
@@ -141,13 +158,7 @@ public struct SSNDetector: Detector {
     /// (e.g. "1040" in 123-45-1040). Only a small piece of text around the
     /// number is searched, so long messages stay fast.
     private func hasContextWord(near range: NSRange, in text: NSString) -> Bool {
-        let start = max(0, range.location - contextWindow)
-        let end = min(text.length, range.location + range.length + contextWindow)
-        let before = NSRange(location: start, length: range.location - start)
-        let after = NSRange(location: range.location + range.length, length: end - range.location - range.length)
-
-        if Self.matches(Self.contextPattern, in: text, range: before)
-            || Self.matches(Self.contextPattern, in: text, range: after) {
+        if windows(around: range, in: text).contains(where: { Self.matches(Self.contextPattern, in: text, range: $0) }) {
             return true
         }
         let socialStart = max(0, range.location - Self.socialWindow)
@@ -155,15 +166,49 @@ public struct SSNDetector: Detector {
         return Self.matches(Self.socialPattern, in: text, range: socialRange)
     }
 
+    /// The text up to `contextWindow` characters before and after `range`.
+    private func windows(around range: NSRange, in text: NSString) -> [NSRange] {
+        let start = max(0, range.location - contextWindow)
+        let end = min(text.length, NSMaxRange(range) + contextWindow)
+        return [NSRange(location: start, length: range.location - start),
+                NSRange(location: NSMaxRange(range), length: end - NSMaxRange(range))]
+    }
+
+    /// True if "1040" or "1099" is near `range` as the name of a tax form, not
+    /// as a part of a card number or an IBAN.
+    private func hasTaxForm(near range: NSRange, in text: NSString, longNumbers: () -> IndexSet) -> Bool {
+        windows(around: range, in: text).contains { window in
+            Self.ranges(of: Self.taxFormPattern, in: text, range: window).contains { form in
+                !longNumbers().contains(integersIn: form.lowerBound..<form.upperBound)
+            }
+        }
+    }
+
+    /// All positions (UTF-16) that are inside a card number or an IBAN.
+    private static func longNumbers(in text: String) -> IndexSet {
+        var positions = IndexSet()
+        for match in longNumberDetectors.flatMap({ $0.detect(in: text) }) {
+            let range = NSRange(match.range, in: text)
+            positions.insert(integersIn: range.lowerBound..<range.upperBound)
+        }
+        return positions
+    }
+
+    private static func matches(_ pattern: NSRegularExpression, in text: NSString, range: NSRange) -> Bool {
+        !ranges(of: pattern, in: text, range: range).isEmpty
+    }
+
     /// Runs `pattern` on a small piece of `text`. One extra character on each
     /// side is copied too, so "\b" can see the letter next to the piece
     /// ("xssn" cut to "ssn" must not count as "SSN").
-    private static func matches(_ pattern: NSRegularExpression, in text: NSString, range: NSRange) -> Bool {
-        guard range.length > 0 else { return false }
+    private static func ranges(of pattern: NSRegularExpression, in text: NSString, range: NSRange) -> [NSRange] {
+        guard range.length > 0 else { return [] }
         let pieceStart = max(0, range.location - 1)
         let pieceEnd = min(text.length, range.location + range.length + 1)
         let piece = text.substring(with: NSRange(location: pieceStart, length: pieceEnd - pieceStart))
         let inner = NSRange(location: range.location - pieceStart, length: range.length)
-        return pattern.firstMatch(in: piece, options: [.withTransparentBounds], range: inner) != nil
+        return pattern.matches(in: piece, options: [.withTransparentBounds], range: inner).map {
+            NSRange(location: pieceStart + $0.range.location, length: $0.range.length)
+        }
     }
 }
