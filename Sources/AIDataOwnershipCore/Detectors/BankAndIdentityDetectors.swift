@@ -21,7 +21,7 @@ private func hasContextWord(_ pattern: NSRegularExpression, near range: NSRange,
 }
 
 /// All matches of `pattern` in `text`, as NSRanges.
-private func matchRanges(_ pattern: NSRegularExpression, in text: String) -> [NSRange] {
+func matchRanges(_ pattern: NSRegularExpression, in text: String) -> [NSRange] {
     pattern.matches(in: text, range: NSRange(location: 0, length: (text as NSString).length)).map(\.range)
 }
 
@@ -220,6 +220,8 @@ public struct RoutingNumberDetector: Detector {
 
 /// Finds US bank account numbers: 6 to 17 digits, only with a context word.
 /// There is no checksum for account numbers, so the context word is required.
+/// These are the rules for English words. For Spanish and Russian words see
+/// `spanishAndRussianAccounts`.
 ///
 /// Rules:
 /// - Strong words count anywhere within 40 characters before or after the
@@ -243,11 +245,13 @@ public struct BankAccountDetector: Detector {
     public init(contextWindow: Int = 40) { self.contextWindow = contextWindow }
 
     // Either groups of 4+ digits joined by single dashes/spaces, or one run
-    // of 6 to 17 digits. Not glued to other digits ("1-12345678" is skipped).
+    // of 6 to 17 digits, or of 20 digits (a Russian or Spanish account; it
+    // never counts with an English word). Not glued to other digits
+    // ("1-12345678" is skipped).
     // A grouped number may not start right after "digit + space", so it
     // doesn't start in the middle of a longer group chain such as an IBAN.
-    private static let pattern = try! NSRegularExpression(
-        pattern: #"(?<![0-9])(?<![0-9]-)(?:(?<![0-9] )[0-9]{4,}(?:[ -][0-9]{4,})+|[0-9]{6,17})(?![0-9])(?!-[0-9])"#
+    static let pattern = try! NSRegularExpression(
+        pattern: #"(?<![0-9])(?<![0-9]-)(?:(?<![0-9] )[0-9]{4,}(?:[ -][0-9]{4,})+|[0-9]{6,17}|[0-9]{20})(?![0-9])(?!-[0-9])"#
     )
 
     // Strong context words, searched within `contextWindow` before and after.
@@ -276,7 +280,7 @@ public struct BankAccountDetector: Detector {
 
     public func detect(in text: String) -> [DetectedMatch] {
         let nsText = text as NSString
-        return matchRanges(Self.pattern, in: text).compactMap { match in
+        let english: [DetectedMatch] = matchRanges(Self.pattern, in: text).compactMap { match in
             let range = Self.firstGroupIfFullAccount(match, in: nsText) ?? match
             guard Self.digitCount(nsText.substring(with: range)) <= 17,
                   !isAmountOrCount(range, in: nsText),
@@ -285,6 +289,7 @@ public struct BankAccountDetector: Detector {
                   !isRoutingNumber(range, in: nsText) else { return nil }
             return Range(range, in: text).map { DetectedMatch(kind: .bankAccount, range: $0) }
         }
+        return english + spanishAndRussianAccounts(in: text, foundAlready: english)
     }
 
     /// For a grouped match like "12345678 1500": the first group alone, if it
@@ -292,7 +297,7 @@ public struct BankAccountDetector: Detector {
     /// it. Otherwise nil, and the whole match is used ("1234 5678 9012",
     /// "12345678-9012"). This way a separate number after the account number
     /// can't hide it ("12345678 5000 dollars") or become part of it.
-    private static func firstGroupIfFullAccount(_ match: NSRange, in text: NSString) -> NSRange? {
+    static func firstGroupIfFullAccount(_ match: NSRange, in text: NSString) -> NSRange? {
         var length = 0
         while length < match.length {
             let unit = text.character(at: match.location + length)
@@ -307,13 +312,13 @@ public struct BankAccountDetector: Detector {
 
     /// Digits in a candidate (the grouped form also has dashes or spaces).
     /// The regex already makes sure there are at least 6.
-    private static func digitCount(_ candidate: String) -> Int {
+    static func digitCount(_ candidate: String) -> Int {
         candidate.utf16.filter { $0 >= 48 && $0 <= 57 }.count
     }
 
     /// True for "250000 dollars", "1000000 rows" or "$250000".
     /// Only a few characters around the number are looked at.
-    private func isAmountOrCount(_ range: NSRange, in text: NSString) -> Bool {
+    func isAmountOrCount(_ range: NSRange, in text: NSString) -> Bool {
         let afterStart = range.location + range.length
         let after = text.substring(with: NSRange(location: afterStart, length: min(12, text.length - afterStart)))
         let beforeStart = max(0, range.location - 2)
@@ -333,7 +338,7 @@ public struct BankAccountDetector: Detector {
     /// True for a valid 9-digit routing number with "routing"/"ABA"/"RTN"
     /// nearby. `RoutingNumberDetector` already reports those, so skipping
     /// them here avoids a duplicate finding for "routing 021000021, checking …".
-    private func isRoutingNumber(_ range: NSRange, in text: NSString) -> Bool {
+    func isRoutingNumber(_ range: NSRange, in text: NSString) -> Bool {
         range.length == 9
             && RoutingNumberDetector.passesABAChecksum(text.substring(with: range))
             && hasContextWord(RoutingNumberDetector.context, near: range, in: text, window: contextWindow)
@@ -345,19 +350,23 @@ public struct BankAccountDetector: Detector {
 /// Finds passport numbers in the US format: 9 capital letters/digits with at
 /// least one digit (e.g. `123456789` or `A12345678`), only when "passport"
 /// is within 40 characters.
+///
+/// Also with Spanish and Russian words, and in the Russian printed forms: see
+/// `spanishAndRussianPassports`.
 public struct PassportDetector: Detector {
     public let contextWindow: Int
     public init(contextWindow: Int = 40) { self.contextWindow = contextWindow }
 
     // 9 capitals/digits, containing at least one digit, not glued to other characters.
-    private static let pattern = try! NSRegularExpression(pattern: #"(?<![A-Za-z0-9])(?=[A-Z]*[0-9])[A-Z0-9]{9}(?![A-Za-z0-9])"#)
+    static let pattern = try! NSRegularExpression(pattern: #"(?<![A-Za-z0-9])(?=[A-Z]*[0-9])[A-Z0-9]{9}(?![A-Za-z0-9])"#)
     private static let context = try! NSRegularExpression(pattern: #"\bpassports?\b"#, options: [.caseInsensitive])
 
     public func detect(in text: String) -> [DetectedMatch] {
         let nsText = text as NSString
-        return matchRanges(Self.pattern, in: text).compactMap { range in
+        let english: [DetectedMatch] = matchRanges(Self.pattern, in: text).compactMap { range in
             guard hasContextWord(Self.context, near: range, in: nsText, window: contextWindow) else { return nil }
             return Range(range, in: text).map { DetectedMatch(kind: .passport, range: $0) }
         }
+        return english + spanishAndRussianPassports(in: text, foundAlready: english)
     }
 }
