@@ -64,6 +64,7 @@ struct ValuesFromAnswersScannerTests {
         ("You can call +1 202 555 0143.", "who has 2025550143", .phone, "2025550143"),
         ("You can call (202) 555-0143.", "who has 12025550143", .phone, "12025550143"),
         ("Write to Jane.Doe@fakemail-demo.com", "login jane.doe@fakemail-demo.com:hello", .email, "jane.doe@fakemail-demo.com"),
+        ("Write to jane.doe@fakemail-demo.com", "login Jane.Doe@Fakemail-Demo.com:hello", .email, "Jane.Doe@Fakemail-Demo.com"),
         // Bold, italic and curly quotes in the answer are not part of the value.
         ("Your password **River#22** is too short.", "River#22", .password, "River#22"),
         ("Your password __River#22__ is too short.", "River#22", .password, "River#22"),
@@ -246,7 +247,8 @@ struct ValuesFromAnswersScannerTests {
     // MARK: With answers scanned
 
     @Test func scanningAnswersStaysAsItIs() {
-        let example = chat(user("River#22"), answer("Your password River#22 is short."))
+        // The value in the answer is reported with its bold marks, as before.
+        let example = chat(user("River#22"), answer("Your password **River#22** is short."))
         #expect(scan(example, includeAnswers: true).map(\.messageId) == ["a"])
     }
 
@@ -403,6 +405,37 @@ struct ValuesFromAnswersSpeedTests {
             let value = String(repeating: "a-1-", count: count) + "x"
             return chat(user(String(repeating: "a-1-", count: count * 2) + "x"), answer("password: \(value)"))
         }
+    }
+
+    @Test(.timeLimit(.minutes(2)))
+    func veryLongValueThatFitsAlmostEverywhere() {
+        // The value is only symbols, so it stands alone at every second position.
+        expectLinear(4_000, findings: { _ in 1 }) { count in
+            chat(user(String(repeating: "-#", count: count * 2)), answer("password: " + String(repeating: "-#", count: count)))
+        }
+    }
+
+    @Test(.timeLimit(.minutes(2)))
+    func overlapRuleWithManyMatches() {
+        func time(_ count: Int) -> Double {
+            let text = String(repeating: "abc ", count: count)
+            var matches: [DetectedMatch] = []
+            var start = text.startIndex
+            for _ in 0..<count {
+                matches.append(DetectedMatch(kind: .password, range: start..<text.index(start, offsetBy: 3)))
+                start = text.index(start, offsetBy: 4)
+            }
+            let before = threadTime()
+            #expect(Scanner.removeOverlaps(matches, in: text).count == count)
+            return threadTime() - before
+        }
+        var small = Double.infinity
+        var large = Double.infinity
+        for _ in 0..<3 {
+            small = min(small, time(2_500))
+            large = min(large, time(20_000))
+        }
+        #expect(large < max(small, 0.002) * 24, "2,500: \(small) s, 20,000: \(large) s")
     }
 
     @Test(.timeLimit(.minutes(2)))
