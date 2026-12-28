@@ -67,12 +67,17 @@ struct KnownValue {
     /// same mark on both sides. `nil` when no password is left.
     private static func withoutMarks(_ range: Range<String.Index>, in text: String) -> Range<String.Index>? {
         let closing: [Character: Character] = ["*": "*", "_": "_", "“": "”"]
-        var value = text[range]
-        while value.count >= 2, let first = value.first, let last = value.last, closing[first] == last {
-            value = value.dropFirst().dropLast()
+        var (lower, upper) = (range.lowerBound, range.upperBound)
+        // Moves only the two ends. `count` or a new substring here would read
+        // the whole value again for every mark.
+        while lower < upper {
+            let last = text.index(before: upper)
+            guard lower < last, closing[text[lower]] == text[last] else { break }
+            lower = text.index(after: lower)
+            upper = last
         }
         // Checks the length and the placeholder words again.
-        return PasswordDetector.trimmed(value.startIndex..<value.endIndex, in: text)
+        return PasswordDetector.trimmed(lower..<upper, in: text)
     }
 
     // MARK: Is it the same value?
@@ -84,10 +89,13 @@ struct KnownValue {
 
     /// Every name a reported value can have. The kind does not matter: when
     /// "12345678" is reported as an account number, it is not reported again
-    /// as something else.
-    static func names(ofReported value: String, kind: FindingKind) -> [String] {
-        ["text " + (kind == .email ? value.lowercased() : value)]
+    /// as something else. A password also gets its name without bold marks and
+    /// curly quotes: “River#22” and River#22 are the same password.
+    static func names(ofReported range: Range<String.Index>, kind: FindingKind, in text: String) -> [String] {
+        let value = String(text[range])
+        return ["text " + (kind == .email ? value.lowercased() : value)]
             + numberForms(of: value, kind: kind).map { "number " + $0 }
+            + (kind == .password ? KnownValue(kind: kind, range: range, in: text)?.names ?? [] : [])
     }
 
     private static func numberForms(of value: String, kind: FindingKind) -> [String] {

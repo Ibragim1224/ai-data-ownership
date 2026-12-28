@@ -130,7 +130,7 @@ public struct Scanner: Sendable {
         var reported = Set<String>()
         for item in scanned {
             for finding in item.reported {
-                reported.formUnion(KnownValue.names(ofReported: String(item.message.text[finding.range]), kind: finding.kind))
+                reported.formUnion(KnownValue.names(ofReported: finding.range, kind: finding.kind, in: item.message.text))
             }
         }
         candidates.removeAll { !reported.isDisjoint(with: $0.names) }

@@ -128,6 +128,7 @@ struct ValuesFromAnswersScannerTests {
         // Joined to more digits.
         ("Your SSN 123-45-6789 is private.", "id 123456789-01"),
         ("Your SSN 123-45-6789 is private.", "id 123456789 01"),
+        ("Your SSN 123-45-6789 is private.", "id 123456789  01"),
         ("Your SSN 123-45-6789 is private.", "id 123456789.01"),
         ("Your SSN 123-45-6789 is private.", "id 123456789 - 01"),
         ("Your SSN 123-45-6789 is private.", "id 01-123456789"),
@@ -151,6 +152,17 @@ struct ValuesFromAnswersScannerTests {
         #expect(canBeLookedFor("12-34-56"))
     }
 
+    @Test func veryLongPasswordOfDigitsIsComparedExactly() {
+        // 44 digits and 10 dashes: longer than any number, so the rule
+        // "not joined to more digits" is only used for the shorter one.
+        let long = Array(repeating: "4829", count: 11).joined(separator: "-")
+        let example = chat(user("\(long)-5"), answer("password: \(long)"))
+        #expect(values(scan(example), in: example) == [long])
+        // 40 digits are still a number.
+        let short = Array(repeating: "4829", count: 10).joined(separator: "-")
+        #expect(scan(chat(user("\(short)-5"), answer("password: \(short)"))).isEmpty)
+    }
+
     @Test func valueInAnotherChatDoesNotCount() {
         #expect(scan(chat(user("River#22"), id: "c1"), chat(user("hi"), answer("Your password River#22 is short."), id: "c2")).isEmpty)
     }
@@ -172,6 +184,16 @@ struct ValuesFromAnswersScannerTests {
         let without = scan(chat(first, second))
         #expect(without.map(\.messageId) == ["u1"])
         #expect(scan(chat(first, second, answer("Your password River#22 is short."))) == without)
+    }
+
+    /// The first message is found today, with the marks as a part of the value.
+    @Test(arguments: ["“River#22”", "**River#22**", "__River#22__", "**“River#22”**"])
+    func marksAroundAFoundValueDoNotMakeItCountTwice(written: String) {
+        let first = user("my password is \(written)", id: "u1")
+        let second = user("River#22 again", id: "u2")
+        let findings = scan(chat(first, second, answer("Your password River#22 is short.")))
+        #expect(findings.map(\.messageId) == ["u1"])
+        #expect(findings == scan(chat(first, second)))
     }
 
     @Test func valueFoundAsAnotherKindIsNotReportedAgain() {
@@ -317,6 +339,41 @@ struct ValuesFromAnswersReportTests {
         #expect(result.findings.map(\.conversationTitle) == ["About ********"])
     }
 
+    /// What the user wrote, the title, the masked title.
+    static let overlaps: [(message: String, title: String, masked: String)] = [
+        // A known value inside a match of the detectors: the whole match stays masked.
+        ("my password is doe1990", "reset john.doe1990@fakemail-demo.com", "reset ***@fakemail-demo.com"),
+        ("my password is doe1990", "doe1990 for john.doe1990@fakemail-demo.com", "******** for ***@fakemail-demo.com"),
+        // The mask of an address shows the domain, the mask of a phone number
+        // the last 4 digits. They may not show a part of a password.
+        ("my password is fakemail-2.com", "mail jane@fakemail-2.com now", "mail ******** now"),
+        ("my password is 555-0143", "call (202) 555-0143 now", "call ******** now"),
+        // Both are numbers: the last 4 digits may be shown.
+        ("account number 5550143", "call 202-555-0143 now", "call *** *** 0143 now"),
+        // The same value: the normal mask.
+        ("write to jane@fakemail-demo.com", "mail Jane@fakemail-demo.com now", "mail ***@fakemail-demo.com now"),
+        // A known value that is longer than the match, or only partly over it.
+        ("my password is jane@fakemail-demo.com#22", "try jane@fakemail-demo.com#22 now", "try ******** now"),
+        ("my password is #7-john", "is #7-john.doe@fakemail-demo.com ok", "is ******** ok"),
+        // Two numbers, and no one covers the other.
+        ("call (202) 555-0143, account number 55501437788", "is 202-555-0143-7788 ok", "is ******** ok"),
+        // Next to each other, but not over each other.
+        ("my password is River#22", "River#22 jane@fakemail-demo.com", "******** ***@fakemail-demo.com"),
+    ]
+
+    @Test(arguments: overlaps.indices)
+    func knownValueNeverShortensAMaskInATitle(index: Int) {
+        let example = Self.overlaps[index]
+        let result = report(chat(user(example.message), title: example.title))
+        #expect(Set(result.findings.map(\.conversationTitle)) == [example.masked])
+    }
+
+    @Test func passwordOfOnlyLettersStaysReadableInATitle() {
+        // "RiverSide" can be an ordinary name, so it is not looked for.
+        let result = report(chat(user("my password is RiverSide"), title: "RiverSide login"))
+        #expect(result.findings.map(\.conversationTitle) == ["RiverSide login"])
+    }
+
     @Test func otherTitlesStayAsTheyAre() {
         let result = report(chat(user("River#22 ok?"), named, title: "River#221 and river#22"))
         #expect(result.findings.map(\.conversationTitle) == ["River#221 and river#22"])
@@ -442,6 +499,33 @@ struct ValuesFromAnswersSpeedTests {
     func sameValueManyTimes() {
         expectLinear(500, findings: { _ in 1 }) { count in
             chat(user(String(repeating: "River#22 ", count: count)), answer(String(repeating: "password: River#22\n", count: count)))
+        }
+    }
+
+    @Test(.timeLimit(.minutes(2)), arguments: ["_", "*", "“”"])
+    func manyMarks(mark: String) {
+        // Each pair of marks is removed. In a user message and in an answer.
+        func marks(_ count: Int) -> String {
+            mark.count == 1 ? String(repeating: mark, count: count)
+                : String(repeating: "“", count: count / 2) + String(repeating: "”", count: count / 2)
+        }
+        for value in ["", "River#22"] {
+            func text(_ count: Int) -> String { "Password: " + marks(count / 2) + value + marks(count / 2) }
+            func time(_ count: Int) -> Double {
+                let (question, reply) = (user(text(count)), answer(text(count)))
+                let before = threadTime()
+                for example in [chat(question, answer("ok")), chat(user("hi"), reply), chat(question, reply)] {
+                    _ = ScanReport(conversations: [example], findings: scan(example))
+                }
+                return threadTime() - before
+            }
+            var small = Double.infinity
+            var large = Double.infinity
+            for _ in 0..<3 {
+                small = min(small, time(12_500))
+                large = min(large, time(100_000))
+            }
+            #expect(large < max(small, 0.002) * 24, "\(mark) 12,500: \(small) s, 100,000: \(large) s")
         }
     }
 

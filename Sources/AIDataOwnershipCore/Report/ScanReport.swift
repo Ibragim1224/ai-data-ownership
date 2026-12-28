@@ -229,7 +229,7 @@ extension ScanReport {
         var dates: [String: [String: Date]] = [:]   // conversation id -> message id -> date
         var earlierDates: [String: [String: Date]] = [:]   // the same for earlier versions
         for conversation in conversations {
-            titles[conversation.id] = Masker.maskTitle(conversation.title, detectors: titleDetectors + [foundValues])
+            titles[conversation.id] = Masker.maskTitle(conversation.title, detectors: titleDetectors, knownValues: foundValues)
             for message in conversation.messages {
                 if let date = message.createdAt { dates[conversation.id, default: [:]][message.id] = date }
             }
