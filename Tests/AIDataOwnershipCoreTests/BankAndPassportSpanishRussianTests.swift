@@ -36,6 +36,8 @@ struct PassportSpanishRussianTests {
         ("4510 123456 — это мой паспорт", ["4510 123456"]),
         ("паспортные данные: 4510 123456", ["4510 123456"]),
         ("нет паспортных данных 4510 123456", ["4510 123456"]),
+        ("по паспортным данным 4510 123456", ["4510 123456"]),
+        ("с паспортными данными 4510 123456", ["4510 123456"]),
         // The series and the number are two findings.
         ("паспорт: серия 4510 номер 123456", ["4510", "123456"]),
         ("паспорт серия 45 10 номер 123456", ["45 10", "123456"]),
@@ -121,6 +123,16 @@ struct BankAccountSpanishRussianTests {
         ("cta. 254489023", "254489023"),
         ("CTA. 254489023", "254489023"),
         ("CTA. CTE. 254489023", "254489023"),
+        ("CTA.: 254489023", "254489023"),
+        ("CTA. # 254489023", "254489023"),
+        ("CTA.: N° 254489023", "254489023"),
+        ("CTA. № 254489023", "254489023"),
+        ("CTA. N° 254489023", "254489023"),
+        ("CTA. Nº: 254489023", "254489023"),
+        ("CTA. No. 254489023", "254489023"),
+        ("CTA. NRO. 254489023", "254489023"),
+        ("р/с \(account20), БИК — 044525225", account20),
+        ("р/с \(account20), ИНН – 7701234567", account20),
         ("номер счёта 12345678901234567", "12345678901234567"),
     ])
     func found(text: String, expected: String) {
@@ -134,6 +146,7 @@ struct BankAccountSpanishRussianTests {
         "nro. de cuenta", "no. de cuenta", "cuenta bancaria", "cuenta corriente", "cuenta de ahorro",
         "cuenta de ahorros", "cuenta de banco", "cta.", "Cta.", "cta. cte.",
         "номер счёта", "номер счета", "номер сче\u{0308}та", "НОМЕР СЧЁТА", "номера счетов", "номером счёта",
+        "номеру счёта", "номере счёта", "номеров счетов", "номерам счетов", "номерами счетов", "номерах счетов",
         "банковский счёт", "банковскии\u{0306} счет", "банковского счёта", "банковскому счёту",
         "банковским счётом", "банковском счёте", "банковские счета", "банковских счетов",
         "банковским счетам", "банковскими счетами", "банковских счетах",
@@ -142,6 +155,14 @@ struct BankAccountSpanishRussianTests {
         "расчётными счетами", "расчётных счетах", "номер расчётного счёта", "номера расчётных счетов",
         "р/с", "Р/С", "р/сч", "р/сч.",
     ]
+
+    @Test func windowIsFortyCharacters() {
+        // The words have 15 letters, so 25 more characters fit.
+        #expect(scan("cuenta bancaria" + String(repeating: " ", count: 25) + "254489023") == ["bankAccount 254489023"])
+        #expect(scan("cuenta bancaria" + String(repeating: " ", count: 26) + "254489023").isEmpty)
+        #expect(scan("254489023" + String(repeating: " ", count: 25) + "cuenta bancaria") == ["bankAccount 254489023"])
+        #expect(scan("254489023" + String(repeating: " ", count: 26) + "cuenta bancaria").isEmpty)
+    }
 
     @Test(arguments: words)
     func everyWord(word: String) {
@@ -179,6 +200,8 @@ struct BankAccountSpanishRussianTests {
         "номер счета фактуры 48213907",
         "скорость 100 р/сутки, заказ 48213907",
         "The CTA. Order 48213907 is late.",
+        "The CTA. Now 48213907 is late.",
+        "cuenta de ahorros: $1500000",
     ])
     func notFound(text: String) {
         #expect(scan(text).isEmpty, "false alarm in: \(text)")
@@ -203,7 +226,7 @@ struct BankAccountSpanishRussianTests {
         "БИК", "ИНН", "КПП", "ОГРН", "тел.", "телефон", "NIT", "RUC", "CUIT", "tel.", "teléfono",
     ])
     func numberAfterAnotherLabel(label: String) {
-        for form in ["\(label) 482139071", "\(label): 482139071", "\(label) № 482139071", "\(label) N° 482139071"] {
+        for form in ["\(label) — 482139071", "\(label) – 482139071", "\(label) 482139071", "\(label): 482139071", "\(label) № 482139071", "\(label) N° 482139071"] {
             #expect(scan("р/с, cuenta bancaria, \(form)").isEmpty, "\(form)")
         }
         // Only directly after it.
@@ -229,6 +252,15 @@ struct BankAccountSpanishRussianTests {
         ("паспорт 335805741, номер счёта 254489023", ["passport 335805741", "bankAccount 254489023"]),
         ("номер счёта 254489023, паспорт 335805741", ["bankAccount 254489023", "passport 335805741"]),
         ("My passport 335805741, cuenta bancaria 254489023", ["passport 335805741", "bankAccount 254489023"]),
+        // With the English word, the number is a bank account only if the bank
+        // word is directly before it.
+        ("My passport (for the cuenta bancaria) is 335805741", ["passport 335805741"]),
+        ("My passport for the cuenta bancaria, 335805741", ["passport 335805741"]),
+        ("My passport is 335805741 (cuenta bancaria)", ["passport 335805741"]),
+        ("My passport 335805741, cuenta bancaria: # 254489023", ["passport 335805741", "bankAccount 254489023"]),
+        ("My passport 335805741, р/с № 254489023", ["passport 335805741", "bankAccount 254489023"]),
+        ("My passport is lost. Mi cuenta bancaria es 254489023", ["bankAccount 254489023"]),
+        ("My passport is lost, my cuenta bancaria is 254489023", ["bankAccount 254489023"]),
         ("335805741 (паспорт), р/с 254489023", ["passport 335805741", "bankAccount 254489023"]),
         ("паспорт серия 4510 номер 123456, р/с \(account20)",
          ["passport 4510", "passport 123456", "bankAccount \(account20)"]),
@@ -310,7 +342,7 @@ struct BankAccountSpanishRussianTests {
     /// Words with a very long run of spaces after them.
     @Test func longRunsOfSpaces() {
         let spaces = String(repeating: " ", count: 200_000)
-        for word in ["паспорт", "номер", "cuenta de", "серия", "номер счёта", "cta.", "ИНН"] {
+        for word in ["паспорт", "номер", "cuenta de", "серия", "номер счёта", "cta.", "CTA.", "ИНН"] {
             #expect(time("р/с паспорт " + word + spaces + "254489023") < 2, "\(word)")
         }
     }

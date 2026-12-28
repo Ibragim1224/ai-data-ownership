@@ -4,8 +4,10 @@ import Foundation
 // for example "mi pasaporte es AAA000000" or "номер счёта 254489023".
 //
 // The English rules in BankAndIdentityDetectors.swift run first and are not
-// changed. The code here only adds numbers that they did not report. A number
-// that counts only because of a word in this file must also pass
+// changed. The code here adds numbers that they did not report. It changes the
+// kind of a number in one case: "passport" is near it, but a Spanish or Russian
+// bank word stands directly before it. Then it is a bank account.
+// A number that counts only because of a word in this file must also pass
 // `SpanishRussianRules` (no amounts, tax numbers, phone numbers or emails).
 
 // MARK: - Words
@@ -66,9 +68,10 @@ extension BankAccountDetector {
             "cuenta\(space)(?:bancaria|corriente|de\(space)(?:ahorros?|banco))\(end)",
             "cta\\.?\\s*+cte\(end)",
             // "CTA" in capitals is also "call to action" in English texts, so
-            // there the number must come right after it.
+            // there the number must come right after it. Only signs like ":",
+            // "#", "№", "N°", "No." or "NRO." may be in between.
             "(?-i:cta|Cta)\\.",
-            "(?-i:CTA)\\.(?=\\s*+[0-9])",
+            "(?-i:CTA)\\.(?=[\\s:#№]*+(?:n[°º]|no\\.|nro\\.)?[\\s:#№]*+[0-9])",
             // номер счёта, but not "номер счёта на оплату" (an invoice)
             "номер(?:ами|ам|ах|ов|ом|а|у|е)?\(space)\(account)(?!\(space)на\(space)оплату\(end))",
             "банковск(?:и\(adjectiveEnd)|о(?:го|му|м|\(y)))\(space)\(account)",
@@ -139,6 +142,12 @@ extension PassportDetector {
 // MARK: - Bank account numbers
 
 extension BankAccountDetector {
+    /// What may stand between a bank word and the number it labels directly:
+    /// "cuenta bancaria: 254489023", "mi cuenta bancaria es 254489023".
+    private static let onlyLabelSigns = try! NSRegularExpression(
+        pattern: #"^(?:[\s:#№]|(?:es|is)(?![\p{L}\p{N}]))*+$"#, options: [.caseInsensitive]
+    )
+
     /// The account numbers that count because of a Spanish or Russian word
     /// within `contextWindow` characters. The number is written as with the
     /// English words, or as one run of exactly 20 digits.
@@ -150,6 +159,9 @@ extension BankAccountDetector {
         var rules = SpanishRussianRules(text: text)
         let known = TextPositions(foundAlready, in: text)
         // Only made when a number gets that far.
+        lazy var englishPassports = TextPositions(
+            PassportDetector(contextWindow: contextWindow).englishPassports(in: text), in: text
+        )
         lazy var passports = TextPositions(PassportDetector(contextWindow: contextWindow).detect(in: text), in: text)
         lazy var passportWords = TextPositions(matchRanges(PassportDetector.anyWord, in: text))
 
@@ -162,6 +174,13 @@ extension BankAccountDetector {
                   !isAmountOrCount(range, in: nsText),
                   !isRoutingNumber(range, in: nsText),
                   rules.allow(range) else { return nil }
+            // "My passport (for the cuenta bancaria) is 335805741": the English
+            // rule found a passport number. It stays one, unless the bank word
+            // is the label of the number.
+            if englishPassports.overlaps(range) {
+                guard let gap = words.gap(before: range, window: contextWindow),
+                      !matchRanges(Self.onlyLabelSigns, in: nsText.substring(with: gap)).isEmpty else { return nil }
+            }
             // "паспорт 4510 123456, номер счёта …": the first number is a
             // passport number, although a bank word is near it too.
             if passports.overlaps(range), passportWords.isCloser(than: words, to: range, window: contextWindow) { return nil }
@@ -198,7 +217,7 @@ private struct SpanishRussianRules {
     private static let otherLabelBefore = try! NSRegularExpression(
         pattern: Piece.start
             + #"(?:бик|инн|кпп|огрн|тел(?:ефон)?|nit|ruc|cuit|tel(?:\u00E9fono|e\u0301?fono)?)"#
-            + #"(?:[\s.:№#*_-]|n(?:ro|o)?[.º°]++)*+(?:(?<![0-9])[0-9]{6,15}\s?/\s?)?$"#,
+            + #"(?:[\s.:№#*_\u2013\u2014-]|n(?:ro|o)?[.º°]++)*+(?:(?<![0-9])[0-9]{6,15}\s?/\s?)?$"#,
         options: [.caseInsensitive]
     )
 
@@ -261,6 +280,12 @@ private struct TextPositions {
     func isNear(_ range: NSRange, window: Int) -> Bool {
         let (before, after) = neighbors(of: range, window: window)
         return before != nil || after != nil
+    }
+
+    /// The text between the nearest position before the range and the range.
+    func gap(before range: NSRange, window: Int) -> NSRange? {
+        guard let before = neighbors(of: range, window: window).before else { return nil }
+        return NSRange(location: NSMaxRange(before), length: range.location - NSMaxRange(before))
     }
 
     /// True if the number belongs to one of these words and not to one of

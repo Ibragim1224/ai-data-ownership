@@ -362,11 +362,16 @@ public struct PassportDetector: Detector {
     private static let context = try! NSRegularExpression(pattern: #"\bpassports?\b"#, options: [.caseInsensitive])
 
     public func detect(in text: String) -> [DetectedMatch] {
+        let english = englishPassports(in: text)
+        return english + spanishAndRussianPassports(in: text, foundAlready: english)
+    }
+
+    /// The numbers that count because of the English word.
+    func englishPassports(in text: String) -> [DetectedMatch] {
         let nsText = text as NSString
-        let english: [DetectedMatch] = matchRanges(Self.pattern, in: text).compactMap { range in
+        return matchRanges(Self.pattern, in: text).compactMap { range in
             guard hasContextWord(Self.context, near: range, in: nsText, window: contextWindow) else { return nil }
             return Range(range, in: text).map { DetectedMatch(kind: .passport, range: $0) }
         }
-        return english + spanishAndRussianPassports(in: text, foundAlready: english)
     }
 }
