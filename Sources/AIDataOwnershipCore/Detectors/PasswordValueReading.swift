@@ -35,7 +35,7 @@ extension PasswordDetector {
         if opensNextValue(close, after: start, in: text) {
             return RawValue(range: start..<endOfUnclosedValue(from: start, to: close, in: text), isQuoted: true)
         }
-        return RawValue(range: start..<endWithGluedText(from: start, close: close, in: scalars), isQuoted: true)
+        return RawValue(range: start..<endWithGluedText(from: start, close: close, in: text), isQuoted: true)
     }
 
     /// Everything up to the next space.
@@ -99,25 +99,38 @@ extension PasswordDetector {
         return end
     }
 
-    /// Text glued to the closing quote is a part of the password when it has a
-    /// digit (`"Ab1!"xyz789`), or when the quoted part is too short to be one.
-    /// Text with another quote or "=" is the next value (`"River#22"id="x"`).
+    /// A password word at the start of glued text: `"abc"passcode: …`.
+    private static let passwordWordAtStart = try! NSRegularExpression(
+        pattern: #"^(?:[a-z0-9]{1,20}[_\-]){0,4}"# + words + #"\b"#, options: [.caseInsensitive]
+    )
+
+    /// Text glued to the closing quote is a part of the password only when the
+    /// quoted part is too short to be one (`"Ab1!"xyz789`). It is not when:
+    /// - it has another quote or "=" (the next value: `"Ab1!"id="x"`),
+    /// - it starts with a password word (`"abc"passcode: Str0ng99`),
+    /// - the "quote" is an apostrophe inside a word (`'doesn't work'`).
     private static func endWithGluedText(
-        from start: String.Index, close: String.Index, in scalars: String.UnicodeScalarView
+        from start: String.Index, close: String.Index, in text: String
     ) -> String.Index {
+        let scalars = text.unicodeScalars
         let afterQuote = scalars.index(after: close)
-        guard afterQuote < scalars.endIndex, isWordCharacter(scalars[afterQuote]) else { return afterQuote }
+        guard scalars.distance(from: start, to: close) - 1 < minimumLength,
+              afterQuote < scalars.endIndex, isWordCharacter(scalars[afterQuote]) else { return afterQuote }
         var end = afterQuote
         var length = 0
-        var hasDigit = false
+        var onlyLetters = true
         while end < scalars.endIndex, !scalars[end].properties.isWhitespace {
             guard length < maxQuotedLength, !"\"'=<>".unicodeScalars.contains(scalars[end]) else { return afterQuote }
-            if scalars[end].properties.numericType != nil { hasDigit = true }
+            if scalars[end].properties.numericType != nil { onlyLetters = false }
             end = scalars.index(after: end)
             length += 1
         }
-        let quotedLength = scalars.distance(from: start, to: close) - 1
-        return hasDigit || quotedLength < minimumLength ? end : afterQuote
+        let isApostrophe = scalars[close] == "'" && onlyLetters
+            && scalars[scalars.index(before: close)].properties.isAlphabetic
+        // The longest name before a password word is about 100 characters.
+        let head = Substring(scalars[afterQuote..<end].prefix(150))
+        if isApostrophe || firstMatch(of: passwordWordAtStart, in: head) != nil { return afterQuote }
+        return end
     }
 
     private static func isWordCharacter(_ scalar: Unicode.Scalar) -> Bool {
@@ -140,12 +153,16 @@ extension PasswordDetector {
     /// `Passcode:`, `DB_PASSWORD=…`, `{"password": …`, `--password=…`.
     ///
     /// A name before the word must be all capitals, or all small letters and a
-    /// long password word, so `Blue_pass:Fake99` stays one password. `::`,
-    /// `==` and `://` are not separators.
+    /// long password word, so `Blue_pass:Fake99` stays one password. The short
+    /// words alone (`Pass:word2024`) are a key only after "--", or with a space
+    /// or a quote next to the separator (`pass: …`, `"pass":…`). `::`, `==`
+    /// and `://` are not separators.
     private static let keyAtStart = try! NSRegularExpression(
         pattern: #"^(?:[{\[(]{0,2}["'`]|[$(]|--?)?"#
-            + #"(?:(?-i:(?:[A-Z0-9]{1,20}[_\-]){0,4})"# + words
-            + #"|(?-i:(?:[a-z0-9]{1,20}[_\-]){1,4})(?:passcode|passwords?|passwd))"#
+            + #"(?:(?-i:(?:[A-Z0-9]{1,20}[_\-]){1,4})"# + words
+            + #"|(?-i:(?:[a-z0-9]{1,20}[_\-]){0,4})(?:passcode|passwords?|passwd)"#
+            + #"|(?<=--)(?:pwd|pass|pw)"#
+            + #"|(?:pwd|pass|pw)(?=["'` \t]|[:=][ \t"'`]))"#
             + #"\b["'`]?[ \t]*[:=](?![:=]|//)[ \t]*["'`(]*"#,
         options: [.caseInsensitive]
     )

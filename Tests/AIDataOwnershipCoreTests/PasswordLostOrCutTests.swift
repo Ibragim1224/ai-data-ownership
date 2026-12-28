@@ -58,6 +58,25 @@ struct PasswordLostOrCutTests {
         (#"password DB_PASSWORD="my fake phrase1""#, "my fake phrase1"),
         (#"config password {"password":"River#22"}"#, "River#22"),
         (#""password":"River#22" is my password"#, "River#22"),
+        ("login password MY_DB_PASSWORD=River#22", "River#22"),          // two names before the word
+        ("login password MY-DB-PASSWORD=River#22", "River#22"),
+        ("login password my-db-password=River#22", "River#22"),
+        ("login password $PASSWORD=River#22", "River#22"),
+        ("login password (password=River#22)", "River#22"),
+        // The short words alone need a space, a quote or "--".
+        ("password: pass: River#22", "River#22"),
+        ("password: pass = River#22", "River#22"),
+        ("mysql password --pass=River#22", "River#22"),
+        (#"config password {"pass":"River#22"}"#, "River#22"),
+        (#"password: pw="River#22""#, "River#22"),
+        ("password: Pass:word2024", "Pass:word2024"),
+        ("password: Pass=2024!abc", "Pass=2024!abc"),
+        ("password: Pw:Secret99", "Pw:Secret99"),
+        ("password: Pwd:Secret99", "Pwd:Secret99"),
+        ("my password is Pass:Fake99x", "Pass:Fake99x"),
+        ("password: $Pass=w0rd99", "$Pass=w0rd99"),
+        ("password: (Pass=w0rd99)", "Pass=w0rd99"),
+        ("password: `Pass:word2024`", "Pass:word2024"),
         // Not a key name, or nothing to report after it: the value stays whole.
         ("password: Blue_pass:Fake99", "Blue_pass:Fake99"),
         ("password: sunny_pass:word99", "sunny_pass:word99"),
@@ -77,8 +96,42 @@ struct PasswordLostOrCutTests {
         #expect(found(in: text) == ["River#22"])
     }
 
+    /// Before a quote or a "(" the mark is a separator too, even after a space.
     @Test(arguments: [
-        (#"password: "FakePass1"xyz789"#, #"FakePass1"xyz789"#),
+        (#"my password is :"River#22""#, "River#22"),
+        (#"my password is -"River#22""#, "River#22"),
+        (#"my password is :"my fake phrase1""#, "my fake phrase1"),
+        (#"my password is -"my fake phrase1""#, "my fake phrase1"),
+        ("my password is :'my fake phrase1'", "my fake phrase1"),
+        ("my password is :(River#22)", "River#22"),
+        ("my password is -(River#22)", "River#22"),
+        ("my password is :`River#22`", "River#22"),
+        ("my password is -`River#22`", "River#22"),
+    ])
+    func markBeforeAQuoteIsASeparator(text: String, expected: String) {
+        #expect(found(in: text) == [expected])
+    }
+
+    @Test(arguments: [
+        // 6 characters in the quotes are a whole password, 5 are not.
+        (#"password: "abcde"fghij"#, #"abcde"fghij"#),
+        (#"password: "abcdef"ghij"#, "abcdef"),
+        (#"password: "FakePass1"xyz789"#, "FakePass1"),
+        (#"password: "River#22"2FA is on"#, "River#22"),
+        (#"password: 'Ab1!'xyz"#, "Ab1!'xyz"),
+        (#"password: 'abc'def99"#, "abc'def99"),
+        // Glued text that starts with a password word is the next value.
+        ("password='no'password: River#22", "River#22"),
+        (#"password: "abc"passcode: Str0ng99"#, "Str0ng99"),
+        (#"password: "abc"DB_PASSWORD: Str0ng99"#, "Str0ng99"),
+        (#"password: "abc"password River#22"#, "River#22"),
+        (#"password: "Ab1!"pass99"#, #"Ab1!"pass99"#),                          // not the word alone
+    ])
+    func gluedText(text: String, expected: String) {
+        #expect(found(in: text) == [expected])
+    }
+
+    @Test(arguments: [
         (#"password: "River#22"and more"#, "River#22"),                          // a missing space
         (#"<input password="River#22"id="x1">"#, "River#22"),                    // the next attribute
         (#"{"password": "FakePass1, "user": "amy"}"#, "FakePass1"),
@@ -93,6 +146,10 @@ struct PasswordLostOrCutTests {
         (#"password: "Ab1!"xyzabc"#, #"Ab1!"xyzabc"#),
         // The last word looks like a name, but the "," shows that the quote closes.
         (#"{"password": "my fake1 pin:", "user": 1}"#, "my fake1 pin"),
+        (#"{"password": "my fake1 pin:"}"#, "my fake1 pin"),
+        // The value ends at the first name after a comma, or at the next quote.
+        (#"password: "FakePass1, id: 5, user: "amy""#, "FakePass1"),
+        (#"password: "FakePass1 "hello" there"#, "FakePass1"),
         // Doubled quotes, as in a CSV file.
         (#"password: ""River#22"""#, "River#22"),
     ])
@@ -105,7 +162,20 @@ struct PasswordLostOrCutTests {
         let words = String(repeating: "word ", count: 60)
         #expect(found(in: "password: \"River#22 \(words)\"") == ["River#22"])
         let glued = String(repeating: "a1", count: 150)
-        #expect(found(in: "password: \"River#22\"\(glued)") == ["River#22"])
+        #expect(found(in: "password: \"Ab1!\"\(glued)").isEmpty)
+    }
+
+    /// The limit for quoted text, exactly: 200 characters are read, 201 are not
+    /// (then the value ends at the first space, like one without quotes).
+    @Test func quotedValueOf200And201Characters() {
+        let longest = "River#22 " + String(repeating: "a", count: 191)
+        #expect(longest.count == 200)
+        #expect(found(in: "password: \"\(longest)\"") == [longest])
+        #expect(found(in: "password: \"\(longest)a\"") == ["River#22"])
+    }
+
+    @Test func twoPasswordsInOneLine() {
+        #expect(found(in: "password pass=word1 and password: Other#33") == ["pass=word1", "Other#33"])
     }
 
     @Test func passwordAfterAnUnclosedQuoteIsFoundToo() {
@@ -140,6 +210,18 @@ struct PasswordLostOrCutTests {
         "my password is :password",
         "my password is :<password>",
         "my password is -String",
+        // An apostrophe is not a closing quote with text glued to it.
+        "password: 'doesn't work'",
+        "password: 'I can't say'",
+        "password: '5 o'clock'",
+        "pw=', it's ok",
+        // Glued text with < > ' " or = is not a part of the short quoted value.
+        #"password: "Ab1!"xyz<br>"#,
+        #"password: "Ab1!"xyz</"#,
+        #"password: "Ab1!"xyz>abc"#,
+        #"password: "Ab1!"xyz'abc"#,
+        #"password: "Ab1!"xyz"abc"#,
+        #"password: "Ab1!"id=x1234"#,
         // Empty quotes before the next value.
         #"password: "", user: "amy1""#,
     ])

@@ -150,7 +150,8 @@ public struct PasswordDetector: Detector {
     // `(?<![A-Za-z])` instead of `\b`: `\b` fails after "_" (DB_PASSWORD).
     // `[ \t]*` instead of `\s*`: never jump to the next line for the value.
     // After "is", a ":" or "-" is a separator only if it touches "is" or has a
-    // space after it. In "my password is -Fake99x" it belongs to the value.
+    // space, a quote or a "(" after it (is :"River#22"). In "my password is
+    // -Fake99x" it belongs to the value.
     // `(?<=[ \t])` is the "only spaces" separator: it needs at least one space.
     // The next word must not be a password word itself: in "password password:
     // x" or "Password Passcode: x" the second word is the one before the value.
@@ -160,7 +161,7 @@ public struct PasswordDetector: Detector {
     // break could be split N*N/2 ways before failing, which is quadratic.
     private static let keyPattern = try! NSRegularExpression(
         pattern: #"(?<![A-Za-z])"# + words + #"\b["']?[ \t]*+"#
-            + #"(:|=|\bis\b(?:[ \t]*+->|[:\-]|[ \t]++[:\-](?=[ \t]))?|->|-(?=[ \t])"#
+            + #"(:|=|\bis\b(?:[ \t]*+->|[:\-]|[ \t]++[:\-](?=[ \t"'`(]))?|->|-(?=[ \t])"#
             + #"|(?<=[ \t])(?!"# + words + #"\b["']?[:=]?(?:\s|$)))[ \t]*+(?=\S)"#,
         options: [.caseInsensitive]
     )
