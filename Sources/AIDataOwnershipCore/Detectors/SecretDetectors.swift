@@ -102,7 +102,8 @@ public struct PrivateKeyDetector: Detector {
 ///    (`"password": …`, a JSON or YAML key) and may follow `_` or a digit
 ///    (`DB_PASSWORD=`) but not a letter (so "compass: north" is ignored).
 ///    A value in quotes may contain spaces and ends at the closing quote on
-///    the same line; otherwise the value ends at the first space.
+///    the same line (see PasswordValueReading.swift for `\"` and missing
+///    quotes); otherwise the value ends at the first space.
 /// 2. Word + space + value: `password River#22`, `pw River#22`.
 /// 3. Value first: `River#22 is my password`, `I use River#22 as my password`.
 ///    "password" must end the phrase ("... as my password manager" is ignored).
@@ -110,6 +111,9 @@ public struct PrivateKeyDetector: Detector {
 ///    must be a single token.
 /// 5. Spanish and Russian password words, and "es" or "это" after an English
 ///    one. They have their own rules, see PasswordSpanishRussian.swift.
+///
+/// When the value is itself a name with a value (`password DB_PASSWORD=River#22`,
+/// `password=River#22 is my password`), only the inner value is reported.
 ///
 /// Rules for the value:
 /// - At least 6 characters (after removing quotes and ending punctuation).
@@ -141,19 +145,23 @@ public struct PasswordDetector: Detector {
     /// The password words. Longer words come first so "pwd" is not read as "pw".
     static let words = "(passcode|passwords?|passwd|pwd|pass|pw)"
 
-    // Forms 1 and 2. Group 1 = word, group 2 = separator ("" = only spaces), group 3 = value.
+    // Forms 1 and 2, up to the start of the value. Group 1 = word, group 2 =
+    // separator ("" = only spaces). `rawValue` then reads the value.
     // `(?<![A-Za-z])` instead of `\b`: `\b` fails after "_" (DB_PASSWORD).
     // `[ \t]*` instead of `\s*`: never jump to the next line for the value.
+    // After "is", a ":" or "-" is a separator only if it touches "is" or has a
+    // space after it. In "my password is -Fake99x" it belongs to the value.
     // `(?<=[ \t])` is the "only spaces" separator: it needs at least one space.
+    // The next word must not be a password word itself: in "password password:
+    // x" or "Password Passcode: x" the second word is the one before the value.
+    // ("password pass=x" is not skipped here, see `withoutKeyNames`.)
     // `[ \t]*+` is possessive (never gives spaces back). With a plain `[ \t]*`
     // on both sides of the empty separator, "password" + N spaces + a line
     // break could be split N*N/2 ways before failing, which is quadratic.
-    // Quoted values are limited to 200 characters so a missing closing quote
-    // can't make each password word read to the end of a very long line.
     private static let keyPattern = try! NSRegularExpression(
         pattern: #"(?<![A-Za-z])"# + words + #"\b["']?[ \t]*+"#
-            + #"(:|=|\bis\b(?:[ \t]*[:\-])?|->|-(?=[ \t])|(?<=[ \t]))[ \t]*+"#
-            + #"("[^"\r\n]{1,200}"|'[^'\r\n]{1,200}'|\S+)"#,
+            + #"(:|=|\bis\b(?:[ \t]*+->|[:\-]|[ \t]++[:\-](?=[ \t]))?|->|-(?=[ \t])"#
+            + #"|(?<=[ \t])(?!"# + words + #"\b["']?[:=]?(?:\s|$)))[ \t]*+(?=\S)"#,
         options: [.caseInsensitive]
     )
 
@@ -167,10 +175,15 @@ public struct PasswordDetector: Detector {
     )
 
     // Form 4. Group 2 = value: the whole next line, one token without spaces.
+    // It is only looked at (`(?=…)`), so it can be the word of the next match:
+    // "Password:", "Passcode:" and the value on three lines.
     private static let nextLinePattern = try! NSRegularExpression(
-        pattern: #"(?<![A-Za-z])"# + words + #"\b["']?[ \t]*:[ \t]*\r?\n[ \t]*(\S{6,200})[ \t]*(?![^\r\n])"#,
+        pattern: #"(?<![A-Za-z])"# + words + #"\b["']?[ \t]*:[ \t]*\r?\n[ \t]*(?=(\S{6,200})[ \t]*(?![^\r\n]))"#,
         options: [.caseInsensitive]
     )
+
+    /// Shorter values are never reported.
+    static let minimumLength = 6
 
     /// Characters stripped from the start/end of a value: quotes and
     /// sentence punctuation. "!" and "?" are kept because passwords often end
@@ -180,18 +193,38 @@ public struct PasswordDetector: Detector {
 
     public func detect(in text: String) -> [DetectedMatch] {
         let nsText = text as NSString
-        var found: [Range<String.Index>] = []
+        var found: [RawValue] = []
 
-        // Forms 1 and 2.
-        for result in ranges(of: Self.keyPattern, in: text, group: 3) {
+        // Forms 1 and 2. A password word inside a value that was already read
+        // is not a new start, unless the value begins with it: "DB_PASSWORD=x"
+        // is the name of a value. At most three names are followed in one
+        // piece of text, so "pw:pw:pw:…" is not read again and again.
+        var readUntil = text.startIndex
+        var farthestEnd = text.startIndex
+        var namesInside = 0
+        for result in ranges(of: Self.keyPattern, in: text) {
+            guard result.range.lowerBound >= readUntil else { continue }
+            let raw = Self.rawValue(at: result.range.upperBound, in: text)
+            namesInside = raw.range.lowerBound < farthestEnd ? namesInside + 1 : 0
+            farthestEnd = max(farthestEnd, raw.range.upperBound)
+            if namesInside >= 3 || Self.valueStart(afterKeyAt: raw.range.lowerBound, in: text) == nil {
+                readUntil = raw.range.upperBound
+            }
+
             let word = nsText.substring(with: result.match.range(at: 1)).lowercased()
             let separator = nsText.substring(with: result.match.range(at: 2)).lowercased()
             let shortWord = word == "pwd" || word == "pass" || word == "pw"
             let onlySpaces = separator.isEmpty
             if onlySpaces && (word == "pwd" || word == "pass") { continue }
 
-            guard let range = Self.trimmed(result.range, in: text) else { continue }
-            let value = text[range]
+            guard let range = Self.trimmed(raw.range, in: text) else { continue }
+            var value = text[range]
+            // The mark in "is -Fake99x" is reported, but the rules below look
+            // at the text after it ("is -Expired", "is :sunshine").
+            if separator == "is" {
+                value = value.drop { $0 == "-" || $0 == ":" }
+                if Self.isPlaceholder(value) || Self.isCodeTypeWord(value) { continue }
+            }
             // After "is" (or a dash) we use a stricter rule on purpose: people
             // write "my password is sunshine" but also "the password is
             // incorrect" or "the password is required". We cannot tell those
@@ -207,7 +240,7 @@ public struct PasswordDetector: Detector {
             // Code that reads or passes a password (`password = input(...)`,
             // `password = os.environ["X"]`, `password: Optional[str]`). Only
             // for values without quotes: `password = "River#22"` is real.
-            let quoted = text[result.range].first.map { $0 == "\"" || $0 == "'" } ?? false
+            let quoted = text[raw.range].first.map { $0 == "\"" || $0 == "'" } ?? false
             if !quoted, Self.looksLikeCode(value) { continue }
             // "the password is Expired", "the password is SHA256 hashed".
             // The next word only counts when the value is letters only
@@ -215,10 +248,10 @@ public struct PasswordDetector: Detector {
             // symbol is reported even before a state word ("River#22 too").
             if separator.hasPrefix("is"),
                Self.isStateWord(value)
-                || (value.allSatisfy(\.isLetter) && Self.isStateWord(Self.nextWord(after: result.match.range, in: nsText))) {
+                || (value.allSatisfy(\.isLetter) && Self.isStateWord(Self.nextWord(after: NSRange(raw.range, in: text), in: nsText))) {
                 continue
             }
-            found.append(range)
+            found.append(RawValue(range: range, isQuoted: raw.isQuoted))
         }
 
         // Forms 3 and 4: the value needs a digit or a symbol.
@@ -227,14 +260,14 @@ public struct PasswordDetector: Detector {
                 guard let range = Self.trimmed(result.range, in: text) else { continue }
                 let value = text[range]
                 if !Self.hasDigitOrSymbol(value) || value.contains("://") { continue }
-                found.append(range)
+                found.append(RawValue(range: range, isQuoted: false))
             }
         }
 
         // Spanish and Russian words (PasswordSpanishRussian.swift). They only
         // add values: in "contraseña: DB_PASSWORD=River#22" the English form
         // already found the exact value, so it stays as it is.
-        let known = Self.withoutOverlaps(found)
+        let known = Self.withoutOverlaps(Self.withoutKeyNames(found, in: text))
         let added = Self.withoutKnown(Self.spanishAndRussianValues(in: text), known: known)
 
         return Self.withoutOverlaps(known + added).map { DetectedMatch(kind: .password, range: $0) }
@@ -269,7 +302,7 @@ public struct PasswordDetector: Detector {
             upper = last
         }
         let value = text[lower..<upper]
-        guard value.count >= 6, !isPlaceholder(value), !isCodeTypeWord(value) else { return nil }
+        guard value.count >= minimumLength, !isPlaceholder(value), !isCodeTypeWord(value) else { return nil }
         return lower..<upper
     }
 
