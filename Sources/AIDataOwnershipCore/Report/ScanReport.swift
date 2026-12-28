@@ -191,6 +191,8 @@ extension ScanReport {
     ///     Titles are **always** masked: `Masker.titleBaselineDetectors`
     ///     (every default detector; SSNs without a context word) run on top of
     ///     this list, so an empty list can't turn masking off.
+    ///     Values from `findings` are masked in every title too. For that,
+    ///     the messages that have a finding must still hold their text.
     public init(
         conversations: [Conversation],
         findings: [Finding],
@@ -220,11 +222,14 @@ extension ScanReport {
 
         // Look up each finding's chat title and message date.
         // Titles are masked once here, so no full value ever reaches the report.
+        // A title can hold a found value without a context word ("River#22 login").
+        let foundValues = KnownValueDetector(
+            Self.values(of: findings, in: conversations), allowsJoinedDigits: true)
         var titles: [String: String] = [:]
         var dates: [String: [String: Date]] = [:]   // conversation id -> message id -> date
         var earlierDates: [String: [String: Date]] = [:]   // the same for earlier versions
         for conversation in conversations {
-            titles[conversation.id] = Masker.maskTitle(conversation.title, detectors: titleDetectors)
+            titles[conversation.id] = Masker.maskTitle(conversation.title, detectors: titleDetectors + [foundValues])
             for message in conversation.messages {
                 if let date = message.createdAt { dates[conversation.id, default: [:]][message.id] = date }
             }
@@ -316,6 +321,44 @@ extension ScanReport {
             }
         }
         return (photoIDs.count + photosWithoutID, fileIDs.subtracting(photoIDs).count + filesWithoutID)
+    }
+
+    /// The full values of the findings, read from the messages again (a
+    /// `Finding` holds only the position). Used to mask titles, then dropped.
+    private static func values(of findings: [Finding], in conversations: [Conversation]) -> [KnownValue] {
+        struct Place: Hashable {
+            let conversationId: String
+            let messageId: String
+            let isEarlier: Bool
+        }
+        func place(of finding: Finding) -> Place {
+            Place(conversationId: finding.conversationId, messageId: finding.messageId, isEarlier: finding.fromEarlierVersion)
+        }
+
+        let places = Set(findings.map(place))
+        var texts: [Place: [String]] = [:]
+        for conversation in conversations {
+            for (messages, isEarlier) in [(conversation.messages, false), (conversation.earlierMessages, true)] {
+                for message in messages {
+                    let key = Place(conversationId: conversation.id, messageId: message.id, isEarlier: isEarlier)
+                    if places.contains(key) { texts[key, default: []].append(message.text) }
+                }
+            }
+        }
+        return findings.compactMap { finding in
+            // In a damaged export two messages can have the same id, and the
+            // caller may have removed the text. So the position is used only
+            // where it fits, and the value must have the right fingerprint.
+            // A position from one text is only safe in another if both are UTF-8.
+            let possible = texts[place(of: finding)] ?? []
+            guard possible.count == 1 || possible.allSatisfy(\.isContiguousUTF8) else { return nil }
+            for text in possible where finding.range.upperBound <= text.endIndex {
+                if ValueFingerprint(String(text[finding.range]), kind: finding.kind) == finding.valueFingerprint {
+                    return KnownValue(kind: finding.kind, range: finding.range, in: text)
+                }
+            }
+            return nil
+        }
     }
 
     /// What makes two findings "the same value".
