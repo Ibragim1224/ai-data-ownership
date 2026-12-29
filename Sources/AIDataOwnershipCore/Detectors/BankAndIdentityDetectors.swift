@@ -186,6 +186,7 @@ public struct IBANDetector: Detector {
 
 /// Finds US bank routing numbers (ABA / RTN): 9 digits that pass the ABA
 /// checksum, only when "routing", "ABA", or "RTN" is within 40 characters.
+/// A number right after the word "passport" is left to `PassportDetector`.
 ///
 /// Reported as `.bankAccount` (bank details). There is no separate
 /// "routing number" kind yet, and adding one would need app UI changes.
@@ -203,7 +204,8 @@ public struct RoutingNumberDetector: Detector {
         let nsText = text as NSString
         return matchRanges(Self.pattern, in: text).compactMap { range in
             guard Self.passesABAChecksum(nsText.substring(with: range)),
-                  hasContextWord(Self.context, near: range, in: nsText, window: contextWindow) else { return nil }
+                  hasContextWord(Self.context, near: range, in: nsText, window: contextWindow),
+                  !PassportDetector.isLabeled(range, in: nsText) else { return nil }
             return Range(range, in: text).map { DetectedMatch(kind: .bankAccount, range: $0) }
         }
     }
@@ -267,17 +269,20 @@ public struct BankAccountDetector: Detector {
         options: [.caseInsensitive]
     )
 
-    // A unit straight after the number: it is a count or an amount.
+    // A unit straight after the number, on the same line: it is a count or an
+    // amount. ("account number 254489023", next line "Files below" is not.)
     private static let unitAfter = try! NSRegularExpression(
-        pattern: #"^\s?(rows|files|items|times|dollars|usd|bucks|points|miles)\b"#,
+        pattern: #"^[^\S\r\n]?(rows|files|items|times|dollars|usd|bucks|points|miles)\b"#,
         options: [.caseInsensitive]
     )
 
-    // The same after closing quotes or bold marks: "savings: **250000** dollars".
-    private static let unitAfterMarks = try! NSRegularExpression(
-        pattern: #"^[*_`"'”’»]{1,3}\s?(?:rows|files|items|times|dollars|usd|bucks|points|miles)\b"#,
+    // For a number that is itself in quotes or bold: cents, or a unit after
+    // the closing marks ("savings: **250000.00**", "savings: **250000** dollars").
+    private static let amountInMarks = try! NSRegularExpression(
+        pattern: #"^(?:[.,][0-9]{2}(?![0-9])|[*_`"'”’»]{1,3}[^\S\r\n]?[*_`"'“‘«]{0,3}(?:rows|files|items|times|dollars|usd|eur|euros?|bucks|points|miles)\b)"#,
         options: [.caseInsensitive]
     )
+    private static let marks = CharacterSet(charactersIn: "*_`\"'“”‘’«»")
 
     // A currency sign straight before the number: it is an amount.
     private static let currencyBefore = try! NSRegularExpression(pattern: #"[$€£¥₹]\s?$"#)
@@ -333,11 +338,14 @@ public struct BankAccountDetector: Detector {
 
     /// True if "checking" or "savings" comes right before the number, with
     /// only the allowed words in between (see `weakContextBefore`), and the
-    /// number is not an amount in quotes or bold.
+    /// number is not an amount in quotes or bold. Marks around the whole text
+    /// ("**Savings: 254489023** Files attached") say nothing about the number.
     private func hasWeakWordRightBefore(_ range: NSRange, in text: NSString) -> Bool {
-        let after = text.substring(with: NSRange(location: NSMaxRange(range), length: min(12, text.length - NSMaxRange(range))))
-        if Self.unitAfterMarks.firstMatch(in: after, range: NSRange(location: 0, length: (after as NSString).length)) != nil {
-            return false
+        if range.location > 0, let mark = Unicode.Scalar(text.character(at: range.location - 1)), Self.marks.contains(mark) {
+            let after = text.substring(with: NSRange(location: NSMaxRange(range), length: min(20, text.length - NSMaxRange(range))))
+            if Self.amountInMarks.firstMatch(in: after, range: NSRange(location: 0, length: (after as NSString).length)) != nil {
+                return false
+            }
         }
         let start = max(0, range.location - contextWindow)
         let piece = text.substring(with: NSRange(location: start, length: range.location - start))

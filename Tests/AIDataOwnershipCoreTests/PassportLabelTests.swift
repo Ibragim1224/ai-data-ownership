@@ -29,6 +29,21 @@ struct PassportLabelTests {
         #expect(scan(label) == ["passport \(Self.passport)"])
     }
 
+    /// 123456780 passes the checksum of routing numbers.
+    @Test func keepsItsNameNextToARoutingNumber() {
+        for word in ["routing", "ABA", "RTN"] {
+            #expect(scan("my passport number is 123456780\n\(word) 021000021") == ["passport 123456780", "bankAccount 021000021"])
+            #expect(scan("\(word) 021000021, passport 123456780") == ["bankAccount 021000021", "passport 123456780"])
+        }
+        #expect(scan("passport and routing 123456780") == ["bankAccount 123456780"])
+    }
+
+    // Titles are only masked, so there the SSN detector doesn't skip a labeled number.
+    @Test func titleModeOfTheSSNDetector() {
+        #expect(SSNDetector(requiresContextWord: false).detect(in: "passport 326786771").count == 1)
+        #expect(SSNDetector().detect(in: "passport 326786771, my SSN").isEmpty)
+    }
+
     @Test(arguments: [
         // "passport" is not directly before the number
         ("my passport and bank account: \(passport)", "bankAccount \(passport)"),

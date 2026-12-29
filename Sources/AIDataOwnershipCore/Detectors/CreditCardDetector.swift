@@ -42,9 +42,10 @@ public struct CreditCardDetector: Detector {
     )
 
     // Four lines of four digits (rule 2). "(?<![^\n])" is the start of a line.
-    // The line before and the line after may not hold only digits.
+    // The line before and the line after may not hold only digits. A lookbehind
+    // needs a limit, so a line that ends with 20 digits counts as one of them.
     private static let fourLinesPattern = try! NSRegularExpression(
-        pattern: #"(?<![^\n])(?<!(?<![^\n])[0-9]{1,19}\r?\n)[0-9]{4}(?:\r?\n[0-9]{4}){3}(?=\z|\r?\n(?![0-9]++(?:[\r\n]|\z)))"#
+        pattern: #"(?<![^\n])(?<!(?<![^\n])[0-9]{1,19}\r?\n)(?<![0-9]{20}\r?\n)[0-9]{4}(?:\r?\n[0-9]{4}){3}(?=\z|\r(?!\n)|\r?\n(?![0-9]++(?:[\r\n]|\z)))"#
     )
 
     // Computer codes: a UUID, or a whole word of 24 or more hex characters

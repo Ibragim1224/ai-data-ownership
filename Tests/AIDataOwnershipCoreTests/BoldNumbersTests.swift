@@ -21,7 +21,7 @@ struct BoldNumbersTests {
     @Test(arguments: [
         "my social **\(ssn)**", "my social: **\(ssn)**", "my social is *\(ssn)*", "my social __\(ssn)__",
         "my social `\(ssn)`", "my social is \"\(ssn)\"", "my social is '\(ssn)'", "my social: \u{201C}\(ssn)\u{201D}",
-        "my social: \u{00AB}\(ssn)\u{00BB}", "my social (\(ssn))", "my social [\(ssn)]",
+        "my social: \u{00AB}\(ssn)\u{00BB}", "my social \u{2018}\(ssn)\u{2019}", "my social (\(ssn))", "my social [\(ssn)]",
         "**Social:** \(ssn)", "My **social** is \(ssn)", "**Social number:** **\(ssn)**",
     ])
     func socialAndAMarkedNumber(text: String) {
@@ -39,8 +39,12 @@ struct BoldNumbersTests {
     @Test(arguments: [
         "savings account: **\(account)**", "savings: *\(account)*", "savings: __\(account)__", "checking: `\(account)`",
         "my savings account is \"\(account)\"", "my savings is '\(account)'", "savings: \u{201C}\(account)\u{201D}",
-        "savings: \u{00AB}\(account)\u{00BB}", "**Savings account:** \(account)", "**Savings** account **number** is **\(account)**",
+        "savings: \u{00AB}\(account)\u{00BB}", "savings: \u{2018}\(account)\u{2019}", "**Savings account:** \(account)", "**Savings** account **number** is **\(account)**",
         "**Checking:** \(account).",
+        // the next line is another sentence, and marks around the whole text don't make an amount
+        "**Savings: \(account)**\nFiles attached below.", "savings: **\(account)**\nItems below", "savings: **\(account)**\r\nTimes are hard",
+        "**Savings: \(account)** Files attached", "**checking \(account)** points to note", "savings: \(account)\nMiles is here",
+        "account number \(account)\nFiles attached", "**Savings: \(account).50**", "savings: **\(account)**.", "savings: **\(account)**, 50 files",
     ])
     func savingsAndAMarkedNumber(text: String) {
         #expect(accounts(text) == [Self.account])
@@ -49,6 +53,8 @@ struct BoldNumbersTests {
     @Test(arguments: [
         "savings: **250000** dollars", "savings: \"250000\" usd", "savings: **250000 dollars**", "**savings:** 250000 dollars",
         "savings: **$250000**", "savings: $**250000**", "savings: ***250000***dollars",
+        "savings: **250000.00** dollars", "savings: **250000,00**", "savings: **250000** **dollars**", "savings: **150000** EUR",
+        "savings: \"150000\" euros", "account number 1000000 rows", "savings: 250000\u{00A0}dollars", "savings: `250000`\tusd",
         "I saved **1500000** in my savings", "savings goal: **1500000**", "savings (1500000)",
     ])
     func amountsAreNotAnAccount(text: String) {

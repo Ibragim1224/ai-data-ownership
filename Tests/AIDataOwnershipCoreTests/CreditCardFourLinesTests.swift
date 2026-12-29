@@ -25,6 +25,10 @@ struct CreditCardFourLinesTests {
     @Test func windowsLineEnds() {
         let card = Self.card.replacingOccurrences(of: "\n", with: "\r\n")
         #expect(matches("card:\r\n\(card)\r\n12/27\r\n123\r\n") == [card])
+        #expect(matches("123\r\n\(card)").isEmpty)
+        #expect(matches("12345678901234567890\r\n\(card)").isEmpty)
+        #expect(matches("\(Self.card)\r") == [Self.card])          // a lone "\r" after the card
+        #expect(matches("\(Self.card)\rmy card") == [Self.card])
     }
 
     @Test func twoCardsWithDatesAndACardOnOneLine() {
@@ -36,6 +40,7 @@ struct CreditCardFourLinesTests {
     @Test(arguments: [
         "\(card)\n123", "\(card)\n1111", "\(card)\n1", "\(card)\n123\n12/27", "\(card)\r\n123\r\n",
         "123\n\(card)", "text\n1111\n\(card)\n12/27", "1234567890123456789\n\(card)",
+        "12345678901234567890\n\(card)", "\(String(repeating: "7", count: 60))\n\(card)",
         "\(card)12/27", "a\(card)\n12/27", "2201\n2202\n2203\n2204\n12/27",
         "4111\n1111\n1111\n1112\n12/27",          // the checksum fails
         "4110\n4111\n4112\n4113\n12/27",          // counts up by one
