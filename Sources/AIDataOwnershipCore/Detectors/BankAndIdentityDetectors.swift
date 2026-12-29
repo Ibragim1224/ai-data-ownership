@@ -262,10 +262,12 @@ public struct BankAccountDetector: Detector {
     // "checking"/"savings" directly before the number, with only the allowed
     // words, quotes or bold marks in between. Used on a short piece that ends
     // where the number starts, so "$" means "right before the number".
+    // "_" counts as a letter for "\b", so the bold marks of "__Savings:__"
+    // are named; "my_savings" is still no word of its own.
     // Possessive `*+` stops the regex from trying many ways to split a long
     // run of spaces.
     private static let weakContextBefore = try! NSRegularExpression(
-        pattern: #"\b(checking|savings)(?:[\s*_`"'“”‘’«»]*+(?:account|acct|acc|number|num|no\.?|is|#|:))*+[\s*_`"'“”‘’«»]*+$"#,
+        pattern: #"(?:\b|(?<![\p{L}\p{N}_])_{1,3})(checking|savings)(?:[\s*_`"'“”‘’«»]*+(?:account|acct|acc|number|num|no\.?|is|#|:))*+[\s*_`"'“”‘’«»]*+$"#,
         options: [.caseInsensitive]
     )
 
@@ -276,10 +278,11 @@ public struct BankAccountDetector: Detector {
         options: [.caseInsensitive]
     )
 
-    // For a number that is itself in quotes or bold: cents, or a unit after
-    // the closing marks ("savings: **250000.00**", "savings: **250000** dollars").
+    // For a number that is itself in quotes or bold: cents, a unit after the
+    // closing marks, or a currency sign that does not start another amount
+    // ("savings: **250000.00**", "**250000** dollars", "**250000** €").
     private static let amountInMarks = try! NSRegularExpression(
-        pattern: #"^(?:[.,][0-9]{2}(?![0-9])|[*_`"'”’»]{1,3}[^\S\r\n]?[*_`"'“‘«]{0,3}(?:rows|files|items|times|dollars|usd|eur|euros?|bucks|points|miles)\b)"#,
+        pattern: #"^(?:[.,][0-9]{2}(?![0-9])|[*_`"'”’»]{1,3}[^\S\r\n]?[*_`"'“‘«]{0,3}(?:rows|files|items|times|dollars|usd|eur|euros?|bucks|points|miles)\b|[*_`"'”’»]{0,3}[^\S\r\n]?[$€£¥₹](?![^\S\r\n]?[0-9]))"#,
         options: [.caseInsensitive]
     )
     private static let marks = CharacterSet(charactersIn: "*_`\"'“”‘’«»")
@@ -393,8 +396,12 @@ public struct PassportDetector: Detector {
         guard range.length == 9 else { return false }   // only saves time: the pattern needs 9 digits
         let start = max(0, range.location - 30)
         let end = min(text.length, NSMaxRange(range) + 1)
-        let piece = text.substring(with: NSRange(location: start, length: end - start))
-        return labelBefore.firstMatch(in: piece, range: NSRange(location: 0, length: (piece as NSString).length)) != nil
+        // One more character in front lets "\b" see it: a cut inside
+        // "ePassport" must not make "Passport" look like a word.
+        let before = min(1, start)
+        let piece = text.substring(with: NSRange(location: start - before, length: end - start + before))
+        return labelBefore.firstMatch(in: piece, options: .withTransparentBounds,
+                                      range: NSRange(location: before, length: (piece as NSString).length - before)) != nil
     }
 
     public func detect(in text: String) -> [DetectedMatch] {

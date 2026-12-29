@@ -95,10 +95,10 @@ public struct SSNDetector: Detector {
 
     // "social" directly before the number, with only "is", "number", "no",
     // "#", ":", spaces, bold marks, quotes or brackets in between
-    // ("my social: ", "social # ", "**Social:** ").
+    // ("my social: ", "social # ", "**Social:** ", "__Social:__ ").
     // Run only on the 20 characters before a number, so it is always cheap.
     private static let socialPattern = try! NSRegularExpression(
-        pattern: #"\bsocial(?:[\s:#*_`"'“”‘’«»(\[]|\bis\b|\bnumber\b|\bno\b\.?)*\z"#,
+        pattern: #"(?:\b|(?<![\p{L}\p{N}_])_{1,3})social(?:[\s:#*_`"'“”‘’«»(\[]|\bis\b|\bnumber\b|\bno\b\.?)*\z"#,
         options: [.caseInsensitive]
     )
 

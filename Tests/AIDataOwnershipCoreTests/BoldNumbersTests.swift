@@ -23,6 +23,7 @@ struct BoldNumbersTests {
         "my social `\(ssn)`", "my social is \"\(ssn)\"", "my social is '\(ssn)'", "my social: \u{201C}\(ssn)\u{201D}",
         "my social: \u{00AB}\(ssn)\u{00BB}", "my social \u{2018}\(ssn)\u{2019}", "my social (\(ssn))", "my social [\(ssn)]",
         "**Social:** \(ssn)", "My **social** is \(ssn)", "**Social number:** **\(ssn)**",
+        "__Social:__ \(ssn)", "My __social__ is \(ssn)", "_Social:_ \(ssn)", "___Social:___ __\(ssn)__",
     ])
     func socialAndAMarkedNumber(text: String) {
         #expect(ssns(text) == [Self.ssn])
@@ -31,6 +32,7 @@ struct BoldNumbersTests {
     @Test(arguments: [
         "social media **\(ssn)**", "**social media** \(ssn)", "social (media) \(ssn)", "social, call **\(ssn)**",
         "**social**" + String(repeating: " ", count: 13) + ssn,   // "social" is 21 characters before
+        "my_social: \(ssn)", "anti__social: \(ssn)", "2_social: \(ssn)", "____social: \(ssn)",   // "_" inside a name is no bold mark
     ])
     func otherWordsInBetweenStillStopIt(text: String) {
         #expect(ssns(text).isEmpty)
@@ -45,6 +47,9 @@ struct BoldNumbersTests {
         "**Savings: \(account)**\nFiles attached below.", "savings: **\(account)**\nItems below", "savings: **\(account)**\r\nTimes are hard",
         "**Savings: \(account)** Files attached", "**checking \(account)** points to note", "savings: \(account)\nMiles is here",
         "account number \(account)\nFiles attached", "**Savings: \(account).50**", "savings: **\(account)**.", "savings: **\(account)**, 50 files",
+        "__Savings:__ \(account)", "_Checking:_ \(account)", "___Savings account:___ __\(account)__",
+        // a currency sign that belongs to the next amount, or more than two digits after the comma
+        "savings: **\(account)** $50 fee", "savings: **\(account)** $ 50 fee", "savings: **\(account)**€20", "savings: **\(account),2026**",
     ])
     func savingsAndAMarkedNumber(text: String) {
         #expect(accounts(text) == [Self.account])
@@ -56,6 +61,8 @@ struct BoldNumbersTests {
         "savings: **250000.00** dollars", "savings: **250000,00**", "savings: **250000** **dollars**", "savings: **150000** EUR",
         "savings: \"150000\" euros", "account number 1000000 rows", "savings: 250000\u{00A0}dollars", "savings: `250000`\tusd",
         "I saved **1500000** in my savings", "savings goal: **1500000**", "savings (1500000)",
+        "savings: **150000** €", "savings: **150000€**", "savings: **150000**$", "savings: \"150000\" £.", "savings: **150000 €**", "savings: **150000** ₹\n5 people",
+        "my_savings: 1500000", "total__savings: 1500000", "____savings: 1500000",
     ])
     func amountsAreNotAnAccount(text: String) {
         #expect(accounts(text).isEmpty)

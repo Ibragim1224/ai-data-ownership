@@ -44,7 +44,9 @@ struct PassportLabelTests {
         #expect(SSNDetector().detect(in: "passport 326786771, my SSN").isEmpty)
     }
 
-    @Test(arguments: [
+    private static func spaces(_ count: Int) -> String { String(repeating: " ", count: count) }
+
+    static let otherNumbers: [(String, String)] = [
         // "passport" is not directly before the number
         ("my passport and bank account: \(passport)", "bankAccount \(passport)"),
         ("passport, account number \(passport)", "bankAccount \(passport)"),
@@ -54,8 +56,14 @@ struct PassportLabelTests {
         ("passport number \(passport)a account number", "bankAccount \(passport)"),
         ("passport 335-80-5741 SSN", "ssn 335-80-5741"),
         ("passport 1234567890 account number", "bankAccount 1234567890"),
-        ("passport" + String(repeating: " ", count: 23) + passport + " bank account", "bankAccount \(passport)"),
-    ])
+        ("passport\(spaces(23))\(passport) bank account", "bankAccount \(passport)"),
+        // "Passport" starts exactly 30 characters before the number, but it is only a part of a word
+        ("ePassport\(spaces(22))\(passport) bank account", "bankAccount \(passport)"),
+        ("ePassport number:\(spaces(14))\(passport) bank account", "bankAccount \(passport)"),
+        ("ePassport\(spaces(22))326786771 SSN", "ssn 326786771"),
+    ]
+
+    @Test(arguments: otherNumbers)
     func otherNumbersKeepTheirName(text: String, expected: String) {
         #expect(scan(text) == [expected])
     }
@@ -67,7 +75,7 @@ struct PassportLabelTests {
     }
 
     /// The detectors that skip a labeled number rely on this.
-    @Test(arguments: ["passport ", "PASSPORTS: ", "passport number is \"", "passport" + String(repeating: ":", count: 22)])
+    @Test(arguments: ["passport ", "PASSPORTS: ", "passport number is \"", "passport" + String(repeating: ":", count: 22), "my passport" + String(repeating: " ", count: 22)])
     func thePassportDetectorFindsEveryLabeledNumber(label: String) {
         for end in ["", " ", ".", "\n", "\u{1F600}", "*"] {
             let text = label + Self.passport + end
