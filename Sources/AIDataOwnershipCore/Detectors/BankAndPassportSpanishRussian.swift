@@ -80,6 +80,15 @@ extension BankAccountDetector {
             "р/сч?(?![\\p{L}\\p{M}])",
         ])
     }()
+
+    /// The same English words as `context` in BankAndIdentityDetectors.swift.
+    /// Keep the two lists equal. "checking" and "savings" are not needed: they
+    /// count only directly before an account number, so never before the "75"
+    /// of "75 1234567", and "savings 4510 123456" is an account without help.
+    fileprivate static let englishWord = try! NSRegularExpression(
+        pattern: #"\b(bank\s+account|account\s*(number|num|no\b|#)|acct|acc\s*(number|num|no\b|#)|a/c\b)"#,
+        options: [.caseInsensitive]
+    )
 }
 
 // MARK: - Passport numbers
@@ -116,7 +125,7 @@ extension PassportDetector {
             + "(?![0-9])(?!\(moreDigits))"
     }()
 
-    /// True if a date follows a match of the two patterns above. A space and a
+    /// True if a date follows a match of `spacedForms`. A space and a
     /// digit are enough to know it: `chainEnd` lets nothing else through.
     private static func dateFollows(_ range: NSRange, in text: NSString) -> Bool {
         let end = NSMaxRange(range)
@@ -143,18 +152,28 @@ extension PassportDetector {
         let russianWords = TextPositions(matchRanges(Self.onlyRussianWord, in: text))
         if !russianWords.isEmpty {
             let nsText = text as NSString
-            let bankWords = TextPositions(matchRanges(BankAccountDetector.spanishOrRussianWord, in: text))
+            let bankWords = TextPositions(
+                matchRanges(BankAccountDetector.spanishOrRussianWord, in: text)
+                    + matchRanges(BankAccountDetector.englishWord, in: text)
+            )
             /// "номер счёта 75 1234567 12.03.2015, паспорт …": with a date after
             /// it, a number that belongs to a bank word stays a bank account.
-            func belongsToRussianWord(_ range: NSRange) -> Bool {
-                russianWords.isNear(range, window: contextWindow)
-                    && (!Self.dateFollows(range, in: nsText)
-                        || russianWords.isCloser(than: bankWords, to: range, window: contextWindow))
+            /// The account is only "1234567", so the bank word must be near that
+            /// part. If it is not, the number would not be found at all.
+            func belongsToBankWord(_ range: NSRange) -> Bool {
+                guard Self.dateFollows(range, in: nsText),
+                      let account = matchRanges(BankAccountDetector.pattern, in: nsText.substring(with: range)).first
+                else { return false }
+                let accountRange = NSRange(location: range.location + account.location, length: account.length)
+                return bankWords.isNear(accountRange, window: contextWindow)
+                    && !russianWords.isCloser(than: bankWords, to: range, window: contextWindow)
             }
-            results += matchRanges(Self.spacedForms, in: text).filter { belongsToRussianWord($0) && rules.allow($0) }
+            results += matchRanges(Self.spacedForms, in: text).filter {
+                russianWords.isNear($0, window: contextWindow) && !belongsToBankWord($0) && rules.allow($0)
+            }
             let fullRange = NSRange(location: 0, length: nsText.length)
             for match in Self.seriesAndNumber.matches(in: text, range: fullRange)
-            where belongsToRussianWord(match.range) && rules.allow(match.range) {
+            where russianWords.isNear(match.range, window: contextWindow) && rules.allow(match.range) {
                 results += [match.range(at: 1), match.range(at: 2)]
             }
         }

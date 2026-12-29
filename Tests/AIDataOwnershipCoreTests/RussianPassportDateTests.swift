@@ -142,10 +142,63 @@ struct RussianPassportDateTests {
         ("р/с: 45 10 123456 2015-03-12, паспорт готов", "123456"),
         ("паспорт готов, номер счёта 75 1234567 12.03.2015", "1234567"),
         ("75\u{00A0}1234567\u{00A0}12.03.2015 номер счёта, паспорт", "1234567"),
-        ("р/с, серия 4510 номер 123456 12.03.2015 (паспорт)", "123456"),
+        ("номер счёта 75 1234567\u{202F}12.03.2015, паспорт готов", "1234567"),
+        ("паспорт готов, account number 75 1234567 12.03.2015", "1234567"),
+        ("75 1234567 12.03.2015 account number, паспорт", "1234567"),
+        ("bank account 18 6141215 1953-11-11. паспорт", "6141215"),
+        ("savings 4510 123456 12.03.2015, паспорт готов", "4510 123456"),
     ])
     func numberOfABankWord(text: String, expected: String) {
         #expect(scan(text) == ["bankAccount \(expected)"])
+    }
+
+    /// Every strong English bank word counts, as in `BankAccountDetector`.
+    @Test(arguments: [
+        "bank account", "Account number", "account num", "account no", "account #", "acct", "acc number", "acc num", "acc no",
+        "acc #", "A/C",
+    ])
+    func numberOfAnEnglishBankWord(word: String) {
+        #expect(scan("\(word) 75 1234567 12.03.2015, паспорт прилагаю") == ["bankAccount 1234567"])
+        #expect(scan("\(word) 45 10 123456 12.03.2015, паспорт прилагаю") == ["bankAccount 123456"])
+        #expect(scan("\(word) 4510 123456 12.03.2015, паспорт прилагаю") == ["bankAccount 4510 123456"])
+    }
+
+    /// A bank word is near, but the passport word is nearer. In the last two
+    /// lines the bank rules find nothing, so the number must not get lost.
+    @Test(arguments: [
+        ("account number, паспорт 75 1234567 12.03.2015", "75 1234567"),
+        ("account number и паспорт 45 10 123456 12.03.2015", "45 10 123456"),
+        ("номер счёта, паспорт 75 1234567 12.03.2015", "75 1234567"),
+        ("паспорт 75 1234567 12.03.2015, account number ниже", "75 1234567"),
+        ("75 1234567 12.03.2015 паспорт, account number ниже", "75 1234567"),
+        ("savings 75 1234567 12.03.2015, паспорт готов", "75 1234567"),
+        ("checking account 45 10 123456 12.03.2015, паспорт готов", "45 10 123456"),
+    ])
+    func passportWordIsNearer(text: String, expected: String) {
+        #expect(scan(text) == ["passport \(expected)"])
+    }
+
+    /// The bank word moves away one character at a time. The number changes
+    /// from bank account to passport and is found at every distance.
+    @Test(arguments: ["номер счёта", "account number"])
+    func bankWordAtTheEdge(word: String) {
+        for spaces in 1...50 {
+            let text = word + String(repeating: " ", count: spaces) + "75 1234567 12.03.2015, паспорт"
+            // 3 characters ("75 ") are between the spaces and the account number.
+            let isNear = word.count + spaces + 3 <= 40
+            #expect(scan(text) == [isNear ? "bankAccount 1234567" : "passport 75 1234567"], "\(spaces) spaces")
+        }
+    }
+
+    /// "серия … номер …" gives the same result with and without a date.
+    @Test(arguments: [
+        "паспорт для расчётного счёта: серия 4510 номер 123456", "р/с, серия 4510 номер 123456",
+        "account number: серия 4510 номер 123456",
+    ])
+    func seriesNearABankWord(text: String) {
+        for after in ["", " 12.03.2015", "\u{00A0}2015-03-12"] {
+            #expect(scan(text + after + " (паспорт)") == ["passport 4510", "bankAccount 123456"])
+        }
     }
 
     /// Without a date directly after the number, nothing changed: here the
@@ -160,6 +213,7 @@ struct RussianPassportDateTests {
     static let repeatedPieces: [String] = [
         "4510 123456 12.03.2015 ", "паспорт 4510 123456 12.03.2015, ", "12.03.2015 ", "2015-03-12 75 1234567 ",
         "серия 4510 номер 123456 12.03.2015, ", "номер счёта 75 1234567 2015-03-12, паспорт ",
+        "account number 75 1234567 2015-03-12, паспорт ",
     ]
 
     /// Seconds of work done by this thread, so other tests that run at the
