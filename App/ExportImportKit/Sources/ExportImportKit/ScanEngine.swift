@@ -108,7 +108,8 @@ public enum ScanEngine {
     ) throws -> ScanSummary {
         let scanner = Scanner(detectors: detectors)
         // The report only needs ids, titles, roles and dates, so each chat is
-        // kept without its message text once it has been scanned.
+        // kept without its message text once it has been scanned. Only messages
+        // with a finding keep their text: the report masks the same value in titles.
         var conversations: [Conversation] = []
         var findings: [Finding] = []
 
@@ -120,9 +121,12 @@ public enum ScanEngine {
         for url in urls {
             try ChatGPTExportParser.forEachConversation(contentsOf: url) { conversation in
                 try Task.checkCancellation()
-                findings.append(contentsOf: scanner.scan([conversation]))
+                let chatFindings = scanner.scan([conversation])
+                findings.append(contentsOf: chatFindings)
+                let idsWithFindings = Set(chatFindings.map(\.messageId))
                 func withoutText(_ message: Message) -> Message {
-                    Message(id: message.id, role: message.role, text: "", createdAt: message.createdAt)
+                    if idsWithFindings.contains(message.id) { return message }
+                    return Message(id: message.id, role: message.role, text: "", createdAt: message.createdAt)
                 }
                 conversations.append(Conversation(
                     id: conversation.id,

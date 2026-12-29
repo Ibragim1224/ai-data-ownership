@@ -131,6 +131,32 @@ struct ImportAndScanTests {
         #expect(!json.contains("123-45-6789"))
     }
 
+    @Test func valueNamedOnlyByTheAnswerIsMaskedInTheTitle() throws {
+        // Issue #85: only the AI's answer says that "River#22" is a password.
+        let temp = try makeTempFolder()
+        defer { try? FileManager.default.removeItem(at: temp) }
+        let file = temp.appendingPathComponent("conversations.json")
+        let export = """
+        [{"id": "c1", "title": "River#22 strength check", "create_time": 1768435200,
+          "current_node": "a1",
+          "mapping": {
+            "u1": {"id": "u1", "parent": null, "children": ["a1"], "message": {
+              "id": "u1", "author": {"role": "user"}, "create_time": 1768435200,
+              "content": {"content_type": "text", "parts": ["River#22 — is that good enough?"]}}},
+            "a1": {"id": "a1", "parent": "u1", "children": [], "message": {
+              "id": "a1", "author": {"role": "assistant"}, "create_time": 1768435201,
+              "content": {"content_type": "text", "parts": ["Your password River#22 is too short."]}}}
+          }}]
+        """
+        try Data(export.utf8).write(to: file)
+
+        let summary = try ScanEngine.scan(conversationsAt: file)
+        #expect(summary.findings.map(\.kind) == [.password])
+        #expect(summary.findings.map(\.conversationTitle) == ["******** strength check"])
+        let json = String(decoding: try JSONEncoder().encode(summary.report), as: UTF8.self)
+        #expect(!json.contains("River#22"))
+    }
+
     @Test func zipWithoutConversations() throws {
         let temp = try makeTempFolder()
         defer { try? FileManager.default.removeItem(at: temp) }
