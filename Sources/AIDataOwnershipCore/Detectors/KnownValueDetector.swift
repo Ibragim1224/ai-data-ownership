@@ -22,8 +22,9 @@ struct KnownValue {
     let kind: FindingKind
     let text: String
     let form: Form
-    /// The texts to look for. One, or two for a phone number: with and
-    /// without the US/Canada country code 1.
+    /// The texts to look for. Usually one. Two for a phone number (with and
+    /// without the US/Canada country code 1) and for a password that may have
+    /// a mark at its end (":River#22" and "River#22").
     let searchTexts: [String]
 
     /// `nil` when the value is too short or too ordinary to be looked for.
@@ -44,12 +45,16 @@ struct KnownValue {
             guard let range = Self.withoutMarks(range, in: text),
                   PasswordDetector.hasDigitOrSymbol(text[range]) else { return nil }
             let value = String(text[range])
+            let core = Self.withoutEndMarks(value)
             // A password with only digits is a number too: it must not be cut
             // out of a longer number. It still has to be written the same way.
-            let number = Self.compact(value)
-            let isNumber = number.count <= Self.maxNumberLength
-                && value.unicodeScalars.allSatisfy { Self.isDigit($0) || Self.separator($0) != nil }
-            self.init(kind: kind, text: value, form: isNumber ? .number : .exact, searchTexts: [isNumber ? number : value])
+            let number = Self.compact(core)
+            if number.count <= Self.maxNumberLength,
+               core.unicodeScalars.allSatisfy({ Self.isDigit($0) || Self.separator($0) != nil }) {
+                self.init(kind: kind, text: core, form: .number, searchTexts: [number])
+            } else {
+                self.init(kind: kind, text: value, form: .exact, searchTexts: core == value ? [value] : [value, core])
+            }
         }
         guard text[range].count >= Self.minLength else { return nil }
     }
@@ -78,6 +83,16 @@ struct KnownValue {
         }
         // Checks the length and the placeholder words again.
         return PasswordDetector.trimmed(lower..<upper, in: text)
+    }
+
+    /// In "my password is :River#22" and "River#22**" the mark at the end may
+    /// belong to the password or not. This is the part that is the same in
+    /// both, if it is long enough to be looked for by itself.
+    private static func withoutEndMarks(_ value: String) -> String {
+        var core = Substring(value)
+        while let first = core.first, ":-*_".contains(first) { core.removeFirst() }
+        while let last = core.last, "*_".contains(last) { core.removeLast() }
+        return core.count >= minLength && PasswordDetector.hasDigitOrSymbol(core) ? String(core) : value
     }
 
     // MARK: Is it the same value?

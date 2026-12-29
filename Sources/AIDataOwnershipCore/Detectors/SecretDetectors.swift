@@ -234,12 +234,15 @@ public struct PasswordDetector: Detector {
 
             namesInside = raw.range.lowerBound < farthestEnd ? namesInside + 1 : 0
             farthestEnd = max(farthestEnd, raw.range.upperBound)
-            if namesInside >= 3 || Self.valueStart(afterKeyAt: raw.range.lowerBound, in: text) == nil {
+            // "pwd" and "pass" with only spaces after them never have a value, so
+            // a key in any case can come next: "password Pass Password:River#22".
+            let shortWord = word == "pwd" || word == "pass" || word == "pw"
+            let hasNoValue = onlySpaces && (word == "pwd" || word == "pass")
+            if namesInside >= 3
+                || Self.valueStart(afterKeyAt: raw.range.lowerBound, in: text, anyCase: hasNoValue) == nil {
                 readUntil = raw.range.upperBound
             }
-
-            let shortWord = word == "pwd" || word == "pass" || word == "pw"
-            if onlySpaces && (word == "pwd" || word == "pass") { continue }
+            if hasNoValue { continue }
 
             guard let range = Self.trimmed(raw.range, in: text) else { continue }
             var value = text[range]

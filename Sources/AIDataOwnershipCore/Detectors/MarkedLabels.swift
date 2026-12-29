@@ -1,0 +1,193 @@
+import Foundation
+
+// Labels in bold, italics or code: "**Password:** River#22", "__SSN:__ …",
+// "`password`: River#22". AI chats write labels like this all the time.
+//
+// The detectors read normal text: a mark between the label and the value stops
+// them. So a text with such a label is read twice: as it is, and once more
+// with spaces in place of the marks around the label.
+//
+//     **Password:** River#22
+//       Password:   River#22
+//
+// Every other character stays in its place, so a position in the second text
+// is the same position in the first one.
+
+/// A text in which spaces replace the marks around its labels.
+struct TextWithPlainLabels {
+    /// As long as the original text, byte for byte.
+    let text: String
+    /// Where the marks were, in UTF-8 bytes and in text order.
+    private let labels: [(opening: Range<Int>, closing: Range<Int>)]
+
+    /// `nil` when the text has no marked label, which is the usual case.
+    init?(_ original: String) {
+        guard original.utf8.contains(where: { $0 == UInt8(ascii: "*") || $0 == UInt8(ascii: "_") || $0 == UInt8(ascii: "`") })
+        else { return nil }
+        var text = original
+        var labels: [(opening: Range<Int>, closing: Range<Int>)] = []
+        // Twice, for marks inside marks: "**`password`**: River#22".
+        for _ in 0..<2 {
+            let new = Self.labels(in: text)
+            if new.isEmpty { break }
+            var bytes = Array(text.utf8)
+            for offset in new.flatMap({ [$0.opening, $0.closing] }).joined() { bytes[offset] = UInt8(ascii: " ") }
+            text = String(decoding: bytes, as: UTF8.self)
+            labels += new
+        }
+        guard !labels.isEmpty else { return nil }
+        self.text = text
+        self.labels = labels.sorted { $0.closing.lowerBound < $1.closing.lowerBound }
+    }
+
+    // MARK: Finding labels
+
+    /// Text between the same marks on one line. Group 1 = the opening marks,
+    /// group 3 = the text, group 4 = the closing marks.
+    /// - No letter or digit stands before the opening marks, and a space, the
+    ///   end of a sentence or a ":" or "=" comes after the closing ones. So
+    ///   "my_password_hash" and "ab*c*d9" have no marked text.
+    /// - "_" may stand inside a name: "__DB_PASSWORD:__".
+    private static let markedText = try! NSRegularExpression(
+        pattern: #"(?<![\p{L}\p{M}\p{N}\\*_`])(([*_`])\2{0,2})(?![\s*_`]*\s)(?!\2)"#
+            + #"((?:(?!\2)[^\r\n]|(?<=[\p{L}\p{N}])_(?=[\p{L}\p{N}])){1,80}?)"#
+            + #"(\1)(?!\2)(?=[.,;!?)\]}»”"'|*_`]*(?:\s|\z)|[ \t*_`]*[:=：])"#
+    )
+
+    /// The words before a number. Only "_" hides them: for a regular
+    /// expression it is a letter, so "_SSN_" is one word.
+    private static let numberWord = try! NSRegularExpression(
+        pattern: #"\b(?:ssns?|s\.s\.n|ss[ \t]?#|social|soc\.?[ \t]*sec|itins?|tins?|tax|taxpayer|"#
+            + #"accounts?|acct|acc|a/c|checking|savings|routing|aba|rtn|passports?)(?![\p{L}\p{N}_])"#,
+        options: [.caseInsensitive]
+    )
+
+    /// A marked word between the label and the value: "my social __is__ …".
+    private static let betweenWord = try! NSRegularExpression(
+        pattern: #"^(?:is|es|это|number|no\.?)[ \t]*:?$"#, options: [.caseInsensitive])
+
+    private static func labels(in text: String) -> [(opening: Range<Int>, closing: Range<Int>)] {
+        let nsText = text as NSString
+        let found = markedText.matches(in: text, range: NSRange(location: 0, length: nsText.length)).filter { match in
+            let content = nsText.substring(with: match.range(at: 3))
+            let whole = NSRange(location: 0, length: (content as NSString).length)
+            func has(_ pattern: NSRegularExpression) -> Bool { pattern.firstMatch(in: content, range: whole) != nil }
+            return has(PasswordDetector.wordPattern) || has(betweenWord)
+                || (nsText.substring(with: match.range(at: 2)) == "_" && has(numberWord))
+        }
+        // From UTF-16 to UTF-8, walking through the text once.
+        var offset = 0
+        var index = text.startIndex
+        func bytes(_ range: NSRange) -> Range<Int>? {
+            guard let range = Range(range, in: text) else { return nil }
+            offset += text.utf8.distance(from: index, to: range.lowerBound)
+            index = range.lowerBound
+            return offset..<offset + text.utf8.distance(from: range.lowerBound, to: range.upperBound)
+        }
+        return found.compactMap { match in
+            guard let opening = bytes(match.range(at: 1)), let closing = bytes(match.range(at: 4)) else { return nil }
+            return (opening, closing)
+        }
+    }
+
+    // MARK: Joining both results
+
+    /// The findings of the original text and the ones that only the plain
+    /// labels show, in text order and without overlaps.
+    ///
+    /// What was found in the original text stays, with one exception: a value
+    /// that runs into the closing marks of a label ("River#22**" in
+    /// "**Password: River#22**"). It is replaced by the value without marks,
+    /// or dropped when it is itself a label ("reset:**" in "**Password reset:**").
+    func join(_ original: [DetectedMatch], with plain: [DetectedMatch], in originalText: String) -> [DetectedMatch] {
+        let before = Self.bytes(of: original, in: originalText)
+        let after = Self.bytes(of: plain, in: text)
+        var result: [(kind: FindingKind, bytes: Range<Int>)] = []
+        var isTaken = [Bool](repeating: false, count: plain.count)
+
+        var label = 0
+        var first = 0   // the first plain finding that can still overlap
+        for (match, range) in zip(original, before) {
+            while label < labels.count, labels[label].closing.upperBound <= range.lowerBound { label += 1 }
+            while first < after.count, after[first].upperBound <= range.lowerBound { first += 1 }
+            let overlapping = (first..<after.count).prefix { after[$0].lowerBound < range.upperBound }
+            overlapping.forEach { isTaken[$0] = true }
+
+            if match.kind == .password, label < labels.count {
+                let (opening, closing) = labels[label]
+                if closing.lowerBound < range.upperBound, opening.lowerBound < range.lowerBound {
+                    // It must start at the same place. "`Pass:Blue77`!" is one
+                    // password, and "Blue77" would be only a part of it.
+                    let replacements = overlapping.filter { plain[$0].kind == .password }
+                    if let start = replacements.first, after[start].lowerBound == range.lowerBound {
+                        result += replacements.map { (plain[$0].kind, after[$0]) }
+                        continue
+                    }
+                    let end = originalText.utf8.index(match.range.lowerBound, offsetBy: max(0, closing.lowerBound - range.lowerBound))
+                    if let last = originalText[match.range.lowerBound..<end].last, ":：".contains(last) { continue }
+                }
+            }
+            result.append((match.kind, range))
+        }
+        for index in plain.indices where !isTaken[index] {
+            if plain[index].kind == .password, !PasswordDetector.isClearAfterMarkedLabel(text[plain[index].range]) { continue }
+            result.append((plain[index].kind, after[index]))
+        }
+        result.sort { $0.bytes.lowerBound < $1.bytes.lowerBound }
+        return zip(result, KnownValueDetector.stringRanges(result.map(\.bytes), in: originalText))
+            .map { DetectedMatch(kind: $0.kind, range: $1) }
+    }
+
+    /// Positions in UTF-8 bytes, for matches in text order.
+    private static func bytes(of matches: [DetectedMatch], in text: String) -> [Range<Int>] {
+        var offset = 0
+        var index = text.startIndex
+        return matches.map { match in
+            offset += text.utf8.distance(from: index, to: match.range.lowerBound)
+            index = match.range.lowerBound
+            return offset..<offset + text.utf8.distance(from: match.range.lowerBound, to: match.range.upperBound)
+        }
+    }
+}
+
+// MARK: - Running all detectors
+
+extension Scanner {
+    /// Everything that `detectors` find in one text, in text order and without
+    /// overlaps. Messages, AI answers and chat titles all use this.
+    static func matches(of detectors: [any Detector], in text: String) -> [DetectedMatch] {
+        let found = removeOverlaps(detectors.flatMap { $0.detect(in: text) }, in: text)
+        guard let plain = TextWithPlainLabels(text) else { return found }
+        let more = removeOverlaps(detectors.flatMap { $0.detect(in: plain.text) }, in: plain.text)
+        return plain.join(found, with: more, in: text)
+    }
+}
+
+// MARK: - Password rules after a marked label
+
+extension PasswordDetector {
+    /// Values that describe a password: "12-character", "90-day", "SHA-256",
+    /// "VARCHAR(255", "98.50%", "10/12".
+    private static let description = try! NSRegularExpression(
+        pattern: #"^(?:[0-9]{1,3}\+?[-–+]?(?:char(?:acter)?s?|digits?|letters?|symbols?|words?|bits?|days?|hours?|min(?:ute)?s?|months?|factor|step)"#
+            + #"|(?:sha|aes|md|argon|pbkdf|2fa|mfa|bcrypt|scrypt)-?[0-9]*(?:-?[a-z]{1,8})?"#
+            + #"|(?:n?varchar2?|n?char|character|varbinary|binary|string|text)\([0-9]+(?:,[0-9]+)?\)?"#
+            + #"|[0-9.,]+(?:%|/[0-9.,]+))$"#,
+        options: [.caseInsensitive]
+    )
+
+    /// The rule for a value after a label in bold. AI answers also explain
+    /// passwords this way ("**Password:** Choose a strong one"), so it needs a
+    /// digit, a symbol or mixed letters ("RiverSide"), and must not be the name
+    /// of something or a description.
+    static func isClearAfterMarkedLabel(_ value: Substring) -> Bool {
+        guard hasDigitOrSymbol(value) || (value.allSatisfy(\.isLetter) && !isPlainWord(value)) else { return false }
+        if value.contains("://") || Set(value).count == 1 || isStateWord(value) { return false }
+        let string = String(value)
+        let whole = NSRange(location: 0, length: (string as NSString).length)
+        if description.firstMatch(in: string, range: whole) != nil { return false }
+        // "hashed_password", "$PASSWORD", "user.password": a name, no value.
+        let isName = value.allSatisfy { $0.isLetter || "_-.$%{}:=".contains($0) }
+        return !(isName && wordPattern.firstMatch(in: string, range: whole) != nil)
+    }
+}

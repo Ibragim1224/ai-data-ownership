@@ -1,0 +1,217 @@
+import Foundation
+import Testing
+@testable import AIDataOwnershipCore
+
+// Labels in bold, italics or code: "**Password:** River#22", "__SSN:__ …".
+// All values are fake.
+
+@Suite("Labels in bold, italics or code")
+struct MarkedLabelTests {
+    private func scan(_ text: String, answer: String? = nil) -> [String] {
+        var messages = [Message(id: "u", role: .user, text: text, createdAt: nil)]
+        if let answer { messages.append(Message(id: "a", role: .assistant, text: answer, createdAt: nil)) }
+        let chat = Conversation(id: "c", title: "", createdAt: nil, updatedAt: nil, messages: messages)
+        return Scanner(detectors: AIDataOwnershipCore.defaultDetectors).scan([chat]).map { "\($0.kind.rawValue) \(text[$0.range])" }
+    }
+
+    // MARK: Passwords
+
+    @Test(arguments: [
+        "**Password:** River#22", "**Password**: River#22", "**Password** : River#22", "**Password**:River#22",
+        "**Password** River#22", "**Password** is River#22", "**Password is:** River#22", "**Password** -> River#22",
+        "*Password:* River#22", "***Password:*** River#22", "__Password:__ River#22", "__Password__: River#22",
+        "_Password:_ River#22", "_Password_: River#22", "`Password:` River#22", "`password`: River#22",
+        "**`password`**: River#22", "**_Password:_** River#22", "- **WiFi password:** River#22", "> **Password:** River#22",
+        "**Password:** `River#22`", "**Password:** \"River#22\"", "**Password :** River#22", "**Password: ** River#22", "**\u{1F511} Password:** River#22",
+        "**Password:**\nRiver#22", "**Password**:\r\nRiver#22", "**Password:**\tRiver#22",
+        "**DB_PASSWORD:** River#22", "__DB_PASSWORD:__ River#22", "`DB_PASSWORD`=River#22", "**pw:** River#22", "**Pass**: River#22",
+        "my **password** **is** River#22", "River#22 is my **password**",
+        "**Contraseña:** River#22", "**Contraseña**: River#22", "__Contraseña:__ River#22", "**La contraseña es** River#22",
+        "**Contraseña de Netflix:** River#22", "**Contraseña:**\nRiver#22",
+        "**Пароль:** River#22", "**Пароль**: River#22", "__Пароль:__ River#22", "**Мой пароль** — это River#22", "**Пароль от wifi:** River#22",
+    ])
+    func passwordAfterAMarkedLabel(text: String) {
+        #expect(scan(text) == ["password River#22"])
+    }
+
+    @Test(arguments: [
+        ("**Password:** RiverSide", ["password RiverSide"]),
+        ("**Password:** 482913", ["password 482913"]),
+        ("**Password:** River22 and **Passcode:** Blue!44", ["password River22", "password Blue!44"]),
+        ("**Password:** River#22\r\n**SSN:** 326-78-6771", ["password River#22", "ssn 326-78-6771"]),
+        ("ñ 🙂 **Password:** River#22 🙂 __SSN:__ 326-78-6771", ["password River#22", "ssn 326-78-6771"]),
+        // Another kind keeps its own type, as without marks.
+        ("**Password:** help@fake-mail.com", ["email help@fake-mail.com"]),
+        ("**Reset password:** +442079460958", ["phone +442079460958"]),
+    ])
+    func otherValues(text: String, expected: [String]) {
+        #expect(scan(text) == expected)
+    }
+
+    /// Bold labels often stand before a rule or an explanation.
+    @Test(arguments: [
+        "**Password:** at least 8 characters", "**Password:** minimum 8 characters", "**Password:** Choose something strong",
+        "**Password:** required", "**Password**: string", "**Password:** sunshine", "**Password:** (min. 8 characters)",
+        "**Password:** Case-sensitive, 8+", "**Password:** 12-character minimum", "**Password:** 90-day rotation", "**Password:** 2FA-enabled",
+        "**Password:** SHA256 hashed", "**Password:** SHA-256", "**Password:** AES-256-GCM encryption", "**Password:** hashed with bcrypt",
+        "**password**: VARCHAR(255)", "**password** NVARCHAR(255), hashed", "**password:** `hashed_password`", "**Password:** $PASSWORD",
+        "**Password:** user.password", "**Password:** ********", "**Password:** ••••••••", "**Password:** <your password>", "**Password:** your_password",
+        "**Password:** https://fake.example/reset1", "**Password:** `getpass.getpass()`", "**Pass:** 85.50/100.00 points", "**Pass:** 98.50%",
+        "**Passwords:** Never share them!", "**Password:** \n\nNever share it",
+        "**Contraseña:** mínimo 8 caracteres", "**Пароль:** минимум 8 символов",
+        // the label itself is not a value
+        "**Password reset:** see below", "**Password Manager:** 1Password", "**Password (old):** none", "**Password strength:** weak",
+    ])
+    func rulesAndExplanationsStayQuiet(text: String) {
+        #expect(scan(text) == [])
+    }
+
+    /// Not marks around a label.
+    @Test(arguments: [
+        "a * b password * River#22", "password_hash_: River#22", "** Password: ** River#22", #"\*Password:\* River#22"#,
+        "**Password: River#22", "x**Password:** River#22", "**Password:* River#22", "**Pass\nword:** River#22",
+    ])
+    func otherMarks(text: String) {
+        let plain = TextWithPlainLabels(text)
+        #expect(plain == nil, "\(plain?.text ?? "")")
+    }
+
+    // MARK: Marks around the label and the value
+
+    @Test(arguments: [
+        "**Password: River#22**", "**my password is River#22** ok", "*password: River#22*", "__password: River#22__",
+    ])
+    func marksAroundTheWholeLineAreNoPartOfTheValue(text: String) {
+        #expect(scan(text) == ["password River#22"])
+        // The same password in bold and without marks is one password.
+        #expect(Set(fingerprints(text + "\nmy password is River#22")).count == 1)
+    }
+
+    private func fingerprints(_ text: String) -> [String] {
+        Scanner(detectors: AIDataOwnershipCore.defaultDetectors)
+            .scan([Conversation(id: "c", title: "", createdAt: nil, updatedAt: nil,
+                                messages: [Message(id: "u", role: .user, text: text, createdAt: nil)])])
+            .map { "\($0.valueFingerprint.hashValue)" }
+    }
+
+    /// What was found without this step is never lost: the marks can be a part
+    /// of the value.
+    @Test(arguments: [
+        ("password: **River#22**", "**River#22**"), ("password: *pass*!River22", "*pass*!River22"),
+        ("password: **blue-password**", "**blue-password**"), ("my password is Moon*9*x!", "Moon*9*x!"),
+        ("**Password: Sun*!**", "Sun*!**"), ("Password:\n`Pass:Blue77`!", "Pass:Blue77`!"),
+        ("password: **pass:**!River22", "**pass:**!River22"),
+    ])
+    func valuesWithMarksStay(text: String, value: String) {
+        #expect(scan(text) == ["password \(value)"])
+    }
+
+    // MARK: Numbers
+
+    /// "_" is a letter for a regular expression, so "_SSN_" was one word.
+    @Test(arguments: [
+        ("__SSN:__ 326-78-6771", "ssn 326-78-6771"), ("_SSN_ 326-78-6771", "ssn 326-78-6771"),
+        ("__Social Security Number:__ 326-78-6771", "ssn 326-78-6771"), ("__Tax ID:__ 326-78-6771", "ssn 326-78-6771"),
+        ("__Social number__: 326-78-6771", "ssn 326-78-6771"), ("my social __is__ 326-78-6771", "ssn 326-78-6771"),
+        ("__Account number:__ 254489023", "bankAccount 254489023"), ("__Account number__: 254489023", "bankAccount 254489023"),
+        ("__Bank account:__ 254489023", "bankAccount 254489023"), ("__Acct__: 254489023", "bankAccount 254489023"),
+        ("__Routing number:__ 021000021", "bankAccount 021000021"), ("_ABA_: 021000021", "bankAccount 021000021"),
+        ("__Passport:__ 335805741", "passport 335805741"), ("__Passport number__: 335805741", "passport 335805741"),
+    ])
+    func numberAfterAnUnderlinedLabel(text: String, expected: String) {
+        #expect(scan(text) == [expected])
+    }
+
+    @Test(arguments: [
+        "my_account_number: 254489023", "__account_id__x 254489023", "_Order number:_ 254489023", "__Total:__ 326-78-6771",
+        "2_savings: 1500000",
+    ])
+    func otherNamesWithUnderscores(text: String) {
+        #expect(scan(text) == [])
+    }
+
+    @Test(arguments: ["savings: **150000**\n€ rate", "savings: **150000**\n$ rate"])
+    func aCurrencySignOnTheNextLineIsNoUnit(text: String) {
+        #expect(scan(text) == ["bankAccount 150000"])
+    }
+
+    // MARK: Titles and AI answers
+
+    @Test func titles() {
+        #expect(Masker.maskTitle("**Password:** River#22", detectors: []) == "**Password:** ********")
+        #expect(Masker.maskTitle("__SSN:__ 326-78-6771 form", detectors: []) == "__SSN:__ ***-**-6771 form")
+        let finder = KnownValueDetector([known("Moon!4411")!])
+        #expect(Masker.maskTitle("Moon!4411 and **Password:** River#22", detectors: [], knownValues: finder)
+            == "******** and **Password:** ********")
+    }
+
+    @Test(arguments: [
+        "Your login: **Password:** River#22", "**Password: River#22**", "`Password`: `River#22`", "Your password is :River#22", "Your password is -River#22",
+    ])
+    func anAnswerNamesTheValue(answer: String) {
+        #expect(scan("River#22, is that good enough?", answer: answer) == ["password River#22"])
+    }
+
+    @Test func aRuleInAnAnswerIsNoValue() {
+        #expect(scan("I need 12-character words", answer: "**Password:** 12-character minimum") == [])
+    }
+
+    // MARK: Leading ":" or "-" (#88)
+
+    @Test(arguments: [":River#22", "-River#22"])
+    func aLeadingMarkDoesNotHideTheSamePassword(value: String) {
+        let text = "my password is \(value)"
+        #expect(scan(text) == ["password \(value)"])
+        #expect(known(value)?.searchTexts == [value, "River#22"])
+        let finder = KnownValueDetector([known(value)!])
+        #expect(Masker.maskTitle("River#22 login", detectors: [], knownValues: finder) == "******** login")
+        #expect(Masker.maskTitle("\(value) login", detectors: [], knownValues: finder) == "******** login")
+    }
+
+    private func known(_ value: String) -> KnownValue? {
+        KnownValue(kind: .password, range: value.startIndex..<value.endIndex, in: value)
+    }
+
+    @Test func partsOfAKnownPassword() {
+        #expect(known("River#22**")?.searchTexts == ["River#22**", "River#22"])
+        #expect(known("River#22")?.searchTexts == ["River#22"])
+        #expect(known("-abc12")?.searchTexts == ["-abc12"])       // the rest is too short
+        #expect(known(":sunshine")?.searchTexts == [":sunshine"])  // the rest is an ordinary word
+        // Only digits: a number, which is not cut out of a longer one.
+        #expect(known("-482913")?.text == "482913")
+        #expect(KnownValueDetector([known("-482913")!]).detect(in: "order 482913-99").isEmpty)
+        #expect(KnownValueDetector([known("-482913")!]).detect(in: "is 482913 ok").count == 1)
+    }
+
+    // MARK: "pass" and "pwd" before another password word
+
+    @Test(arguments: [
+        "password Pass Password:River#22", "pass pass pass pass Password:River#22", "pwd pwd Passcode=River#22", "pass Password: River#22",
+    ])
+    func skippedShortWords(text: String) {
+        #expect(scan(text) == ["password River#22"])
+    }
+
+    @Test(arguments: [#"{"password": "abcd"}"#, #"{"password": "abcd", "id": 7}"#])
+    func shortQuotedValue(text: String) {
+        #expect(scan(text) == [])
+    }
+
+    // MARK: Speed
+
+    /// 8x more text should take about 8x longer; quadratic code would take 64x.
+    @Test(arguments: ["**", "*a ", "_password_ ", "**password:** ", "**password ", "**Password:** River#22 ", "__SSN:__ 326-78-6771 ", "_a_a_a_a_a_a password", "pass "])
+    func manyMarksScanInLinearTime(piece: String) {
+        func bestTime(_ bytes: Int) -> Double {
+            let text = String(repeating: piece, count: bytes / piece.utf8.count)
+            return (0..<3).map { _ in
+                let start = Date()
+                _ = scan(text)
+                return Date().timeIntervalSince(start)
+            }.min() ?? 0
+        }
+        let small = max(bestTime(10_000), 0.005)
+        let large = bestTime(80_000)
+        #expect(large < small * 25, "10 KB: \(small) s, 80 KB: \(large) s")
+    }
+}

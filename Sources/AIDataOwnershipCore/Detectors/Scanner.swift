@@ -78,7 +78,7 @@ public struct Scanner: Sendable {
     }
 
     private func matches(in text: String) -> [DetectedMatch] {
-        Self.removeOverlaps(detectors.flatMap { $0.detect(in: text) }, in: text)
+        Self.matches(of: detectors, in: text)
     }
 
     private func finding(
