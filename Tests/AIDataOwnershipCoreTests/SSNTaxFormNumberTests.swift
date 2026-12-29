@@ -65,6 +65,8 @@ struct SSNTaxFormNumberTests {
         "acct 1099 52000 48000 for \(ssn)", "account number 1099-52000, \(ssn)",
         "Reset my portal password - 1099-NEC is missing, mine is \(ssn)", "password \"my 1099 form\", \(ssn)",
         "472 643 1099, \(ssn)",
+        // a price with a space after the sign is not recognized
+        "$ 1099, \(ssn)",
         // another context word next to a card
         "SSN \(ssn) card 4111 1111 1099 1117",
     ])

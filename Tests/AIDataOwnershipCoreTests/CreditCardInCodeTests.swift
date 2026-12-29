@@ -61,7 +61,7 @@ struct CreditCardInCodeTests {
         #expect(matches(text) == [Self.card])
     }
 
-    @Test(arguments: ["378282246310005", "4111111111111111110"])
+    @Test(arguments: ["4222222222222", "378282246310005", "4111111111111111110"])
     func stripeDataOfShorterAndLongerCards(card: String) {
         #expect(matches("\(card)D25122010000000000") == [card])
     }

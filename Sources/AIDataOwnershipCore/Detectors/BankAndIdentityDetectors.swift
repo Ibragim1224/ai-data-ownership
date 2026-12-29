@@ -186,6 +186,7 @@ public struct IBANDetector: Detector {
 
 /// Finds US bank routing numbers (ABA / RTN): 9 digits that pass the ABA
 /// checksum, only when "routing", "ABA", or "RTN" is within 40 characters.
+/// A number right after the word "passport" is left to `PassportDetector`.
 ///
 /// Reported as `.bankAccount` (bank details). There is no separate
 /// "routing number" kind yet, and adding one would need app UI changes.
@@ -203,7 +204,8 @@ public struct RoutingNumberDetector: Detector {
         let nsText = text as NSString
         return matchRanges(Self.pattern, in: text).compactMap { range in
             guard Self.passesABAChecksum(nsText.substring(with: range)),
-                  hasContextWord(Self.context, near: range, in: nsText, window: contextWindow) else { return nil }
+                  hasContextWord(Self.context, near: range, in: nsText, window: contextWindow),
+                  !PassportDetector.isLabeled(range, in: nsText) else { return nil }
             return Range(range, in: text).map { DetectedMatch(kind: .bankAccount, range: $0) }
         }
     }
@@ -230,8 +232,8 @@ public struct RoutingNumberDetector: Detector {
 /// - "checking" and "savings" are weaker: they are also used for money
 ///   ("I saved 1500000 in my savings"). They count only when the number
 ///   comes right after them, with nothing in between except the words
-///   account, acct, acc, number, num, no, is, "#" or ":"
-///   ("checking account 12345678", "my savings is 12345678").
+///   account, acct, acc, number, num, no, is, "#", ":", quotes or bold marks
+///   ("checking account 12345678", "savings account: **12345678**").
 /// - The number may be written in groups of 4+ digits joined by a single
 ///   dash or space ("1234-5678-9012", "1234 5678 9012"), 6 to 17 digits in total.
 /// - If the first group already has 6 or more digits and a space comes after
@@ -240,6 +242,7 @@ public struct RoutingNumberDetector: Detector {
 ///   and "account number 12345678 5000 dollars" still reports "12345678".
 /// - A number followed by a unit ("1000000 rows", "250000 dollars") or with a
 ///   currency sign in front ("$250000") is an amount or a count, not an account.
+/// - A 9-digit number right after the word "passport" is left to `PassportDetector`.
 public struct BankAccountDetector: Detector {
     public let contextWindow: Int
     public init(contextWindow: Int = 40) { self.contextWindow = contextWindow }
@@ -261,19 +264,32 @@ public struct BankAccountDetector: Detector {
     )
 
     // "checking"/"savings" directly before the number, with only the allowed
-    // words in between. Used on a short piece that ends where the number
-    // starts, so "$" means "right before the number". Possessive `*+` stops
-    // the regex from trying many ways to split a long run of spaces.
+    // words, quotes or bold marks in between. Used on a short piece that ends
+    // where the number starts, so "$" means "right before the number".
+    // "_" counts as a letter for "\b", so the bold marks of "__Savings:__"
+    // are named; "my_savings" is still no word of its own.
+    // Possessive `*+` stops the regex from trying many ways to split a long
+    // run of spaces.
     private static let weakContextBefore = try! NSRegularExpression(
-        pattern: #"\b(checking|savings)(?:\s*+(?:account|acct|acc|number|num|no\.?|is|#|:))*+\s*+$"#,
+        pattern: #"(?:\b|(?<![\p{L}\p{N}_])_{1,3})(checking|savings)(?:[\s*_`"'“”‘’«»]*+(?:account|acct|acc|number|num|no\.?|is|#|:))*+[\s*_`"'“”‘’«»]*+$"#,
         options: [.caseInsensitive]
     )
 
-    // A unit straight after the number: it is a count or an amount.
+    // A unit straight after the number, on the same line: it is a count or an
+    // amount. ("account number 254489023", next line "Files below" is not.)
     private static let unitAfter = try! NSRegularExpression(
-        pattern: #"^\s?(rows|files|items|times|dollars|usd|bucks|points|miles)\b"#,
+        pattern: #"^[^\S\r\n]?(rows|files|items|times|dollars|usd|bucks|points|miles)\b"#,
         options: [.caseInsensitive]
     )
+
+    // For a number that is itself in quotes or bold: cents, a unit after the
+    // closing marks, or a currency sign that does not start another amount
+    // ("savings: **250000.00**", "**250000** dollars", "**250000** €").
+    private static let amountInMarks = try! NSRegularExpression(
+        pattern: #"^(?:[.,][0-9]{2}(?![0-9])|[*_`"'”’»]{1,3}[^\S\r\n]?[*_`"'“‘«]{0,3}(?:rows|files|items|times|dollars|usd|eur|euros?|bucks|points|miles)\b|[*_`"'”’»]{0,3}[^\S\r\n]?[$€£¥₹](?![^\S\r\n]?[0-9]))"#,
+        options: [.caseInsensitive]
+    )
+    private static let marks = CharacterSet(charactersIn: "*_`\"'“”‘’«»")
 
     // A currency sign straight before the number: it is an amount.
     private static let currencyBefore = try! NSRegularExpression(pattern: #"[$€£¥₹]\s?$"#)
@@ -286,7 +302,8 @@ public struct BankAccountDetector: Detector {
                   !isAmountOrCount(range, in: nsText),
                   hasContextWord(Self.context, near: range, in: nsText, window: contextWindow)
                     || hasWeakWordRightBefore(range, in: nsText),
-                  !isRoutingNumber(range, in: nsText) else { return nil }
+                  !isRoutingNumber(range, in: nsText),
+                  !PassportDetector.isLabeled(range, in: nsText) else { return nil }
             return Range(range, in: text).map { DetectedMatch(kind: .bankAccount, range: $0) }
         }
         return english + spanishAndRussianAccounts(in: text, foundAlready: english)
@@ -328,8 +345,16 @@ public struct BankAccountDetector: Detector {
     }
 
     /// True if "checking" or "savings" comes right before the number, with
-    /// only the allowed words in between (see `weakContextBefore`).
+    /// only the allowed words in between (see `weakContextBefore`), and the
+    /// number is not an amount in quotes or bold. Marks around the whole text
+    /// ("**Savings: 254489023** Files attached") say nothing about the number.
     private func hasWeakWordRightBefore(_ range: NSRange, in text: NSString) -> Bool {
+        if range.location > 0, let mark = Unicode.Scalar(text.character(at: range.location - 1)), Self.marks.contains(mark) {
+            let after = text.substring(with: NSRange(location: NSMaxRange(range), length: min(20, text.length - NSMaxRange(range))))
+            if Self.amountInMarks.firstMatch(in: after, range: NSRange(location: 0, length: (after as NSString).length)) != nil {
+                return false
+            }
+        }
         let start = max(0, range.location - contextWindow)
         let piece = text.substring(with: NSRange(location: start, length: range.location - start))
         return Self.weakContextBefore.firstMatch(in: piece, range: NSRange(location: 0, length: (piece as NSString).length)) != nil
@@ -360,6 +385,32 @@ public struct PassportDetector: Detector {
     // 9 capitals/digits, containing at least one digit, not glued to other characters.
     static let pattern = try! NSRegularExpression(pattern: #"(?<![A-Za-z0-9])(?=[A-Z]*[0-9])[A-Z0-9]{9}(?![A-Za-z0-9])"#)
     private static let context = try! NSRegularExpression(pattern: #"\bpassports?\b"#, options: [.caseInsensitive])
+
+    // "passport" and a 9-digit number at the end of a short piece of text,
+    // with only "is", "number", "no", "#", ":", spaces, quotes or bold marks
+    // in between. One more character may follow the number.
+    private static let labelBefore = try! NSRegularExpression(
+        pattern: #"\bpassports?\b(?:[\s:#*_`"'“”‘’«»]|\bis\b|\bnumber\b|\bno\b\.?)*+(?<![A-Za-z0-9])[0-9]{9}(?![A-Za-z0-9])(?s:.?)\z"#,
+        options: [.caseInsensitive]
+    )
+
+    /// True if `range` is a 9-digit number right after the word "passport".
+    ///
+    /// Such a number can also be near a word like "account" or "SSN" that
+    /// belongs to the next number ("passport 335805741, account number ...").
+    /// The other detectors use this check to leave it to this detector, which
+    /// always finds it: "passport" is at most 30 characters away.
+    static func isLabeled(_ range: NSRange, in text: NSString) -> Bool {
+        guard range.length == 9 else { return false }   // only saves time: the pattern needs 9 digits
+        let start = max(0, range.location - 30)
+        let end = min(text.length, NSMaxRange(range) + 1)
+        // One more character in front lets "\b" see it: a cut inside
+        // "ePassport" must not make "Passport" look like a word.
+        let before = min(1, start)
+        let piece = text.substring(with: NSRange(location: start - before, length: end - start + before))
+        return labelBefore.firstMatch(in: piece, options: .withTransparentBounds,
+                                      range: NSRange(location: before, length: (piece as NSString).length - before)) != nil
+    }
 
     public func detect(in text: String) -> [DetectedMatch] {
         let english = englishPassports(in: text)
