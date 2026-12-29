@@ -49,6 +49,54 @@ struct PasswordLostOrCutTests {
         #expect(found(in: text) == [expected])
     }
 
+    /// A password word that is itself read as a value is the start of the next one.
+    @Test(arguments: [
+        ("password: pw: Password is FakePass1", "FakePass1"),
+        ("password: pass: passcode 482913", "482913"),
+        ("login password pass: password River#22", "River#22"),
+        ("password pw: password is River#22", "River#22"),
+        ("password: Password is FakePass1", "FakePass1"),
+        ("password: passcode is River#22", "River#22"),                          // not "passcode"
+        ("password: (password is River#22)", "River#22"),
+        ("my password is -> password River#22", "River#22"),
+        ("pw: pass: password: passcode River#22", "River#22"),
+    ])
+    func passwordWordReadAsAValue(text: String, expected: String) {
+        #expect(found(in: text) == [expected])
+    }
+
+    /// The first value could be a real password, so it is always reported.
+    @Test(arguments: [
+        ("pw: pass: DB_PASSWORD River#22", ["DB_PASSWORD", "River#22"]),
+        ("pw: pass: Fake99pw: River#22", ["Fake99pw", "River#22"]),
+        ("PASSWORD=$PASSWORD - iPhone12", ["$PASSWORD"]),
+        ("env password PASSWORD=password mysql:8.0", ["PASSWORD=password"]),      // "mysql:8.0" is the next argument
+        ("password: !password is Fake99x", ["!password"]),
+    ])
+    func valueThatEndsWithAPasswordWord(text: String, expected: [String]) {
+        #expect(found(in: text) == expected)
+    }
+
+    /// "Password:" glued to the text after it can be the start of a password.
+    @Test(arguments: [
+        ("my password is Password:Secret99", "Password:Secret99"),
+        ("password: Password=123!abc", "Password=123!abc"),
+        ("password: Passcode:Secret99", "Passcode:Secret99"),
+        ("password: passwd::Secret99", "passwd::Secret99"),
+        ("password: 482913_PASSWORD=River#22", "482913_PASSWORD=River#22"),      // a name has no digit first
+        // A space, a quote or "--" makes it a key name.
+        ("my password is Password: Secret99", "Secret99"),
+        (#"password: Password:"River#22""#, "River#22"),
+        ("password: db_Password: River#22", "River#22"),
+        ("mysql password --Password=River#22", "River#22"),
+        // At the start of a line or a sentence it is a key name too.
+        ("Password:\nPassword:Secret99", "Secret99"),
+        ("Password=River#22 is my password", "River#22"),
+    ])
+    func capitalizedWordAtTheStart(text: String, expected: String) {
+        #expect(found(in: text) == [expected])
+    }
+
     @Test(arguments: [
         ("password: DB_PASSWORD=River#22", "River#22"),
         ("login password DB_PASSWORD = fakedbvalue", "fakedbvalue"),
@@ -87,6 +135,16 @@ struct PasswordLostOrCutTests {
         #expect(found(in: text) == [expected])
     }
 
+    /// Only one mark is ignored by the rules: a second one, or one inside quotes,
+    /// is a symbol of the password.
+    @Test(arguments: [
+        ("my password is ::fakepass", "::fakepass"),
+        ("my password is ':fakepass'", ":fakepass"),
+    ])
+    func moreThanOneMark(text: String, expected: String) {
+        #expect(found(in: text) == [expected])
+    }
+
     /// A ":" or "-" that touches "is" or has a space after it is a separator.
     @Test(arguments: [
         "password is:River#22", "password is-River#22", "password is : River#22",
@@ -96,7 +154,8 @@ struct PasswordLostOrCutTests {
         #expect(found(in: text) == ["River#22"])
     }
 
-    /// Before a quote or a "(" the mark is a separator too, even after a space.
+    /// Before a quote or a bracket the mark is a separator too, even after a space.
+    /// Curly quotes and [ { stay in the value, as in "my password is [River#22]".
     @Test(arguments: [
         (#"my password is :"River#22""#, "River#22"),
         (#"my password is -"River#22""#, "River#22"),
@@ -107,6 +166,16 @@ struct PasswordLostOrCutTests {
         ("my password is -(River#22)", "River#22"),
         ("my password is :`River#22`", "River#22"),
         ("my password is -`River#22`", "River#22"),
+        ("my password is :“River#22”", "“River#22”"),
+        ("my password is :”River#22”", "”River#22”"),
+        ("my password is :„River#22“", "„River#22“"),
+        ("my password is :‘River#22’", "‘River#22’"),
+        ("my password is :’River#22’", "’River#22’"),
+        ("my password is :«River#22»", "«River#22»"),
+        ("my password is :»River#22«", "»River#22«"),
+        ("my password is :[River#22]", "[River#22]"),
+        ("my password is :{River#22", "{River#22"),
+        ("my password is -“River#22”", "“River#22”"),
     ])
     func markBeforeAQuoteIsASeparator(text: String, expected: String) {
         #expect(found(in: text) == [expected])
@@ -126,6 +195,14 @@ struct PasswordLostOrCutTests {
         (#"password: "abc"DB_PASSWORD: Str0ng99"#, "Str0ng99"),
         (#"password: "abc"password River#22"#, "River#22"),
         (#"password: "Ab1!"pass99"#, #"Ab1!"pass99"#),                          // not the word alone
+        // The next field is not swallowed.
+        (#"password: "abc"x,password:River#22"#, "River#22"),
+        (#"password: "abc"x,password River#22"#, "River#22"),
+        (#"password: "abc"x/password:River#22"#, "River#22"),
+        (#"password: "abc"contraseña:River#22"#, "River#22"),
+        (#"password: "abc"x;пароль:River#22"#, "River#22"),
+        (#"password: "Ab1!"xyz789,user:amy"#, #"Ab1!"xyz789"#),
+        (#"password: "Ab1!"xyz789,año:2030"#, #"Ab1!"xyz789"#),
     ])
     func gluedText(text: String, expected: String) {
         #expect(found(in: text) == [expected])
@@ -147,6 +224,7 @@ struct PasswordLostOrCutTests {
         // The last word looks like a name, but the "," shows that the quote closes.
         (#"{"password": "my fake1 pin:", "user": 1}"#, "my fake1 pin"),
         (#"{"password": "my fake1 pin:"}"#, "my fake1 pin"),
+        (#"password: "my fake1 pin:";"#, "my fake1 pin"),
         // The value ends at the first name after a comma, or at the next quote.
         (#"password: "FakePass1, id: 5, user: "amy""#, "FakePass1"),
         (#"password: "FakePass1 "hello" there"#, "FakePass1"),
@@ -197,6 +275,14 @@ struct PasswordLostOrCutTests {
         "password password: Optional[str]",
         "Change password password reset",
         "PASSWORD=password PORT=5432",
+        "PASSWORD = password DB_HOST=localhost1",
+        "docker run -e PASSWORD=password mysql:8.0",
+        "password: password 192.0.2.10",
+        "Password: password - Username: admin",
+        "PASSWORD=password -> GitHub",
+        "password: <password>",
+        "password: password is required",
+        "my password is :{River#22}",                                            // a template, like {password}
         #"password = input("Password: ").strip()"#,
         "password: ${DB_PASSWORD:-changeme}",
         #"password: "<enter password above>""#,
@@ -222,6 +308,7 @@ struct PasswordLostOrCutTests {
         #"password: "Ab1!"xyz'abc"#,
         #"password: "Ab1!"xyz"abc"#,
         #"password: "Ab1!"id=x1234"#,
+        #"password: "abc"x,user:amy1"#,
         // Empty quotes before the next value.
         #"password: "", user: "amy1""#,
     ])
@@ -238,6 +325,7 @@ struct PasswordLostOrCutTests {
         "\"", "password: \"", "password:\"", "\"password\":", "password: \"a\"b1", "password \"a, user: ",
         "\\", "password: \"\\\\", "password:\"\\\"", "password is -", "password:\n", "'",
         "pw:pw:\"x\"", "pw:'pw:\"", "password=\\\" ",
+        "password: pw: ", "pw: pass: password ", "password is -> pw ", "password: \"a\"b,c:", "(password ",
     ]
 
     /// Seconds of work done by this thread. Waiting for a free processor does

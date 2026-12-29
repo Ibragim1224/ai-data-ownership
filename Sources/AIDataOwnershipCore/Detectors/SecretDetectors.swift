@@ -150,19 +150,16 @@ public struct PasswordDetector: Detector {
     // `(?<![A-Za-z])` instead of `\b`: `\b` fails after "_" (DB_PASSWORD).
     // `[ \t]*` instead of `\s*`: never jump to the next line for the value.
     // After "is", a ":" or "-" is a separator only if it touches "is" or has a
-    // space, a quote or a "(" after it (is :"River#22"). In "my password is
+    // space, a quote or a bracket after it (is :"River#22"). In "my password is
     // -Fake99x" it belongs to the value.
     // `(?<=[ \t])` is the "only spaces" separator: it needs at least one space.
-    // The next word must not be a password word itself: in "password password:
-    // x" or "Password Passcode: x" the second word is the one before the value.
-    // ("password pass=x" is not skipped here, see `withoutKeyNames`.)
     // `[ \t]*+` is possessive (never gives spaces back). With a plain `[ \t]*`
     // on both sides of the empty separator, "password" + N spaces + a line
     // break could be split N*N/2 ways before failing, which is quadratic.
     private static let keyPattern = try! NSRegularExpression(
         pattern: #"(?<![A-Za-z])"# + words + #"\b["']?[ \t]*+"#
-            + #"(:|=|\bis\b(?:[ \t]*+->|[:\-]|[ \t]++[:\-](?=[ \t"'`(]))?|->|-(?=[ \t])"#
-            + #"|(?<=[ \t])(?!"# + words + #"\b["']?[:=]?(?:\s|$)))[ \t]*+(?=\S)"#,
+            + #"(:|=|\bis\b(?:[ \t]*+->|[:\-]|[ \t]++[:\-](?=[ \t"'`(\[{“”„‘’«»]))?|->|-(?=[ \t])|(?<=[ \t]))"#
+            + #"[ \t]*+(?=\S)"#,
         options: [.caseInsensitive]
     )
 
@@ -203,27 +200,53 @@ public struct PasswordDetector: Detector {
         var readUntil = text.startIndex
         var farthestEnd = text.startIndex
         var namesInside = 0
+        // The value that was read last, and if it is only a password word that
+        // can be the start of the next match (see below).
+        var lastEnd = text.startIndex
+        var allowsStrong = false          // before ":", "=" or "is"
+        var allowsWeak = false            // before only spaces, "-" or "->"
+        var lastValueIsPlain = false
         for result in ranges(of: Self.keyPattern, in: text) {
-            guard result.range.lowerBound >= readUntil else { continue }
+            let word = nsText.substring(with: result.match.range(at: 1)).lowercased()
+            let separator = nsText.substring(with: result.match.range(at: 2)).lowercased()
+            let onlySpaces = separator.isEmpty
+            let isWeak = onlySpaces || separator == "-" || separator == "->"
+            let startsInLastValue = result.range.lowerBound < lastEnd
+            let lastValueIsWord = startsInLastValue && (isWeak ? allowsWeak : allowsStrong)
+            guard result.range.lowerBound >= readUntil || lastValueIsWord else { continue }
             let raw = Self.rawValue(at: result.range.upperBound, in: text)
+
+            // In "password: pw: Password is FakePass1" each word is the value of
+            // the word before it. The last one stands before the real value.
+            // With only spaces or a dash after the word this is less clear: in
+            // "PASSWORD=password PORT=5432" the value is "password". So there it
+            // needs another password word before it ("pw: pass: password River#22")
+            // or an arrow ("password is -> password River#22").
+            let valueWord = Self.passwordWord(in: raw.range, of: text)
+            let isThirdWord = startsInLastValue && raw.range.lowerBound >= lastEnd
+            let isArrow = separator.hasPrefix("is") && separator.hasSuffix("->")
+            let isClear = valueWord != nil && (isThirdWord || isArrow)
+            allowsStrong = isClear || valueWord == .plain
+            allowsWeak = isClear || (valueWord == .plain && onlySpaces)
+            let replacesLastValue = lastValueIsWord && lastValueIsPlain
+            lastValueIsPlain = valueWord == .plain
+            lastEnd = raw.range.upperBound
+
             namesInside = raw.range.lowerBound < farthestEnd ? namesInside + 1 : 0
             farthestEnd = max(farthestEnd, raw.range.upperBound)
             if namesInside >= 3 || Self.valueStart(afterKeyAt: raw.range.lowerBound, in: text) == nil {
                 readUntil = raw.range.upperBound
             }
 
-            let word = nsText.substring(with: result.match.range(at: 1)).lowercased()
-            let separator = nsText.substring(with: result.match.range(at: 2)).lowercased()
             let shortWord = word == "pwd" || word == "pass" || word == "pw"
-            let onlySpaces = separator.isEmpty
             if onlySpaces && (word == "pwd" || word == "pass") { continue }
 
             guard let range = Self.trimmed(raw.range, in: text) else { continue }
             var value = text[range]
             // The mark in "is -Fake99x" is reported, but the rules below look
             // at the text after it ("is -Expired", "is :sunshine").
-            if separator == "is" {
-                value = value.drop { $0 == "-" || $0 == ":" }
+            if separator == "is", range.lowerBound == raw.range.lowerBound, value.first == "-" || value.first == ":" {
+                value = value.dropFirst()
                 if Self.isPlaceholder(value) || Self.isCodeTypeWord(value) { continue }
             }
             // After "is" (or a dash) we use a stricter rule on purpose: people
@@ -251,6 +274,10 @@ public struct PasswordDetector: Detector {
                Self.isStateWord(value)
                 || (value.allSatisfy(\.isLetter) && Self.isStateWord(Self.nextWord(after: NSRange(raw.range, in: text), in: nsText))) {
                 continue
+            }
+            // "password: passcode is River#22": "passcode" was not the password.
+            if replacesLastValue, let last = found.last, last.range.upperBound > result.range.lowerBound {
+                found.removeLast()
             }
             found.append(RawValue(range: range, isQuoted: raw.isQuoted))
         }

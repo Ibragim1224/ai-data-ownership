@@ -66,7 +66,7 @@ extension PasswordDetector {
     }
 
     /// The name of the next value: `user:`, `"user" =`.
-    private static let nextName = #"["']?[A-Za-z_][A-Za-z0-9_\-]{0,40}["']?[ \t]*[:=]"#
+    private static let nextName = #"["']?[\p{L}_][\p{L}\p{M}\p{N}_\-]{0,40}["']?[ \t]*[:=]"#
     private static let nextNameAfterComma = try! NSRegularExpression(pattern: #"[,;][ \t]*"# + nextName)
     private static let nextNameAtEnd = try! NSRegularExpression(pattern: #"[\s,;]"# + nextName + #"[ \t]*$"#)
 
@@ -99,16 +99,13 @@ extension PasswordDetector {
         return end
     }
 
-    /// A password word at the start of glued text: `"abc"passcode: …`.
-    private static let passwordWordAtStart = try! NSRegularExpression(
-        pattern: #"^(?:[a-z0-9]{1,20}[_\-]){0,4}"# + words + #"\b"#, options: [.caseInsensitive]
-    )
-
     /// Text glued to the closing quote is a part of the password only when the
     /// quoted part is too short to be one (`"Ab1!"xyz789`). It is not when:
     /// - it has another quote or "=" (the next value: `"Ab1!"id="x"`),
-    /// - it starts with a password word (`"abc"passcode: Str0ng99`),
+    /// - it has another password word (`"abc"passcode: Str0ng99`, also a Spanish
+    ///   or Russian one),
     /// - the "quote" is an apostrophe inside a word (`'doesn't work'`).
+    /// It ends before the name of a next value: `"Ab1!"xyz789,user:amy`.
     private static func endWithGluedText(
         from start: String.Index, close: String.Index, in text: String
     ) -> String.Index {
@@ -118,18 +115,18 @@ extension PasswordDetector {
               afterQuote < scalars.endIndex, isWordCharacter(scalars[afterQuote]) else { return afterQuote }
         var end = afterQuote
         var length = 0
-        var onlyLetters = true
         while end < scalars.endIndex, !scalars[end].properties.isWhitespace {
             guard length < maxQuotedLength, !"\"'=<>".unicodeScalars.contains(scalars[end]) else { return afterQuote }
-            if scalars[end].properties.numericType != nil { onlyLetters = false }
             end = scalars.index(after: end)
             length += 1
         }
-        let isApostrophe = scalars[close] == "'" && onlyLetters
+        if let next = firstMatch(of: nextNameAfterComma, in: text[afterQuote..<end]) { end = next.lowerBound }
+
+        let glued = text[afterQuote..<end]
+        let isApostrophe = scalars[close] == "'"
             && scalars[scalars.index(before: close)].properties.isAlphabetic
-        // The longest name before a password word is about 100 characters.
-        let head = Substring(scalars[afterQuote..<end].prefix(150))
-        if isApostrophe || firstMatch(of: passwordWordAtStart, in: head) != nil { return afterQuote }
+            && !glued.unicodeScalars.contains { $0.properties.numericType != nil }
+        if isApostrophe || firstMatch(of: wordPattern, in: glued) != nil { return afterQuote }
         return end
     }
 
@@ -154,30 +151,64 @@ extension PasswordDetector {
     ///
     /// A name before the word must be all capitals, or all small letters and a
     /// long password word, so `Blue_pass:Fake99` stays one password. The short
-    /// words alone (`Pass:word2024`) are a key only after "--", or with a space
-    /// or a quote next to the separator (`pass: …`, `"pass":…`). `::`, `==`
+    /// words (`Pass:word2024`) and words with a capital first letter
+    /// (`Password:Secret99`) can be the start of a real password. They are a key
+    /// only after "--", or with a space or a quote next to the separator
+    /// (`pass: …`, `"Password":…`). A name never starts with a digit. `::`, `==`
     /// and `://` are not separators.
-    private static let keyAtStart = try! NSRegularExpression(
-        pattern: #"^(?:[{\[(]{0,2}["'`]|[$(]|--?)?"#
-            + #"(?:(?-i:(?:[A-Z0-9]{1,20}[_\-]){1,4})"# + words
-            + #"|(?-i:(?:[a-z0-9]{1,20}[_\-]){0,4})(?:passcode|passwords?|passwd)"#
-            + #"|(?<=--)(?:pwd|pass|pw)"#
-            + #"|(?:pwd|pass|pw)(?=["'` \t]|[:=][ \t"'`]))"#
-            + #"\b["'`]?[ \t]*[:=](?![:=]|//)[ \t]*["'`(]*"#,
-        options: [.caseInsensitive]
-    )
+    private static let keyAtStart = keyExpression(longWord: "(?-i:passcode|passwords?|passwd|PASSCODE|PASSWORDS?|PASSWD)")
+
+    /// The same, but `Password:Secret99` is always a key.
+    private static let keyAtStartAnyCase = keyExpression(longWord: "(?:passcode|passwords?|passwd)")
+
+    private static func keyExpression(longWord: String) -> NSRegularExpression {
+        let smallName = #"(?-i:(?:[a-z0-9]{1,20}[_\-]){0,4})"#
+        return try! NSRegularExpression(
+            pattern: #"^(?:[{\[(]{0,2}["'`]|[$(]|--?)?(?![0-9])"#
+                + #"(?:(?-i:(?:[A-Z0-9]{1,20}[_\-]){1,4})"# + words
+                + "|" + smallName + longWord
+                + #"|(?<=--)"# + words
+                + "|(?:" + smallName + #"(?:passcode|passwords?|passwd)|pwd|pass|pw)(?=["'` \t]|[:=][ \t"'`]))"#
+                + #"\b["'`]?[ \t]*[:=](?![:=]|//)[ \t]*["'`(]*"#,
+            options: [.caseInsensitive]
+        )
+    }
 
     /// If the text at `start` is the name of another password value: where that
     /// value starts. Otherwise nil.
-    static func valueStart(afterKeyAt start: String.Index, in text: String) -> String.Index? {
+    static func valueStart(afterKeyAt start: String.Index, in text: String, anyCase: Bool = false) -> String.Index? {
         // The longest name is about 100 characters.
-        firstMatch(of: keyAtStart, in: Substring(text[start...].unicodeScalars.prefix(150)))?.upperBound
+        let head = Substring(text[start...].unicodeScalars.prefix(150))
+        return firstMatch(of: anyCase ? keyAtStartAnyCase : keyAtStart, in: head)?.upperBound
+    }
+
+    /// A value that ends with a password word, like the "pw:" in
+    /// "password: pw: x". Group 1 = what stands before the word.
+    private static let wordAtEnd = try! NSRegularExpression(
+        pattern: #"^((?:.*[^a-z])?)"# + words + #"["']?(?::|=|->|-)?$"#, options: [.caseInsensitive]
+    )
+
+    /// `plain`: the value is only the word, also after a quote or a bracket
+    /// (`pw:`, `(password`). `withName`: there is more before it (`DB_PASSWORD`,
+    /// `$PASSWORD`, `River#22pw:`), so it may be a real password.
+    enum WordAsValue { case plain, withName }
+
+    /// Tells if the value ends with a password word. That word can be the one
+    /// before the real value: "password: pw: Password is FakePass1".
+    static func passwordWord(in range: Range<String.Index>, of text: String) -> WordAsValue? {
+        let value = String(text[range].unicodeScalars.prefix(151))
+        let whole = NSRange(location: 0, length: (value as NSString).length)
+        guard whole.length <= 150, let match = wordAtEnd.firstMatch(in: value, range: whole) else { return nil }
+        let before = (value as NSString).substring(with: match.range(at: 1))
+        return before.allSatisfy { "\"'`([{*“”„‘’«»".contains($0) } ? .plain : .withName
     }
 
     // MARK: Overlaps
 
     /// Drops a value like `DB_PASSWORD=River#22` when the value after the name
     /// (`River#22`) was found too. A value in quotes is kept as it is.
+    /// Any case counts here: in "my password is Password:Secret99" the value is
+    /// read in one piece, so `Secret99` was not found and nothing is dropped.
     static func withoutKeyNames(_ values: [RawValue], in text: String) -> [Range<String.Index>] {
         let sorted = values.sorted { $0.range.lowerBound < $1.range.lowerBound }
         return sorted.indices.filter { index in
@@ -185,7 +216,8 @@ extension PasswordDetector {
             // The next value that starts later. At most three forms find the same start.
             guard !value.isQuoted,
                   let inner = sorted[(index + 1)...].first(where: { $0.range.lowerBound > value.range.lowerBound }),
-                  let innerStart = valueStart(afterKeyAt: value.range.lowerBound, in: text) else { return true }
+                  let innerStart = valueStart(afterKeyAt: value.range.lowerBound, in: text, anyCase: true)
+            else { return true }
             // The inner value can also stand after a space: "DB_PASSWORD = x".
             return inner.range.lowerBound >= value.range.upperBound && inner.range.lowerBound > innerStart
         }.map { sorted[$0].range }

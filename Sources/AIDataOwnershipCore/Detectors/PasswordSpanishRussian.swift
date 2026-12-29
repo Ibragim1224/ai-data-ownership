@@ -22,7 +22,7 @@ extension PasswordDetector {
     /// - "код-пароль" needs no entry: "пароль" is found after the "-".
     /// - "clave" alone has too many meanings. It counts only in the fixed
     ///   phrases, or when "de/del (la) wifi" comes next.
-    private static let wordPattern: NSRegularExpression = {
+    static let wordPattern: NSRegularExpression = {
         let space = #"[ \t\u00A0]++"#
         let n = #"(?:\u00F1|n\u0303?)"#          // ñ or n
         let o = #"(?:\u00F3|o\u0301?)"#          // ó or o
