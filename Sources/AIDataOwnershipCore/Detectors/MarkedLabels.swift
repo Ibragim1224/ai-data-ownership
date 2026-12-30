@@ -70,13 +70,24 @@ struct TextWithPlainLabels {
     private static let betweenWord = try! NSRegularExpression(
         pattern: #"^(?:is|es|это|number|no\.?)[ \t]*:?$"#, options: [.caseInsensitive])
 
+    /// A ticket or a step: "**Day pass:** $15.00", "**Second pass:** MergeSort".
+    /// "Last pass" and "one pass" are not here: people write the names of
+    /// password managers that way.
+    private static let ticketOrStep = try! NSRegularExpression(
+        pattern: #"\b(?:day|weekend|weekly|monthly|annual|season|boarding|ski|lift|bus|train|rail|metro|transit|city|museum|hall|battle|"#
+            + #"first|second|third|fourth|final|initial|single|two|forward|backward)[ \t-]pass\b"#,
+        options: [.caseInsensitive]
+    )
+
     private static func labels(in text: String) -> [(opening: Range<Int>, closing: Range<Int>)] {
         let nsText = text as NSString
         let found = markedText.matches(in: text, range: NSRange(location: 0, length: nsText.length)).filter { match in
             let content = nsText.substring(with: match.range(at: 3))
             let whole = NSRange(location: 0, length: (content as NSString).length)
             func has(_ pattern: NSRegularExpression) -> Bool { pattern.firstMatch(in: content, range: whole) != nil }
-            return has(PasswordDetector.wordPattern) || has(betweenWord)
+            // "Day pass password" has another password word, so it is a label.
+            let passwordWords = PasswordDetector.wordPattern.numberOfMatches(in: content, range: whole)
+            return passwordWords > (has(ticketOrStep) ? 1 : 0) || has(betweenWord)
                 || (nsText.substring(with: match.range(at: 2)) == "_" && has(numberWord))
         }
         // From UTF-16 to UTF-8, walking through the text once.
@@ -171,10 +182,16 @@ extension Scanner {
 // MARK: - Password rules after a marked label
 
 extension PasswordDetector {
-    /// Values that describe a password: "12-character", "90-day", "SHA-256",
-    /// "VARCHAR(255", "98.50%", "10/12".
+    /// Values that describe a password: "12-character", "8-20-character",
+    /// "8-значный", "12-128", "90-day", "SHA-256", "VARCHAR(255", "98.50%",
+    /// "10/12". And prices: "$15.00", "$1,200", "$10-$15", "€120/year", "15,00€".
+    /// "$123456" has no cents, so it can be a password.
     private static let description = try! NSRegularExpression(
-        pattern: #"^(?:[0-9]{1,3}\+?[-–+]?(?:char(?:acter)?s?|digits?|letters?|symbols?|words?|bits?|days?|hours?|min(?:ute)?s?|months?|bytes?|factor|step)"#
+        pattern: #"^(?:(?:[0-9]{1,2}[-–])?[0-9]{1,3}\+?[-–+]?(?:char(?:acter)?s?|digits?|letters?|symbols?|words?|bits?|days?|hours?|min(?:ute)?s?|months?|bytes?|factor|step"#
+            + #"|caracteres|d[ií]gitos|letras|значн\p{L}{2,3}|символ\p{L}{0,6}|цифр\p{L}{0,4}|букв\p{L}{0,6})"#
+            + #"|[0-9]{1,2}[-–][0-9]{2,3}\+?"#
+            + #"|[$€£¥₽₴₹](?:[0-9]+(?:[.,][0-9]+)+|[0-9]{1,3}(?=[-–/]))(?:[-–][$€£¥₽₴₹]?[0-9]{1,3}(?:[.,][0-9]+)*)?\+?(?:/[a-z]{1,10})?"#
+            + #"|[0-9]+(?:[.,][0-9]+)+[$€£¥₽₴₹]"#
             + #"|(?:sha|aes|md|argon|pbkdf|2fa|mfa|bcrypt|scrypt)-?[0-9]*(?:-?[a-z]{1,8}(?:-[a-z0-9]{1,8}){0,2})?"#
             + #"|(?:n?varchar2?|n?char|character|varbinary|binary|string|text)\([0-9]+(?:,[0-9]+)?\)?"#
             + #"|[0-9.,]+(?:%|/[0-9.,]+))$"#,
@@ -196,8 +213,9 @@ extension PasswordDetector {
         let end = marked.base[marked.endIndex...].prefix(while: isEnd).endIndex
         let tail = marked.base[marked.startIndex..<end].reversed().prefix(while: isEnd)
         if let mark = tail.firstIndex(where: marks.contains), let colon = tail.lastIndex(where: { !marks.contains($0) }) {
-            // Outside the marks, only after a name: "`River#22`:" is a value.
-            if mark < colon || marked.allSatisfy({ $0.isLetter || "_-".contains($0) || isEnd($0) }) { return false }
+            // Outside the marks, only after a name ("**Username/Email**:"):
+            // "`River#22`:" is a value.
+            if mark < colon || marked.allSatisfy({ $0.isLetter || "_-/&".contains($0) || isEnd($0) }) { return false }
         }
         let text = String(marked)
         guard let range = trimmed(text.startIndex..<text.endIndex, in: text, alsoTrimming: marks) else { return false }

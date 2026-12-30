@@ -44,6 +44,12 @@ struct MarkedLabelTests {
         // Another kind keeps its own type, as without marks.
         ("**Password:** help@fake-mail.com", ["email help@fake-mail.com"]),
         ("**Reset password:** +442079460958", ["phone +442079460958"]),
+        // Close to a price, a length, a ticket or a name.
+        ("**Password:** $123456", ["password $123456"]), ("**Password:** Blue$15.00", ["password Blue$15.00"]),
+        ("**Password:** 1234-5678", ["password 1234-5678"]), ("**Password:** Rock/Roll!", ["password Rock/Roll!"]),
+        ("**Password:** `River/22`: ok", ["password River/22"]),
+        ("**Day pass password:** River#22", ["password River#22"]), ("**Last pass:** River#22", ["password River#22"]),
+        ("**WiFi pass:** River#22", ["password River#22"]), ("Day pass: River#22", ["password River#22"]),
     ])
     func otherValues(text: String, expected: [String]) {
         #expect(scan(text) == expected)
@@ -69,6 +75,16 @@ struct MarkedLabelTests {
         "**Username:**\n**Password:**\n**Notes:**", "**Password:**\n**Requirements:** none", "**Password:**\n**Email Address:**",
         "`Username:`\n`Password:`\n`API_KEY:`", "`Password:`\n`User_Name:`", "`Password:` `API_KEY:`", "`Password:`\n`User_Name`:", "**Password**:\n**User_Name**:",
         "**Password:**\n__API_KEY:__", "**Password:**\n*User_Name:*", "**Password**:\n**Requirements**:", "- **Password:**\n- **Security_Question:** pet",
+        "**Password:**\n**Username/Email**:", "**Password**:\n**Site/URL**:", "**Password:**\n**Terms&Rules**:",
+        // a length
+        "**Password:** 12-128 characters", "**Password:** 8–64", "**Password:** 12-16-character minimum",
+        "**Contraseña:** 12-caracteres", "**Пароль:** 8-значный", "**Пароль:** 12-символьный код",
+        // a price
+        "**Pass:** $15.00", "**Pass:** $1,200", "**Pass:** $1,200.50", "**Pass:** €12,50", "**Pass:** 15,00€", "**Pass:** $120/year",
+        "**Pass:** $9.99/month", "**Pass:** $10-$15", "**Pass:** $15.00–$20.00", "**Pass:** $19.99+",
+        // a ticket or a step
+        "**Day pass:** $15.00", "**Day Pass (adult):** A1-2044", "**Boarding pass:** QF-1234", "**1-day pass**: QF-1234", "__Season pass:__ AB-2027",
+        "**First pass:** MergeSort", "**Second pass:** MergeSort", "**Two-pass:** O(n2)", "**Forward pass:** `y=W@x+b`",
         // the label itself is not a value
         "**Password reset:** see below", "**Password Manager:** 1Password", "**Password (old):** none", "**Password strength:** weak",
     ])
@@ -172,6 +188,8 @@ struct MarkedLabelTests {
 
     @Test func aRuleInAnAnswerIsNoValue() {
         #expect(scan("I need 12-character words", answer: "**Password:** 12-character minimum") == [])
+        #expect(scan("is $15.00 a fair price for a day ticket?", answer: "**Pass:** $15.00") == [])
+        #expect(scan("is $15.00 a fair price for a day ticket?", answer: "**Day pass:** $15.00") == [])
     }
 
     // MARK: Leading ":" or "-" (#88)
