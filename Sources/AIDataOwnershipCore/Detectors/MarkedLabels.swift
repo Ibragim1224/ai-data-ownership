@@ -47,12 +47,14 @@ struct TextWithPlainLabels {
     /// - No letter or digit stands before the opening marks, and a space, the
     ///   end of a sentence or a ":" or "=" comes after the closing ones. So
     ///   "my_password_hash" and "ab*c*d9" have no marked text.
-    /// - "_" may stand inside a name: "__DB_PASSWORD:__".
+    /// - "_" may stand inside a name: "__DB_PASSWORD:__". The rule for it is
+    ///   only for text between "_" marks. Between other marks the first rule
+    ///   already reads "_", and a second way would double the time with every "_".
     /// - The parts that look ahead never step back ("*+") or are short
     ///   ("{0,20}+"), so a long row of marks is read in linear time.
     private static let markedText = try! NSRegularExpression(
         pattern: #"(?<![\p{L}\p{M}\p{N}\\*_`])(([*_`])\2{0,2})(?![*_`]*+\s)(?!\2)"#
-            + #"((?:(?!\2)[^\r\n]|(?<=[\p{L}\p{N}])_(?=[\p{L}\p{N}])){1,80}?)"#
+            + #"((?:(?!\2)[^\r\n]|(?<=[\p{L}\p{N}])(?=\2)_(?=[\p{L}\p{N}])){1,80}?)"#
             + #"(\1)(?!\2)(?=[.,;!?)\]}»”"'|*_`]{0,20}+(?:\s|\z)|[ \t*_`]{0,20}+[:=：])"#
     )
 

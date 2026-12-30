@@ -248,4 +248,16 @@ struct MarkedLabelTests {
         let large = bestTime(80_000)
         #expect(large < small * 25, "10 KB: \(small) s, 80 KB: \(large) s")
     }
+
+    /// Long names with "_" inside other marks: each "_" must be read in one way
+    /// only, or every "_" more doubles the time.
+    @Test(arguments: ["`", "*", "**", "_"])
+    func longNamesInMarksScanFast(mark: String) {
+        let name = "test_that_a_user_is_not_able_to_log_in_to_the_app_if_the_pin_is_off_by_one_or_so_and_it_is_set"
+        let text = String(repeating: "\(mark)\(name)\(mark)\n", count: 20)
+        let start = Date()
+        #expect(scan(text) == [])
+        let time = Date().timeIntervalSince(start)
+        #expect(time < 1, "\(time) s")
+    }
 }
