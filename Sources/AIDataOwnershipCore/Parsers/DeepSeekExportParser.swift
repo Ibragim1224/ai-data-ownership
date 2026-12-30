@@ -13,12 +13,13 @@ import Foundation
 /// The text never includes names or content from the export.
 public enum DeepSeekExportError: Error, Equatable, Sendable, CustomStringConvertible {
     /// The data is not valid JSON (or it is cut off, empty, or not UTF-8).
-    /// `DeepSeekExportReader` also throws it when at least one session file was
-    /// unreadable and no chat could be read.
+    /// `DeepSeekExportReader` also throws it when at least one file (a session
+    /// file or a `conversations.json`) was unreadable and no chat could be read.
     case invalidJSON
     /// The JSON is valid, but it is not one chat session (not an object).
     case notAChatSession
-    /// The ZIP or folder has no `chat_sessions/*.json` files.
+    /// The ZIP or folder has no `chat_sessions/*.json` files, and there is no
+    /// `conversations.json` with DeepSeek chats in it either.
     case noChatSessions
 
     public var description: String {
@@ -28,7 +29,7 @@ public enum DeepSeekExportError: Error, Equatable, Sendable, CustomStringConvert
         case .notAChatSession:
             "The file is JSON, but not a DeepSeek chat session."
         case .noChatSessions:
-            "No chat sessions were found. Pick the DeepSeek export ZIP or its unzipped folder."
+            "No chat sessions were found. Pick the DeepSeek export ZIP, its unzipped folder, or its conversations.json file."
         }
     }
 }
@@ -46,10 +47,13 @@ public struct DeepSeekExport: Sendable, Equatable {
     /// Names of attached files (FILE fragments). The attachments themselves
     /// are never opened or scanned.
     public var attachmentFileNames: [String]
-    /// How many sessions were skipped because they have no `id`.
+    /// How many sessions were skipped because they have no `id`. In the
+    /// single-file layout, only chats that also have no text are skipped.
     public var sessionsWithoutIDCount: Int
-    /// How many session files could not be read (bad JSON, not UTF-8, wrong
-    /// shape). They are skipped; the rest of the export is still scanned.
+    /// How many files could not be read: session files and `conversations.json`
+    /// files (bad JSON, not UTF-8, wrong shape). A `conversations.json` that
+    /// breaks a ZIP safety limit also counts here if session files were read.
+    /// They are skipped; the rest of the export is still scanned.
     /// If this is at least 1 and no chat could be read, `DeepSeekExportReader`
     /// throws instead.
     public var unreadableFileCount: Int
@@ -68,6 +72,8 @@ public struct DeepSeekExport: Sendable, Equatable {
 
 /// Reads one `chat_sessions/<id>.json` file from a DeepSeek data export.
 /// One file is one conversation. `DeepSeekExportReader` finds the files.
+/// The other layout, one `conversations.json` with all chats, is read by
+/// `parseSingleFile(data:)` in DeepSeekSingleFileParser.swift.
 ///
 /// **The format is unverified** (see the note at the top of this file), so
 /// the parser is tolerant: missing, null, or odd fields never crash it.
@@ -109,6 +115,9 @@ public enum DeepSeekExportParser {
     /// The suffix added to a message id for its THINK (reasoning) message.
     public static let thinkingSuffix = "#thinking"
 
+    /// The suffix added to a message id for `Node.reply`.
+    static let replySuffix = "#response"
+
     /// Fragment types whose `content` is chat text.
     static let textFragmentTypes: Set<String> = ["REQUEST", "RESPONSE", "TEMPLATE_RESPONSE"]
 
@@ -142,14 +151,19 @@ public enum DeepSeekExportParser {
             return nil
         }
 
-        // 1. Read every message into a flat list of nodes.
+        // Read every message into a flat list of nodes.
         var nodes: [Node] = []
         for (index, item) in ((session["messages"] as? [Any]) ?? []).enumerated() {
             guard let dict = item as? [String: Any] else { continue }
             nodes.append(parseNode(dict, fallbackID: "message-\(index)", fileIndex: index, counts: &counts))
         }
 
-        // 2. Put them in tree order and turn them into messages.
+        return conversation(id: id, session: session, nodes: nodes)
+    }
+
+    /// Puts the nodes in tree order, turns them into messages, and adds the
+    /// title and dates of `session`. Shared by both export layouts.
+    static func conversation(id: String, session: [String: Any], nodes: [Node]) -> Conversation {
         var messages: [Message] = []
         var usedIDs: [String: Int] = [:]
         for node in treeOrder(nodes) {
@@ -160,6 +174,10 @@ public enum DeepSeekExportParser {
 
             if !isBlank(node.text) {
                 messages.append(Message(id: messageID, role: node.role, text: node.text, createdAt: node.date))
+            }
+            if !isBlank(node.reply) {
+                messages.append(Message(id: messageID + replySuffix, role: .assistant,
+                                        text: node.reply, createdAt: node.date))
             }
             if !isBlank(node.thinking) {
                 messages.append(Message(id: messageID + thinkingSuffix, role: .assistant,
@@ -184,49 +202,67 @@ public enum DeepSeekExportParser {
         var parentID: String?
         var role: Role
         var text: String
+        /// The assistant's text when `text` in the same node is the user's.
+        /// Only the single-file layout can have this.
+        var reply = ""
         var thinking: String
         var date: Date?
         var fileIndex: Int
     }
 
+    /// The text found in the `fragments` of one message.
+    struct Fragments {
+        /// REQUEST (user) and RESPONSE / TEMPLATE_RESPONSE (assistant) text, in file order.
+        var text: [(isRequest: Bool, content: String)] = []
+        var thinking: [String] = []
+    }
+
     private static func parseNode(
         _ dict: [String: Any], fallbackID: String, fileIndex: Int, counts: inout DeepSeekExport
     ) -> Node {
-        var textParts: [String] = []
-        var thinkingParts: [String] = []
-        for item in (dict["fragments"] as? [Any]) ?? [] {
-            guard let fragment = item as? [String: Any] else { counts.skippedFragmentCount += 1; continue }
-            let type = ((fragment["type"] as? String) ?? "").uppercased()
-            let content = fragment["content"] as? String
-            if textFragmentTypes.contains(type) {
-                if let content { textParts.append(content) }
-            } else if type == "THINK" {
-                if let content, !isBlank(content) {
-                    thinkingParts.append(content)
-                    counts.thinkingFragmentCount += 1
-                }
-            } else if type == "FILE" {
-                // Only the name. The file's content can hold personal text and is never read.
-                if let name = fileName(fragment) { counts.attachmentFileNames.append(name) }
-            } else {
-                counts.skippedFragmentCount += 1 // SEARCH, tool calls, unknown types
-            }
-        }
-
+        let fragments = readFragments(dict["fragments"], counts: &counts) { fileName($0).map { [$0] } ?? [] }
         let role: Role = (dict["role"] as? String)?.uppercased() == "USER" ? .user : .assistant
         return Node(
             id: idString(dict["id"]) ?? fallbackID,
             parentID: idString(dict["parent_id"]),
             role: role,
-            text: textParts.joined(separator: "\n"),
-            thinking: thinkingParts.joined(separator: "\n"),
+            text: fragments.text.map(\.content).joined(separator: "\n"),
+            thinking: fragments.thinking.joined(separator: "\n"),
             date: date(dict["inserted_at"]),
             fileIndex: fileIndex
         )
     }
 
+    /// Sorts the fragments of one message by type. Adds the number of skipped
+    /// and THINK fragments, and the names of attached files, to `counts`.
+    /// `fileNames` finds the names in a FILE fragment (the layouts differ).
+    static func readFragments(
+        _ value: Any?, counts: inout DeepSeekExport, fileNames: ([String: Any]) -> [String]
+    ) -> Fragments {
+        var result = Fragments()
+        for item in (value as? [Any]) ?? [] {
+            guard let fragment = item as? [String: Any] else { counts.skippedFragmentCount += 1; continue }
+            let type = ((fragment["type"] as? String) ?? "").uppercased()
+            let content = fragment["content"] as? String
+            if textFragmentTypes.contains(type) {
+                if let content { result.text.append((type == "REQUEST", content)) }
+            } else if type == "THINK" {
+                if let content, !isBlank(content) {
+                    result.thinking.append(content)
+                    counts.thinkingFragmentCount += 1
+                }
+            } else if type == "FILE" {
+                // Only the name. The file's content can hold personal text and is never read.
+                counts.attachmentFileNames += fileNames(fragment)
+            } else {
+                counts.skippedFragmentCount += 1 // SEARCH, tool calls, unknown types
+            }
+        }
+        return result
+    }
+
     /// The file name of a FILE fragment. The field name is a guess, so a few are tried.
-    private static func fileName(_ fragment: [String: Any]) -> String? {
+    static func fileName(_ fragment: [String: Any]) -> String? {
         for key in ["file_name", "filename", "name"] {
             if let name = fragment[key] as? String, !isBlank(name) { return name }
         }
@@ -333,7 +369,7 @@ public enum DeepSeekExportParser {
     }
 
     /// Decodes JSON. A UTF-8 byte order mark at the start is skipped.
-    private static func decode(_ data: Data) throws -> Any {
+    static func decode(_ data: Data) throws -> Any {
         let body = data.starts(with: [0xEF, 0xBB, 0xBF]) ? Data(data.dropFirst(3)) : data
         do {
             return try JSONSerialization.jsonObject(with: body, options: .fragmentsAllowed)
@@ -342,12 +378,12 @@ public enum DeepSeekExportParser {
         }
     }
 
-    private static func isBlank(_ text: String) -> Bool {
+    static func isBlank(_ text: String) -> Bool {
         text.allSatisfy(\.isWhitespace)
     }
 
     /// See `ChatGPTExportParser`: drains Foundation objects per item on Apple platforms.
-    private static func withObjectPool<T>(_ work: () throws -> T) throws -> T {
+    static func withObjectPool<T>(_ work: () throws -> T) throws -> T {
         #if canImport(ObjectiveC)
         return try autoreleasepool(invoking: work)
         #else
