@@ -49,6 +49,7 @@ struct MarkedLabelTests {
         ("**Password:** 1234-5678", ["password 1234-5678"]), ("**Password:** Rock/Roll!", ["password Rock/Roll!"]),
         ("**Password:** `River/22`: ok", ["password River/22"]),
         ("**Day pass password:** River#22", ["password River#22"]), ("**Last pass:** River#22", ["password River#22"]),
+        ("**Initial pass:** River#22", ["password River#22"]),
         ("**WiFi pass:** River#22", ["password River#22"]), ("Day pass: River#22", ["password River#22"]),
     ])
     func otherValues(text: String, expected: [String]) {
@@ -81,16 +82,17 @@ struct MarkedLabelTests {
         "**Contraseña:** 12-caracteres", "**Пароль:** 8-значный", "**Пароль:** 12-символьный код",
         // a price
         "**Pass:** $15.00", "**Pass:** $1,200", "**Pass:** $1,200.50", "**Pass:** €12,50", "**Pass:** 15,00€", "**Pass:** $120/year",
-        "**Pass:** $9.99/month", "**Pass:** $10-$15", "**Pass:** $15.00–$20.00", "**Pass:** $19.99+",
+        "**Pass:** $9.99/month", "**Pass:** $10-$15", "**Pass:** $15.00–$20.00", "**Pass:** $19.99+", "**Pass:** US$15.00", "**Pass:** ~$15.00",
         // a ticket or a step
         "**Day pass:** $15.00", "**Day Pass (adult):** A1-2044", "**Boarding pass:** QF-1234", "**1-day pass**: QF-1234", "__Season pass:__ AB-2027",
-        "**First pass:** MergeSort", "**Second pass:** MergeSort", "**Two-pass:** O(n2)", "**Forward pass:** `y=W@x+b`",
+        "**First pass:** MergeSort", "**Second pass:** MergeSort", "**2nd pass:** MergeSort", "**Two-pass:** O(n2)", "**Forward pass:** `y=W@x+b`",
         // the label itself is not a value
         "**Password reset:** see below", "**Password Manager:** 1Password", "**Password manager**: Bitwarden",
         // the word after "password" is not a value
         "**Use a password manager**", "1. **Use a password manager.** It helps", "Get a *password manager*, please", "__Password reset__ link",
         "### **Password security**", "**Change your password regularly** and safely", "**Use a password  manager** (like Bitwarden)",
-        // no value "**Password (old):** none", "**Password strength:** weak",
+        // no value
+        "**Password (old):** none", "**Password strength:** weak",
     ])
     func rulesAndExplanationsStayQuiet(text: String) {
         #expect(scan(text) == [])
@@ -136,7 +138,8 @@ struct MarkedLabelTests {
     @Test(arguments: [
         ("password: **River#22**", "**River#22**"), ("password: *pass*!River22", "*pass*!River22"),
         ("password: **blue-password**", "**blue-password**"), ("my password is Moon*9*x!", "Moon*9*x!"),
-        ("**Password: Sun*!**", "Sun*!**"), ("**my password is sunshine**", "sunshine**"), ("**Password sunshine7**", "sunshine7"), ("Password:\n`Pass:Blue77`!", "Pass:Blue77`!"),
+        ("**Password: Sun*!**", "Sun*!**"), ("**my password is sunshine**", "sunshine**"), ("**Password sunshine7**", "sunshine7"),
+        ("**password Ab12!**", "Ab12!**"), ("Password:\n`Pass:Blue77`!", "Pass:Blue77`!"),
         ("password: **pass:**!River22", "**pass:**!River22"), ("password: **my-pass:**", "**my-pass:**"),
         ("**Password:** **River#22**", "**River#22**"), ("**Password:** *Blue-44*", "*Blue-44*"), ("**Password:** __RiverSide__", "__RiverSide__"),
     ])
@@ -210,6 +213,34 @@ struct MarkedLabelTests {
 
     private func known(_ value: String) -> KnownValue? {
         KnownValue(kind: .password, range: value.startIndex..<value.endIndex, in: value)
+    }
+
+    /// The password in the title is the same one, also when something stands
+    /// right next to it in the message.
+    @Test(arguments: [
+        "password: River#22<br>", "password: River#22</b>", "password: `River#22`<br>", "password: **River#22**<br>**User:**",
+        "password: [River#22]", "**Password:** [River#22]", "**Password:** River#22<br>", "**Password:** **River#22**(old)",
+        "**Password:** `River#22`/`amy`", "**Password:** **River#22**/amy", "**password** River#22**\"x,",
+    ])
+    func somethingNextToAPassword(text: String) throws {
+        for value in ["River#22", "482913"] {
+            let text = text.replacingOccurrences(of: "River#22", with: value)
+            let found = Scanner(detectors: AIDataOwnershipCore.defaultDetectors)
+                .scan([Conversation(id: "c", title: "", createdAt: nil, updatedAt: nil,
+                                    messages: [Message(id: "u", role: .user, text: text, createdAt: nil)])])
+            let finder = KnownValueDetector(found.compactMap { KnownValue(kind: $0.kind, range: $0.range, in: text) })
+            #expect(Masker.maskTitle("\(value) login", detectors: [], knownValues: finder) == "******** login", "\(text)")
+        }
+    }
+
+    /// The part inside must be a clear password by itself.
+    @Test func partsThatAreNoPassword() {
+        #expect(scan("Should I use SHA-256?", answer: "**Password:** SHA-256<br>") == [])
+        #expect(scan("Is 12-character ok?", answer: "Your password is [12-character]") == [])
+        #expect(scan("Is River#22 ok?", answer: "**Password:** River#22<br>") == ["password River#22"])
+        #expect(known("[Ab#12]")?.searchTexts == ["[Ab#12]"])        // the rest is too short
+        #expect(known("Ab1__River#22")?.searchTexts == ["Ab1__River#22"])
+        #expect(known("**River#22**(old")?.searchTexts == ["**River#22**(old", "River#22"])
     }
 
     @Test func partsOfAKnownPassword() {

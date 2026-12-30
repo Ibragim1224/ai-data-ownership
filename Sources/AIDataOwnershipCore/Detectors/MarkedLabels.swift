@@ -72,10 +72,10 @@ struct TextWithPlainLabels {
 
     /// A ticket or a step: "**Day pass:** $15.00", "**Second pass:** MergeSort".
     /// "Last pass" and "one pass" are not here: people write the names of
-    /// password managers that way.
+    /// password managers that way. "Initial pass" can be the first password.
     private static let ticketOrStep = try! NSRegularExpression(
         pattern: #"\b(?:day|weekend|weekly|monthly|annual|season|boarding|ski|lift|bus|train|rail|metro|transit|city|museum|hall|battle|"#
-            + #"first|second|third|fourth|final|initial|single|two|forward|backward)[ \t-]pass\b"#,
+            + #"first|second|third|fourth|1st|2nd|3rd|4th|final|single|two|forward|backward)[ \t-]pass\b"#,
         options: [.caseInsensitive]
     )
 
@@ -193,7 +193,7 @@ extension PasswordDetector {
         pattern: #"^(?:(?:[0-9]{1,2}[-–])?[0-9]{1,3}\+?[-–+]?(?:char(?:acter)?s?|digits?|letters?|symbols?|words?|bits?|days?|hours?|min(?:ute)?s?|months?|bytes?|factor|step"#
             + #"|caracteres|d[ií]gitos|letras|значн\p{L}{2,3}|символ\p{L}{0,6}|цифр\p{L}{0,4}|букв\p{L}{0,6})"#
             + #"|[0-9]{1,2}[-–][0-9]{2,3}\+?"#
-            + #"|[$€£¥₽₴₹](?:[0-9]+(?:[.,][0-9]+)+|[0-9]{1,3}(?=[-–/]))(?:[-–][$€£¥₽₴₹]?[0-9]{1,3}(?:[.,][0-9]+)*)?\+?(?:/[a-z]{1,10})?"#
+            + #"|(?:~|[A-Z]{1,3})?[$€£¥₽₴₹](?:[0-9]+(?:[.,][0-9]+)+|[0-9]{1,3}(?=[-–/]))(?:[-–][$€£¥₽₴₹]?[0-9]{1,3}(?:[.,][0-9]+)*)?\+?(?:/[a-z]{1,10})?"#
             + #"|[0-9]+(?:[.,][0-9]+)+[$€£¥₽₴₹]"#
             + #"|(?:sha|aes|md|argon|pbkdf|2fa|mfa|bcrypt|scrypt)-?[0-9]*(?:-?[a-z]{1,8}(?:-[a-z0-9]{1,8}){0,2})?"#
             + #"|(?:n?varchar2?|n?char|character|varbinary|binary|string|text)\([0-9]+(?:,[0-9]+)?\)?"#

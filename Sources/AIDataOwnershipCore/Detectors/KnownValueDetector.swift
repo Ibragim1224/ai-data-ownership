@@ -1,3 +1,5 @@
+import Foundation
+
 /// A sensitive value found in one place, prepared to be looked for in another:
 /// from an AI answer in the user's messages, or from a message in chat titles.
 ///
@@ -23,8 +25,8 @@ struct KnownValue {
     let text: String
     let form: Form
     /// The texts to look for. Usually one. Two for a phone number (with and
-    /// without the US/Canada country code 1) and for a password that may have
-    /// a mark at its end (":River#22" and "River#22").
+    /// without the US/Canada country code 1) and for a password with something
+    /// around it (":River#22", "[River#22]", "River#22<br>" and "River#22").
     let searchTexts: [String]
 
     /// `nil` when the value is too short or too ordinary to be looked for.
@@ -45,7 +47,7 @@ struct KnownValue {
             guard let range = Self.withoutMarks(range, in: text),
                   PasswordDetector.hasDigitOrSymbol(text[range]) else { return nil }
             let value = String(text[range])
-            let core = Self.withoutEndMarks(value)
+            let core = Self.core(of: value)
             // A password with only digits is a number too: it must not be cut
             // out of a longer number. It still has to be written the same way.
             let number = Self.compact(core)
@@ -85,14 +87,25 @@ struct KnownValue {
         return PasswordDetector.trimmed(lower..<upper, in: text)
     }
 
-    /// In "my password is :River#22" and "River#22**" the mark at the end may
-    /// belong to the password or not. This is the part that is the same in
-    /// both, if it is long enough to be looked for by itself.
-    private static func withoutEndMarks(_ value: String) -> String {
+    /// A closing mark or an HTML tag in the middle of a value.
+    private static let endOfCore = try! NSRegularExpression(pattern: #"\*\*|__|`|</?[A-Za-z][A-Za-z0-9]{0,10}/?(?:>|$)"#)
+
+    /// The password without what stands right next to it: ":River#22",
+    /// "River#22**", "[River#22]", "River#22<br>", "**River#22**(old". Such a
+    /// character may belong to the password or not, so both texts are looked
+    /// for. This is the whole value again when the rest is too short, or a word
+    /// that describes a password ("SHA-256<br>").
+    private static func core(of value: String) -> String {
         var core = Substring(value)
-        while let first = core.first, ":-*_".contains(first) { core.removeFirst() }
-        while let last = core.last, "*_".contains(last) { core.removeLast() }
-        return core.count >= minLength && PasswordDetector.hasDigitOrSymbol(core) ? String(core) : value
+        while let first = core.first, ":-*_`\"'“‘«([{<".contains(first) { core.removeFirst() }
+        let string = String(core)
+        if let end = endOfCore.firstMatch(in: string, range: NSRange(location: 0, length: (string as NSString).length)) {
+            core = core.prefix((string as NSString).substring(to: end.range.location).count)
+        }
+        while let last = core.last, "*_`\"'”’»)]}>".contains(last) { core.removeLast() }
+        // The last rule also checks the length.
+        guard PasswordDetector.hasDigitOrSymbol(core), PasswordDetector.isClearAfterMarkedLabel(core) else { return value }
+        return String(core)
     }
 
     // MARK: Is it the same value?
