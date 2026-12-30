@@ -188,8 +188,14 @@ extension PasswordDetector {
     /// ordinary word, and "**Notes:**" is the next label of an empty form.
     static func isClearAfterMarkedLabel(_ marked: Substring) -> Bool {
         let marks: Set<Character> = ["*", "_", "`"]
-        if marked.last.map(marks.contains) == true, let last = marked.last(where: { !marks.contains($0) }), ":：".contains(last) {
-            return false
+        // The detector leaves out marks and a ":" at the end, so look there too:
+        // "`API_KEY:`" and "`User_Name`:" are labels.
+        let isEnd = { (character: Character) in marks.contains(character) || ":：".contains(character) }
+        let end = marked.base[marked.endIndex...].prefix(while: isEnd).endIndex
+        let tail = marked.base[marked.startIndex..<end].reversed().prefix(while: isEnd)
+        if let mark = tail.firstIndex(where: marks.contains), let colon = tail.lastIndex(where: { !marks.contains($0) }) {
+            // Outside the marks, only after a name: "`River#22`:" is a value.
+            if mark < colon || marked.allSatisfy({ $0.isLetter || "_-".contains($0) || isEnd($0) }) { return false }
         }
         let text = String(marked)
         guard let range = trimmed(text.startIndex..<text.endIndex, in: text, alsoTrimming: marks) else { return false }

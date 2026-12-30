@@ -23,6 +23,7 @@ struct MarkedLabelTests {
         "_Password:_ River#22", "_Password_: River#22", "`Password:` River#22", "`password`: River#22",
         "**`password`**: River#22", "**_Password:_** River#22", "- **WiFi password:** River#22", "> **Password:** River#22",
         "**Password:** `River#22`", "**Password:** \"River#22\"", "**Password :** River#22", "**Password: ** River#22", "**\u{1F511} Password:** River#22",
+        "`Password:` `River#22`: keep it",
         "**Password:**\nRiver#22", "**Password**:\r\nRiver#22", "**Password:**\tRiver#22",
         "**DB_PASSWORD:** River#22", "__DB_PASSWORD:__ River#22", "`DB_PASSWORD`=River#22", "**pw:** River#22", "**Pass**: River#22",
         "my **password** **is** River#22", "River#22 is my **password**",
@@ -66,6 +67,7 @@ struct MarkedLabelTests {
         "**Password:** [YOUR_PASSWORD]", "**Password:** **[YOUR_PASSWORD]**", "**Password:** [Reset](/settings)",
         // an empty form: the next label is no value
         "**Username:**\n**Password:**\n**Notes:**", "**Password:**\n**Requirements:** none", "**Password:**\n**Email Address:**",
+        "`Username:`\n`Password:`\n`API_KEY:`", "`Password:`\n`User_Name:`", "`Password:` `API_KEY:`", "`Password:`\n`User_Name`:", "**Password**:\n**User_Name**:",
         "**Password:**\n__API_KEY:__", "**Password:**\n*User_Name:*", "**Password**:\n**Requirements**:", "- **Password:**\n- **Security_Question:** pet",
         // the label itself is not a value
         "**Password reset:** see below", "**Password Manager:** 1Password", "**Password (old):** none", "**Password strength:** weak",
