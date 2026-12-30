@@ -49,7 +49,7 @@ struct MarkedLabelTests {
         ("**Password:** 1234-5678", ["password 1234-5678"]), ("**Password:** Rock/Roll!", ["password Rock/Roll!"]),
         ("**Password:** `River/22`: ok", ["password River/22"]),
         ("**Day pass password:** River#22", ["password River#22"]), ("**Last pass:** River#22", ["password River#22"]),
-        ("**Initial pass:** River#22", ["password River#22"]),
+        ("**Initial pass:** River#22", ["password River#22"]), ("**Password:** Max$12.05", ["password Max$12.05"]),
         ("**WiFi pass:** River#22", ["password River#22"]), ("Day pass: River#22", ["password River#22"]),
     ])
     func otherValues(text: String, expected: [String]) {
@@ -82,7 +82,7 @@ struct MarkedLabelTests {
         "**Contraseña:** 12-caracteres", "**Пароль:** 8-значный", "**Пароль:** 12-символьный код",
         // a price
         "**Pass:** $15.00", "**Pass:** $1,200", "**Pass:** $1,200.50", "**Pass:** €12,50", "**Pass:** 15,00€", "**Pass:** $120/year",
-        "**Pass:** $9.99/month", "**Pass:** $10-$15", "**Pass:** $15.00–$20.00", "**Pass:** $19.99+", "**Pass:** US$15.00", "**Pass:** ~$15.00",
+        "**Pass:** $9.99/month", "**Pass:** $10-$15", "**Pass:** $15.00–$20.00", "**Pass:** $19.99+", "**Pass:** US$15.00", "**Pass:** CA$15.00", "**Pass:** R$15.00", "**Pass:** ~$15.00",
         // a ticket or a step
         "**Day pass:** $15.00", "**Day Pass (adult):** A1-2044", "**Boarding pass:** QF-1234", "**1-day pass**: QF-1234", "__Season pass:__ AB-2027",
         "**First pass:** MergeSort", "**Second pass:** MergeSort", "**2nd pass:** MergeSort", "**Two-pass:** O(n2)", "**Forward pass:** `y=W@x+b`",
@@ -181,7 +181,7 @@ struct MarkedLabelTests {
     @Test func titles() {
         #expect(Masker.maskTitle("**Password:** River#22", detectors: []) == "**Password:** ********")
         #expect(Masker.maskTitle("__SSN:__ 326-78-6771 form", detectors: []) == "__SSN:__ ***-**-6771 form")
-        let finder = KnownValueDetector([known("Moon!4411")!])
+        let finder = KnownValueDetector(known("Moon!4411"))
         #expect(Masker.maskTitle("Moon!4411 and **Password:** River#22", detectors: [], knownValues: finder)
             == "******** and **Password:** ********")
     }
@@ -205,14 +205,22 @@ struct MarkedLabelTests {
     func aLeadingMarkDoesNotHideTheSamePassword(value: String) {
         let text = "my password is \(value)"
         #expect(scan(text) == ["password \(value)"])
-        #expect(known(value)?.searchTexts == [value, "River#22"])
-        let finder = KnownValueDetector([known(value)!])
+        #expect(known(value).map(\.text) == [value, "River#22"])
+        let finder = KnownValueDetector(known(value))
         #expect(Masker.maskTitle("River#22 login", detectors: [], knownValues: finder) == "******** login")
         #expect(Masker.maskTitle("\(value) login", detectors: [], knownValues: finder) == "******** login")
     }
 
-    private func known(_ value: String) -> KnownValue? {
-        KnownValue(kind: .password, range: value.startIndex..<value.endIndex, in: value)
+    private func known(_ value: String) -> [KnownValue] {
+        KnownValue.values(kind: .password, range: value.startIndex..<value.endIndex, in: value)
+    }
+
+    /// The chat title in a report about one message.
+    private func reportTitle(_ title: String, message text: String) -> String? {
+        let chat = Conversation(id: "c", title: title, createdAt: nil, updatedAt: nil,
+                                messages: [Message(id: "u", role: .user, text: text, createdAt: nil)])
+        let findings = Scanner(detectors: AIDataOwnershipCore.defaultDetectors).scan([chat])
+        return ScanReport(conversations: [chat], findings: findings).findings.first?.conversationTitle
     }
 
     /// The password in the title is the same one, also when something stands
@@ -220,16 +228,12 @@ struct MarkedLabelTests {
     @Test(arguments: [
         "password: River#22<br>", "password: River#22</b>", "password: `River#22`<br>", "password: **River#22**<br>**User:**",
         "password: [River#22]", "**Password:** [River#22]", "**Password:** River#22<br>", "**Password:** **River#22**(old)",
-        "**Password:** `River#22`/`amy`", "**Password:** **River#22**/amy", "**password** River#22**\"x,",
+        "**Password:** `River#22`/`amy`", "**Password:** **River#22**/amy", "**password** River#22**\"x,", "my password is River#22!", "**Password:** River#22(old)",
     ])
     func somethingNextToAPassword(text: String) throws {
         for value in ["River#22", "482913"] {
             let text = text.replacingOccurrences(of: "River#22", with: value)
-            let found = Scanner(detectors: AIDataOwnershipCore.defaultDetectors)
-                .scan([Conversation(id: "c", title: "", createdAt: nil, updatedAt: nil,
-                                    messages: [Message(id: "u", role: .user, text: text, createdAt: nil)])])
-            let finder = KnownValueDetector(found.compactMap { KnownValue(kind: $0.kind, range: $0.range, in: text) })
-            #expect(Masker.maskTitle("\(value) login", detectors: [], knownValues: finder) == "******** login", "\(text)")
+            #expect(reportTitle("\(value) login", message: text) == "******** login", "\(text)")
         }
     }
 
@@ -238,36 +242,57 @@ struct MarkedLabelTests {
         #expect(scan("Should I use SHA-256?", answer: "**Password:** SHA-256<br>") == [])
         #expect(scan("Is 12-character ok?", answer: "Your password is [12-character]") == [])
         #expect(scan("Is River#22 ok?", answer: "**Password:** River#22<br>") == ["password River#22"])
-        #expect(known("[Ab#12]")?.searchTexts == ["[Ab#12]"])        // the rest is too short
-        #expect(known("Ab1__River#22")?.searchTexts == ["Ab1__River#22"])
-        #expect(known("**River#22**(old")?.searchTexts == ["**River#22**(old", "River#22"])
+        #expect(known("[Ab#12]").map(\.text) == ["[Ab#12]"])        // the rest is too short
+        #expect(known("Ab1__River#22").map(\.text) == ["Ab1__River#22"])
+        #expect(known("__Summer2024__Love!").map(\.text) == ["__Summer2024__Love!", "Summer2024__Love", "Summer2024"])
+        #expect(known("**River#22**(old").map(\.text) == ["**River#22**(old", "River#22**(old", "River#22"])
     }
 
     @Test func partsOfAKnownPassword() {
-        #expect(known("River#22**")?.searchTexts == ["River#22**", "River#22"])
-        #expect(known("River#22")?.searchTexts == ["River#22"])
-        #expect(known("-abc12")?.searchTexts == ["-abc12"])       // the rest is too short
-        #expect(known(":sunshine")?.searchTexts == [":sunshine"])  // the rest is an ordinary word
+        #expect(known("River#22**").map(\.text) == ["River#22**", "River#22"])
+        #expect(known("River#22").map(\.text) == ["River#22"])
+        #expect(known("-abc12").map(\.text) == ["-abc12"])       // the rest is too short
+        #expect(known(":sunshine").map(\.text) == [":sunshine"])  // the rest is an ordinary word
         // Only digits: a number, which is not cut out of a longer one.
-        #expect(known("-482913")?.text == "482913")
-        #expect(KnownValueDetector([known("-482913")!]).detect(in: "order 482913-99").isEmpty)
-        #expect(KnownValueDetector([known("-482913")!]).detect(in: "is 482913 ok").count == 1)
+        #expect(known("-482913").last?.text == "482913")
+        #expect(KnownValueDetector(known("-482913")).detect(in: "order 482913-99").isEmpty)
+        #expect(KnownValueDetector(known("-482913")).detect(in: "is 482913 ok").count == 1)
     }
 
-    /// Both forms of one password start at the same place: the longer one wins,
-    /// every time.
-    @Test func theLongestFormIsFound() {
-        for value in ["River#22**", "River#22*", "River#22__**"] {
-            for _ in 0..<20 {
-                let text = "\(value) login and River#22"
-                let found = KnownValueDetector([known(value)!]).detect(in: text).map { String(text[$0.range]) }
-                #expect(found == [value, "River#22"])
-            }
+    /// The whole password is always looked for, also when the part before the
+    /// marks has only digits.
+    @Test(arguments: ["482913__Love!", "482913**Aa", "482913<Abc>", "482913`Aa", "River#22__work", "River#22**", "River#22__**"])
+    func theWholePasswordIsFound(value: String) {
+        #expect(reportTitle("\(value) login", message: "password: \(value)") == "******** login")
+        for values in [known(value), known(value).reversed()] {
+            let finder = KnownValueDetector(values)
+            #expect(Masker.maskTitle("\(value) login", detectors: [], knownValues: finder) == "******** login")
         }
-        // Also when the shorter password is known by itself.
-        let text = "River#22** login"
-        let found = KnownValueDetector([known("River#22")!, known("River#22**")!]).detect(in: text)
-        #expect(found.map { String(text[$0.range]) }.contains("River#22**"))
+    }
+
+    /// Two passwords that start the same are two passwords.
+    @Test func similarPasswords() {
+        func values(_ first: String, _ second: String, answer: String) -> [String] {
+            let texts = [first, second]
+            var messages = texts.enumerated().map { Message(id: "\($0.offset)", role: .user, text: $0.element, createdAt: nil) }
+            messages.append(Message(id: "a", role: .assistant, text: answer, createdAt: nil))
+            return Scanner(detectors: AIDataOwnershipCore.defaultDetectors)
+                .scan([Conversation(id: "c", title: "", createdAt: nil, updatedAt: nil, messages: messages)])
+                .map { String(texts[Int($0.messageId)!][$0.range]) }
+        }
+        #expect(values("my password is River#22", "and is River#22__work any better?", answer: "Your password River#22__work is a bit longer.")
+            == ["River#22", "River#22__work"])
+        #expect(values("my password is River#22__work", "River#22 was the old one, is it weak?", answer: "Your password River#22 is weak.")
+            == ["River#22__work", "River#22"])
+        #expect(values("River#22 is old", "and River#22** is new", answer: "Your password River#22** is ok.") == ["River#22", "River#22**"])
+        // The part of a value that is reported is the same password.
+        #expect(values("River#22<br> is it ok?", "River#22 I mean", answer: "password: River#22<br>") == ["River#22<br>"])
+        #expect(values("password: River#22<br>", "River#22 I mean", answer: "password: River#22<br>") == ["River#22<br>"])
+        // Unless an answer also names it alone.
+        #expect(values("River#22__work", "or River#22 ?", answer: "password: River#22__work or password: River#22")
+            == ["River#22__work", "River#22"])
+        #expect(values("my password is Summer2024", "or Summer2024* instead?", answer: "Your password Summer2024* is stronger.").count == 2)
+        #expect(scan("482913__Love! is it ok?", answer: "Your password 482913__Love! is ok.") == ["password 482913__Love!"])
     }
 
     // MARK: "pass" and "pwd" before another password word

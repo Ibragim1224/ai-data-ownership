@@ -120,12 +120,16 @@ public struct Scanner: Sendable {
         guard !scanned.isEmpty else { return }   // the user wrote nothing
 
         var candidates: [KnownValue] = []
+        var parts: [KnownValue] = []   // after the whole values, because of two equal ones the first is kept
         for message in conversation.messages + conversation.earlierMessages where message.role == .assistant {
-            candidates += matches(in: message.text).compactMap {
-                KnownValue(kind: $0.kind, range: $0.range, in: message.text)
+            for match in matches(in: message.text) {
+                let values = KnownValue.values(kind: match.kind, range: match.range, in: message.text)
+                candidates += values.prefix(1)
+                parts += values.dropFirst()
             }
         }
         guard !candidates.isEmpty else { return }
+        candidates += parts
 
         var reported = Set<String>()
         for item in scanned {
@@ -133,7 +137,7 @@ public struct Scanner: Sendable {
                 reported.formUnion(KnownValue.names(ofReported: finding.range, kind: finding.kind, in: item.message.text))
             }
         }
-        candidates.removeAll { !reported.isDisjoint(with: $0.names) }
+        candidates.removeAll { $0.isReported(in: reported) }
         // If two answers give one value different kinds, the most severe wins.
         let finder = KnownValueDetector(Severity.allCases.reversed().flatMap { severity in
             candidates.filter { $0.kind.severity == severity }
@@ -158,7 +162,7 @@ public struct Scanner: Sendable {
     ) -> [DetectedMatch] {
         let text = item.message.text
         let matches = finder.matches(in: text)
-            .filter { reported.isDisjoint(with: finder.values[$0.value].names) }
+            .filter { !finder.values[$0.value].isReported(in: reported) }
             .sorted { a, b in
                 let (first, second) = (finder.values[a.value].kind.severity, finder.values[b.value].kind.severity)
                 if first != second { return first > second }
@@ -182,10 +186,10 @@ public struct Scanner: Sendable {
 
         var kept: [KnownValueDetector.Match] = []
         for match in matches {
-            let names = finder.values[match.value].names
-            guard reported.isDisjoint(with: names), !isTaken[match.bytes].contains(true) else { continue }
+            let value = finder.values[match.value]
+            guard !value.isReported(in: reported), !isTaken[match.bytes].contains(true) else { continue }
             for i in match.bytes { isTaken[i] = true }
-            reported.formUnion(names)
+            reported.formUnion(value.names)
             kept.append(match)
         }
         let ranges = KnownValueDetector.stringRanges(kept.map(\.bytes), in: text)
