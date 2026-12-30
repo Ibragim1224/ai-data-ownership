@@ -533,7 +533,7 @@ struct DeepSeekSingleFileReaderTests {
         var damaged = FakeZip.Entry.stored("conversations.json", json)
         damaged.crc32 ^= 1
 
-        let cases: [(FakeZip.Entry, any Error & Equatable)] = [
+        let cases: [(FakeZip.Entry, any Error)] = [
             (.deflateRaw("conversations.json", compressed: Data(count: 10), uncompressedSize: 1 << 30), ZipError.compressionRatioTooHigh),
             (damaged, ZipError.badChecksum),
             (link, DeepSeekExportError.noChatSessions),
@@ -542,8 +542,8 @@ struct DeepSeekSingleFileReaderTests {
         ]
         for (number, (entry, expected)) in cases.enumerated() {
             let zip = try FakeZip([entry]).write(in: temp, name: "\(number).zip")
-            let error = #expect(throws: (any Error).self) { try DeepSeekExportReader.read(zip, tempDirectory: out) }
-            #expect(error.map { "\($0)" } == "\(expected)")
+            #expect(performing: { try DeepSeekExportReader.read(zip, tempDirectory: out) },
+                    throws: { "\($0)" == "\(expected)" })
             #expect(filesIn(out).isEmpty)
         }
     }
