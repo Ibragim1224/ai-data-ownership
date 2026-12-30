@@ -189,12 +189,13 @@ extension PasswordDetector {
     /// "8-значный", "12-128", "90-day", "SHA-256", "VARCHAR(255", "98.50%",
     /// "10/12". And prices: "$15.00", "$1,200", "$10-$15", "€120/year", "15,00€".
     /// "$123456" has no cents, so it can be a password, and "Max$12.05" too:
-    /// only the names of dollars can stand before the "$" ("US$15.00").
+    /// only the names of dollars and pesos can stand before the "$"
+    /// ("US$15.00", "S$15.00", "MX$150.00").
     private static let description = try! NSRegularExpression(
         pattern: #"^(?:(?:[0-9]{1,2}[-–])?[0-9]{1,3}\+?[-–+]?(?:char(?:acter)?s?|digits?|letters?|symbols?|words?|bits?|days?|hours?|min(?:ute)?s?|months?|bytes?|factor|step"#
             + #"|caracteres|d[ií]gitos|letras|значн\p{L}{2,3}|символ\p{L}{0,6}|цифр\p{L}{0,4}|букв\p{L}{0,6})"#
             + #"|[0-9]{1,2}[-–][0-9]{2,3}\+?"#
-            + #"|(?:~|(?-i:US|CA|AU|NZ|HK|SG|A|C|R)(?=[$]))?[$€£¥₽₴₹](?:[0-9]+(?:[.,][0-9]+)+|[0-9]{1,3}(?=[-–/]))(?:[-–][$€£¥₽₴₹]?[0-9]{1,3}(?:[.,][0-9]+)*)?\+?(?:/[a-z]{1,10})?"#
+            + #"|(?:~|(?-i:(?:US|CA|AU|NZ|HK|SG)D?|MXN?|COL?|CLP?|ARS?|NT|RD|TT|BZ|EC|FJ|MOP|[ABCJNRSZ])(?=[$]))?[$€£¥₽₴₹](?:[0-9]+(?:[.,][0-9]+)+|[0-9]{1,3}(?=[-–/]))(?:[-–][$€£¥₽₴₹]?[0-9]{1,3}(?:[.,][0-9]+)*)?\+?(?:/[a-z]{1,10})?"#
             + #"|[0-9]+(?:[.,][0-9]+)+[$€£¥₽₴₹]"#
             + #"|(?:sha|aes|md|argon|pbkdf|2fa|mfa|bcrypt|scrypt)-?[0-9]*(?:-?[a-z]{1,8}(?:-[a-z0-9]{1,8}){0,2})?"#
             + #"|(?:n?varchar2?|n?char|character|varbinary|binary|string|text)\([0-9]+(?:,[0-9]+)?\)?"#

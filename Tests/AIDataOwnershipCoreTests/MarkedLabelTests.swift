@@ -49,7 +49,7 @@ struct MarkedLabelTests {
         ("**Password:** 1234-5678", ["password 1234-5678"]), ("**Password:** Rock/Roll!", ["password Rock/Roll!"]),
         ("**Password:** `River/22`: ok", ["password River/22"]),
         ("**Day pass password:** River#22", ["password River#22"]), ("**Last pass:** River#22", ["password River#22"]),
-        ("**Initial pass:** River#22", ["password River#22"]), ("**Password:** Max$12.05", ["password Max$12.05"]),
+        ("**Initial pass:** River#22", ["password River#22"]), ("**Password:** Max$12.05", ["password Max$12.05"]), ("**Password:** MAX$12.05", ["password MAX$12.05"]), ("**Password:** s$15.00", ["password s$15.00"]),
         ("**WiFi pass:** River#22", ["password River#22"]), ("Day pass: River#22", ["password River#22"]),
     ])
     func otherValues(text: String, expected: [String]) {
@@ -82,7 +82,7 @@ struct MarkedLabelTests {
         "**Contraseña:** 12-caracteres", "**Пароль:** 8-значный", "**Пароль:** 12-символьный код",
         // a price
         "**Pass:** $15.00", "**Pass:** $1,200", "**Pass:** $1,200.50", "**Pass:** €12,50", "**Pass:** 15,00€", "**Pass:** $120/year",
-        "**Pass:** $9.99/month", "**Pass:** $10-$15", "**Pass:** $15.00–$20.00", "**Pass:** $19.99+", "**Pass:** US$15.00", "**Pass:** CA$15.00", "**Pass:** R$15.00", "**Pass:** ~$15.00",
+        "**Pass:** $9.99/month", "**Pass:** $10-$15", "**Pass:** $15.00–$20.00", "**Pass:** $19.99+", "**Pass:** US$15.00", "**Pass:** CA$15.00", "**Pass:** R$15.00", "**Pass:** S$15.00", "**Pass:** NT$450.00", "**Park pass:** MX$150.00", "**Pass:** USD$15.00", "**Pass:** COL$45.000", "**Pass:** ~$15.00",
         // a ticket or a step
         "**Day pass:** $15.00", "**Day Pass (adult):** A1-2044", "**Boarding pass:** QF-1234", "**1-day pass**: QF-1234", "__Season pass:__ AB-2027",
         "**First pass:** MergeSort", "**Second pass:** MergeSort", "**2nd pass:** MergeSort", "**Two-pass:** O(n2)", "**Forward pass:** `y=W@x+b`",

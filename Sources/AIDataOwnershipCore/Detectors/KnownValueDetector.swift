@@ -103,7 +103,7 @@ struct KnownValue {
     }
 
     /// The value without the marks at both ends, and then only up to the next
-    /// mark: "Summer2024__Love!" and "Summer2024" in "__Summer2024__Love!".
+    /// mark: "Summer2024__Love" and "Summer2024" in "__Summer2024__Love!".
     /// Not a rest that is too short or that describes a password ("SHA-256<br>").
     private static func parts(of value: String) -> [String] {
         func withoutEnds(_ text: Substring) -> Substring {
