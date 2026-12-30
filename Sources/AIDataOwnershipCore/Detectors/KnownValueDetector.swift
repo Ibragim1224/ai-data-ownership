@@ -1,3 +1,5 @@
+import Foundation
+
 /// A sensitive value found in one place, prepared to be looked for in another:
 /// from an AI answer in the user's messages, or from a message in chat titles.
 ///
@@ -25,6 +27,8 @@ struct KnownValue {
     /// The texts to look for. One, or two for a phone number: with and
     /// without the US/Canada country code 1.
     let searchTexts: [String]
+    /// For the part inside a longer value (see `values`): the names of that value.
+    private var namesOfWhole: [String] = []
 
     /// `nil` when the value is too short or too ordinary to be looked for.
     init?(kind: FindingKind, range: Range<String.Index>, in text: String) {
@@ -80,11 +84,57 @@ struct KnownValue {
         return PasswordDetector.trimmed(lower..<upper, in: text)
     }
 
+    /// A closing mark, a "(" or an HTML tag in the middle of a value.
+    private static let endOfPart = try! NSRegularExpression(pattern: #"\*\*|__|`|\(|</?[A-Za-z][A-Za-z0-9]{0,10}/?(?:>|$)"#)
+
+    /// The value, and for a password with something right next to it also the
+    /// password alone: ":River#22", "River#22**", "[River#22]", "River#22<br>",
+    /// "River#22(old", "River#22!". Such a character may belong to the
+    /// password or not, so these are different values, and all are looked for.
+    /// The longest one comes first.
+    static func values(kind: FindingKind, range: Range<String.Index>, in text: String) -> [KnownValue] {
+        guard let value = KnownValue(kind: kind, range: range, in: text) else { return [] }
+        guard kind == .password else { return [value] }
+        return [value] + parts(of: value.text).compactMap { part in
+            var inside = KnownValue(kind: kind, range: part.startIndex..<part.endIndex, in: part)
+            inside?.namesOfWhole = value.names
+            return inside
+        }
+    }
+
+    /// The value without the marks at both ends, and then only up to the next
+    /// mark: "Summer2024__Love" and "Summer2024" in "__Summer2024__Love!".
+    /// Not a rest that is too short or that describes a password ("SHA-256<br>").
+    private static func parts(of value: String) -> [String] {
+        func withoutEnds(_ text: Substring) -> Substring {
+            var text = text
+            while let first = text.first, ":-*_`\"'“‘«([{<".contains(first) { text.removeFirst() }
+            while let last = text.last, "*_`\"'”’»)]}>!?".contains(last) { text.removeLast() }
+            return text
+        }
+        let inside = String(withoutEnds(value[...]))
+        var parts = [inside]
+        if let end = endOfPart.firstMatch(in: inside, range: NSRange(location: 0, length: (inside as NSString).length)) {
+            parts.append(String(withoutEnds((inside as NSString).substring(to: end.range.location)[...])))
+        }
+        // The last rule also checks the length.
+        return parts.filter {
+            $0 != value && PasswordDetector.hasDigitOrSymbol($0[...]) && PasswordDetector.isClearAfterMarkedLabel($0[...])
+        }
+    }
+
     // MARK: Is it the same value?
 
     /// The names of this value in a set of values that are already reported.
     var names: [String] {
         searchTexts.map { form == .number ? "number " + $0 : "text " + $0 }
+    }
+
+    /// The part inside a value is the same password, so it is not reported again
+    /// after the whole value. But "River#22" and "River#22__work" can be two
+    /// passwords, so the whole value is still reported after its part.
+    func isReported(in reported: Set<String>) -> Bool {
+        !reported.isDisjoint(with: names) || !reported.isDisjoint(with: namesOfWhole)
     }
 
     /// Every name a reported value can have. The kind does not matter: when

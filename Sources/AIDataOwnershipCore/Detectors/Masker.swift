@@ -46,7 +46,7 @@ public enum Masker {
     /// `"my SSN 123-45-6789"` becomes `"my SSN ***-**-6789"`.
     /// Overlapping matches are resolved the same way as in the `Scanner`.
     public static func maskSensitiveValues(in text: String, detectors: [any Detector]) -> String {
-        let matches = Scanner.removeOverlaps(detectors.flatMap { $0.detect(in: text) }, in: text)
+        let matches = Scanner.matches(of: detectors, in: text)
         guard !matches.isEmpty else { return text }
 
         // Build the result from left to right: plain text, mask, plain text, ...

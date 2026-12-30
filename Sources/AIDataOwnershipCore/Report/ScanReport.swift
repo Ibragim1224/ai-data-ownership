@@ -345,19 +345,19 @@ extension ScanReport {
                 }
             }
         }
-        return findings.compactMap { finding in
+        return findings.flatMap { finding -> [KnownValue] in
             // In a damaged export two messages can have the same id, and the
             // caller may have removed the text. So the position is used only
             // where it fits, and the value must have the right fingerprint.
             // A position from one text is only safe in another if both are UTF-8.
             let possible = texts[place(of: finding)] ?? []
-            guard possible.count == 1 || possible.allSatisfy(\.isContiguousUTF8) else { return nil }
+            guard possible.count == 1 || possible.allSatisfy(\.isContiguousUTF8) else { return [] }
             for text in possible where finding.range.upperBound <= text.endIndex {
                 if ValueFingerprint(String(text[finding.range]), kind: finding.kind) == finding.valueFingerprint {
-                    return KnownValue(kind: finding.kind, range: finding.range, in: text)
+                    return KnownValue.values(kind: finding.kind, range: finding.range, in: text)
                 }
             }
-            return nil
+            return []
         }
     }
 

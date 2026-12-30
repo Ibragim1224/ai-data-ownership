@@ -13,8 +13,7 @@ extension Masker {
         guard !known.isEmpty else { return maskTitle(title, detectors: detectors) }
 
         // First the same matches as without known values, then the known ones.
-        let detected = Scanner.removeOverlaps(
-            (titleBaselineDetectors + detectors).flatMap { $0.detect(in: title) }, in: title)
+        let detected = Scanner.matches(of: titleBaselineDetectors + detectors, in: title)
         // In text order. Matches with the same start keep the order from above.
         let sorted = (detected + known).enumerated().sorted { a, b in
             let (first, second) = (a.element.range.lowerBound, b.element.range.lowerBound)
