@@ -105,6 +105,18 @@ struct DeepSeekWrongFileTests {
         #expect(throws: ClaudeExportParserError.notAConversationList) { try ClaudeExportParser.parse(data: data) }
     }
 
+    /// One matching message is enough, wherever it is among messages that don't match.
+    @Test func oneMatchingMessageAmongOthers() {
+        let normal = #"{"message": {"author": {"role": "user"}, "content": {"parts": ["fake text"]}}}"#
+        let match = #"{"message": {"fragments": []}}"#
+        for matchIndex in 0..<5 {
+            let nodes = (0..<5).map { "\"\($0)\": \($0 == matchIndex ? match : normal)" }
+            let data = list("{\"id\": \"x\", \"mapping\": {\(nodes.joined(separator: ", "))}}")
+            #expect(throws: ChatGPTExportParserError.notAConversationList) { try ChatGPTExportParser.parse(data: data) }
+            #expect(throws: ClaudeExportParserError.notAConversationList) { try ClaudeExportParser.parse(data: data) }
+        }
+    }
+
     @Test func chatGPTZip() throws {
         for data in [list(deepSeekChat), list(chatGPTChat, deepSeekChat, chatGPTChat)] {
             try withZip([("fake/conversations.json", data)]) { zip, out in
@@ -187,13 +199,16 @@ struct DeepSeekWrongFileTests {
         #expect(chats.first?.uploads?.count == 1)
     }
 
-    /// Claude chats: no messages, null messages, only images, unknown keys.
+    /// Claude chats: no messages, null messages, only images, unknown keys. An empty
+    /// or null `chat_messages` still means Claude, also next to a DeepSeek-like `mapping`.
     @Test(arguments: [
         #"{"uuid": "c", "name": "Fake", "chat_messages": []}"#,
         #"{"uuid": "c", "name": "Fake", "chat_messages": null}"#,
         #"{"uuid": "c", "name": "Fake"}"#,
         #"{"uuid": "c", "chat_messages": [{"uuid": "m", "sender": "human", "content": [{"type": "image"}]}]}"#,
         #"{"uuid": "c", "chat_messages": [{"uuid": "m", "fragments": []}], "fragments": [], "unknown_key": 1}"#,
+        #"{"uuid": "c", "chat_messages": [], "mapping": {"1": {"message": {"fragments": []}}}}"#,
+        #"{"uuid": "c", "chat_messages": null, "mapping": {"1": {"message": {"fragments": []}}}}"#,
     ])
     func claudeShapesAreKept(json: String) throws {
         let export = try ClaudeExportParser.parse(data: list(json))
