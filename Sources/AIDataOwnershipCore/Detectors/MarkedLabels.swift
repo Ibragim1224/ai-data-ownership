@@ -113,7 +113,8 @@ struct TextWithPlainLabels {
     /// What was found in the original text stays, with one exception: a value
     /// that runs into the closing marks of a label ("River#22**" in
     /// "**Password: River#22**"). It is replaced by the value without marks,
-    /// or dropped when it is itself a label ("reset:**" in "**Password reset:**").
+    /// or dropped when it is itself a label ("reset:**" in "**Password reset:**")
+    /// or an ordinary word ("manager**" in "**Use a password manager**").
     func join(_ original: [DetectedMatch], with plain: [DetectedMatch], in originalText: String) -> [DetectedMatch] {
         let before = Self.bytes(of: original, in: originalText)
         let after = Self.bytes(of: plain, in: text)
@@ -140,7 +141,9 @@ struct TextWithPlainLabels {
                         continue
                     }
                     let end = originalText.utf8.index(match.range.lowerBound, offsetBy: max(0, closing.lowerBound - range.lowerBound))
-                    if let last = originalText[match.range.lowerBound..<end].last, ":：".contains(last) { continue }
+                    let value = originalText[match.range.lowerBound..<end]
+                    if let last = value.last, ":：".contains(last) { continue }
+                    if PasswordDetector.isWordAfterPassword(value, in: originalText) { continue }
                 }
             }
             result.append((match.kind, range))
@@ -197,6 +200,19 @@ extension PasswordDetector {
             + #"|[0-9.,]+(?:%|/[0-9.,]+))$"#,
         options: [.caseInsensitive]
     )
+
+    /// A password word and only spaces, at the end of a text.
+    private static let wordAndSpaces = try! NSRegularExpression(pattern: words + #"[ \t]+$"#, options: [.caseInsensitive])
+
+    /// "manager" in "Use a password manager": an ordinary word with only spaces
+    /// between it and "password" is no password, with and without marks.
+    static func isWordAfterPassword(_ value: Substring, in text: String) -> Bool {
+        var word = value
+        while let last = word.last, trailingTrim.contains(last) { word.removeLast() }
+        guard isPlainWord(word) else { return false }
+        let before = String(text[..<value.startIndex].suffix(40))
+        return wordAndSpaces.firstMatch(in: before, range: NSRange(location: 0, length: (before as NSString).length)) != nil
+    }
 
     /// The rule for a value after a label in bold. AI answers also explain
     /// passwords this way ("**Password:** Choose a strong one"), so it needs a

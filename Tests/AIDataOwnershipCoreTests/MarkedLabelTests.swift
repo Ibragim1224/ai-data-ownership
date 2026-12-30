@@ -86,7 +86,11 @@ struct MarkedLabelTests {
         "**Day pass:** $15.00", "**Day Pass (adult):** A1-2044", "**Boarding pass:** QF-1234", "**1-day pass**: QF-1234", "__Season pass:__ AB-2027",
         "**First pass:** MergeSort", "**Second pass:** MergeSort", "**Two-pass:** O(n2)", "**Forward pass:** `y=W@x+b`",
         // the label itself is not a value
-        "**Password reset:** see below", "**Password Manager:** 1Password", "**Password (old):** none", "**Password strength:** weak",
+        "**Password reset:** see below", "**Password Manager:** 1Password", "**Password manager**: Bitwarden",
+        // the word after "password" is not a value
+        "**Use a password manager**", "1. **Use a password manager.** It helps", "Get a *password manager*, please", "__Password reset__ link",
+        "### **Password security**", "**Change your password regularly** and safely", "**Use a password  manager** (like Bitwarden)",
+        // no value "**Password (old):** none", "**Password strength:** weak",
     ])
     func rulesAndExplanationsStayQuiet(text: String) {
         #expect(scan(text) == [])
@@ -132,7 +136,7 @@ struct MarkedLabelTests {
     @Test(arguments: [
         ("password: **River#22**", "**River#22**"), ("password: *pass*!River22", "*pass*!River22"),
         ("password: **blue-password**", "**blue-password**"), ("my password is Moon*9*x!", "Moon*9*x!"),
-        ("**Password: Sun*!**", "Sun*!**"), ("Password:\n`Pass:Blue77`!", "Pass:Blue77`!"),
+        ("**Password: Sun*!**", "Sun*!**"), ("**my password is sunshine**", "sunshine**"), ("**Password sunshine7**", "sunshine7"), ("Password:\n`Pass:Blue77`!", "Pass:Blue77`!"),
         ("password: **pass:**!River22", "**pass:**!River22"), ("password: **my-pass:**", "**my-pass:**"),
         ("**Password:** **River#22**", "**River#22**"), ("**Password:** *Blue-44*", "*Blue-44*"), ("**Password:** __RiverSide__", "__RiverSide__"),
     ])
