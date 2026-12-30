@@ -331,8 +331,10 @@ struct KnownValueDetector: Detector {
 /// that part again. Only when the hash is equal are the bytes compared.
 private struct TextTable {
     private struct Bucket {
-        /// Text length, and the hash factor for that length.
-        var factors: [Int: UInt64] = [:]
+        /// Text lengths, the longest first, and the hash factor for each.
+        /// The order matters: "River#22**" and "River#22" can be two forms of
+        /// one value, and the longer one covers more.
+        var factors: [(length: Int, factor: UInt64)] = []
         /// Texts by hash: the bytes and the index of the value.
         var texts: [UInt64: [(bytes: [UInt8], index: Int)]] = [:]
     }
@@ -346,10 +348,13 @@ private struct TextTable {
         guard bytes.count >= Self.startLength else { return }
         let hash = bytes.reduce(0, Self.nextHash)
         let start = Self.start(at: 0, in: bytes)
-        buckets[start, default: Bucket()].texts[hash, default: []].append((bytes, index))
-        if buckets[start]?.factors[bytes.count] == nil {
-            buckets[start]?.factors[bytes.count] = bytes.reduce(1) { factor, _ in factor &* Self.base }
+        var bucket = buckets.removeValue(forKey: start) ?? Bucket()
+        bucket.texts[hash, default: []].append((bytes, index))
+        if !bucket.factors.contains(where: { $0.length == bytes.count }) {
+            let place = bucket.factors.firstIndex { $0.length < bytes.count } ?? bucket.factors.count
+            bucket.factors.insert((bytes.count, bytes.reduce(1) { factor, _ in factor &* Self.base }), at: place)
         }
+        buckets[start] = bucket
     }
 
     /// Every place where a text stands alone. The places of one text never overlap.

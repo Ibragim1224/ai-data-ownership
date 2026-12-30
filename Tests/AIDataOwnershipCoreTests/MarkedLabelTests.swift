@@ -59,6 +59,14 @@ struct MarkedLabelTests {
         "**Password:** https://fake.example/reset1", "**Password:** `getpass.getpass()`", "**Pass:** 85.50/100.00 points", "**Pass:** 98.50%",
         "**Passwords:** Never share them!", "**Password:** \n\nNever share it",
         "**Contraseña:** mínimo 8 caracteres", "**Пароль:** минимум 8 символов",
+        // marks around the next word
+        "**Password:** *Required*", "**Password:** **Required**", "**Password:** **Never** share it", "**Password:** **Note:** never share it",
+        "**Password:** _Choose a strong one_", "**Password:** **sunshine**", "**Password:** *12-character* minimum", "**Contraseña:** *Obligatoria*",
+        "**Password:** *Expired*", "**Password:** **SHA-256**", "**Password:** _hashed_password_", "**Password:** 16-byte key", "**Password:** PBKDF2-HMAC-SHA256",
+        "**Password:** [YOUR_PASSWORD]", "**Password:** **[YOUR_PASSWORD]**", "**Password:** [Reset](/settings)",
+        // an empty form: the next label is no value
+        "**Username:**\n**Password:**\n**Notes:**", "**Password:**\n**Requirements:** none", "**Password:**\n**Email Address:**",
+        "**Password:**\n__API_KEY:__", "**Password:**\n*User_Name:*", "**Password**:\n**Requirements**:", "- **Password:**\n- **Security_Question:** pet",
         // the label itself is not a value
         "**Password reset:** see below", "**Password Manager:** 1Password", "**Password (old):** none", "**Password strength:** weak",
     ])
@@ -74,6 +82,13 @@ struct MarkedLabelTests {
     func otherMarks(text: String) {
         let plain = TextWithPlainLabels(text)
         #expect(plain == nil, "\(plain?.text ?? "")")
+    }
+
+    /// A label has at most 80 characters.
+    @Test func longLabels() {
+        func text(_ length: Int) -> String { "**" + String(repeating: "x", count: length - 10) + " password:** River#22" }
+        #expect(scan(text(80)) == ["password River#22"])
+        #expect(scan(text(81)) == [])
     }
 
     // MARK: Marks around the label and the value
@@ -100,7 +115,8 @@ struct MarkedLabelTests {
         ("password: **River#22**", "**River#22**"), ("password: *pass*!River22", "*pass*!River22"),
         ("password: **blue-password**", "**blue-password**"), ("my password is Moon*9*x!", "Moon*9*x!"),
         ("**Password: Sun*!**", "Sun*!**"), ("Password:\n`Pass:Blue77`!", "Pass:Blue77`!"),
-        ("password: **pass:**!River22", "**pass:**!River22"),
+        ("password: **pass:**!River22", "**pass:**!River22"), ("password: **my-pass:**", "**my-pass:**"),
+        ("**Password:** **River#22**", "**River#22**"), ("**Password:** *Blue-44*", "*Blue-44*"), ("**Password:** __RiverSide__", "__RiverSide__"),
     ])
     func valuesWithMarksStay(text: String, value: String) {
         #expect(scan(text) == ["password \(value)"])
@@ -183,6 +199,22 @@ struct MarkedLabelTests {
         #expect(KnownValueDetector([known("-482913")!]).detect(in: "is 482913 ok").count == 1)
     }
 
+    /// Both forms of one password start at the same place: the longer one wins,
+    /// every time.
+    @Test func theLongestFormIsFound() {
+        for value in ["River#22**", "River#22*", "River#22__**"] {
+            for _ in 0..<20 {
+                let text = "\(value) login and River#22"
+                let found = KnownValueDetector([known(value)!]).detect(in: text).map { String(text[$0.range]) }
+                #expect(found == [value, "River#22"])
+            }
+        }
+        // Also when the shorter password is known by itself.
+        let text = "River#22** login"
+        let found = KnownValueDetector([known("River#22")!, known("River#22**")!]).detect(in: text)
+        #expect(found.map { String(text[$0.range]) }.contains("River#22**"))
+    }
+
     // MARK: "pass" and "pwd" before another password word
 
     @Test(arguments: [
@@ -200,7 +232,7 @@ struct MarkedLabelTests {
     // MARK: Speed
 
     /// 8x more text should take about 8x longer; quadratic code would take 64x.
-    @Test(arguments: ["**", "*a ", "_password_ ", "**password:** ", "**password ", "**Password:** River#22 ", "__SSN:__ 326-78-6771 ", "_a_a_a_a_a_a password", "pass "])
+    @Test(arguments: ["**", "* ", "_ ", "** ", "`* ", "*!", "*a* . ", "*a ", "_password_ ", "**password:** ", "**password ", "**Password:** River#22 ", "__SSN:__ 326-78-6771 ", "_a_a_a_a_a_a password", "pass "])
     func manyMarksScanInLinearTime(piece: String) {
         func bestTime(_ bytes: Int) -> Double {
             let text = String(repeating: piece, count: bytes / piece.utf8.count)

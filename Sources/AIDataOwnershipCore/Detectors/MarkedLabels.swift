@@ -48,10 +48,12 @@ struct TextWithPlainLabels {
     ///   end of a sentence or a ":" or "=" comes after the closing ones. So
     ///   "my_password_hash" and "ab*c*d9" have no marked text.
     /// - "_" may stand inside a name: "__DB_PASSWORD:__".
+    /// - The parts that look ahead never step back ("*+") or are short
+    ///   ("{0,20}+"), so a long row of marks is read in linear time.
     private static let markedText = try! NSRegularExpression(
-        pattern: #"(?<![\p{L}\p{M}\p{N}\\*_`])(([*_`])\2{0,2})(?![\s*_`]*\s)(?!\2)"#
+        pattern: #"(?<![\p{L}\p{M}\p{N}\\*_`])(([*_`])\2{0,2})(?![*_`]*+\s)(?!\2)"#
             + #"((?:(?!\2)[^\r\n]|(?<=[\p{L}\p{N}])_(?=[\p{L}\p{N}])){1,80}?)"#
-            + #"(\1)(?!\2)(?=[.,;!?)\]}»”"'|*_`]*(?:\s|\z)|[ \t*_`]*[:=：])"#
+            + #"(\1)(?!\2)(?=[.,;!?)\]}»”"'|*_`]{0,20}+(?:\s|\z)|[ \t*_`]{0,20}+[:=：])"#
     )
 
     /// The words before a number. Only "_" hides them: for a regular
@@ -119,7 +121,8 @@ struct TextWithPlainLabels {
                     // It must start at the same place. "`Pass:Blue77`!" is one
                     // password, and "Blue77" would be only a part of it.
                     let replacements = overlapping.filter { plain[$0].kind == .password }
-                    if let start = replacements.first, after[start].lowerBound == range.lowerBound {
+                    if let start = replacements.first, let end = replacements.last,
+                       after[start].lowerBound == range.lowerBound, after[end].upperBound <= range.upperBound {
                         result += replacements.map { (plain[$0].kind, after[$0]) }
                         continue
                     }
@@ -169,8 +172,8 @@ extension PasswordDetector {
     /// Values that describe a password: "12-character", "90-day", "SHA-256",
     /// "VARCHAR(255", "98.50%", "10/12".
     private static let description = try! NSRegularExpression(
-        pattern: #"^(?:[0-9]{1,3}\+?[-–+]?(?:char(?:acter)?s?|digits?|letters?|symbols?|words?|bits?|days?|hours?|min(?:ute)?s?|months?|factor|step)"#
-            + #"|(?:sha|aes|md|argon|pbkdf|2fa|mfa|bcrypt|scrypt)-?[0-9]*(?:-?[a-z]{1,8})?"#
+        pattern: #"^(?:[0-9]{1,3}\+?[-–+]?(?:char(?:acter)?s?|digits?|letters?|symbols?|words?|bits?|days?|hours?|min(?:ute)?s?|months?|bytes?|factor|step)"#
+            + #"|(?:sha|aes|md|argon|pbkdf|2fa|mfa|bcrypt|scrypt)-?[0-9]*(?:-?[a-z]{1,8}(?:-[a-z0-9]{1,8}){0,2})?"#
             + #"|(?:n?varchar2?|n?char|character|varbinary|binary|string|text)\([0-9]+(?:,[0-9]+)?\)?"#
             + #"|[0-9.,]+(?:%|/[0-9.,]+))$"#,
         options: [.caseInsensitive]
@@ -180,14 +183,24 @@ extension PasswordDetector {
     /// passwords this way ("**Password:** Choose a strong one"), so it needs a
     /// digit, a symbol or mixed letters ("RiverSide"), and must not be the name
     /// of something or a description.
-    static func isClearAfterMarkedLabel(_ value: Substring) -> Bool {
+    ///
+    /// Marks around the value itself say nothing about it. "*Required*" is an
+    /// ordinary word, and "**Notes:**" is the next label of an empty form.
+    static func isClearAfterMarkedLabel(_ marked: Substring) -> Bool {
+        let marks: Set<Character> = ["*", "_", "`"]
+        if marked.last.map(marks.contains) == true, let last = marked.last(where: { !marks.contains($0) }), ":：".contains(last) {
+            return false
+        }
+        let text = String(marked)
+        guard let range = trimmed(text.startIndex..<text.endIndex, in: text, alsoTrimming: marks) else { return false }
+        let value = text[range]
         guard hasDigitOrSymbol(value) || (value.allSatisfy(\.isLetter) && !isPlainWord(value)) else { return false }
-        if value.contains("://") || Set(value).count == 1 || isStateWord(value) { return false }
+        if value.contains("://") || value.contains("](") || Set(value).count == 1 || isStateWord(value) { return false }
         let string = String(value)
         let whole = NSRange(location: 0, length: (string as NSString).length)
         if description.firstMatch(in: string, range: whole) != nil { return false }
-        // "hashed_password", "$PASSWORD", "user.password": a name, no value.
-        let isName = value.allSatisfy { $0.isLetter || "_-.$%{}:=".contains($0) }
+        // "hashed_password", "$PASSWORD", "[YOUR_PASSWORD]": a name, no value.
+        let isName = value.allSatisfy { $0.isLetter || "_-.$%{}[]:=".contains($0) }
         return !(isName && wordPattern.firstMatch(in: string, range: whole) != nil)
     }
 }
