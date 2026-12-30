@@ -402,6 +402,53 @@ struct DeepSeekSingleFileReaderTests {
         }
     }
 
+    /// Two session files with the same id both stay, also next to a conversations.json.
+    @Test func sessionFilesAreNeverMergedWithEachOther() throws {
+        try withZipAndFolder([
+            "chat_sessions/a.json": session("a", "my password is Alpha#11"),
+            "chat_sessions/a2.json": session("a", "my password is Beta#22"),
+            "conversations.json": list(smallChat("c", "hi")),
+        ]) { read in
+            let export = try read()
+            #expect(export.conversations.map(\.id) == ["a", "a", "c"])
+            let texts = export.conversations.map(\.messages.first?.text)
+            #expect(texts == ["my password is Alpha#11", "my password is Beta#22", "hi"])
+            #expect(Scanner(detectors: AIDataOwnershipCore.defaultDetectors).scan(export.conversations).filter { $0.kind == .password }.count == 2)
+        }
+    }
+
+    /// The copy in conversations.json is compared with the newest session file
+    /// of that id, and never replaces more than that one.
+    @Test(arguments: [
+        ("2026-01-01T00:00:00Z", "2026-01-03T00:00:00Z", "2026-01-04T00:00:00Z", ["one", "file"]),
+        ("2026-01-03T00:00:00Z", "2026-01-01T00:00:00Z", "2026-01-04T00:00:00Z", ["file", "two"]),
+        ("2026-01-01T00:00:00Z", "2026-01-03T00:00:00Z", "2026-01-02T00:00:00Z", ["one", "two"]),
+        ("2026-01-01T00:00:00Z", nil, "2026-01-04T00:00:00Z", ["one", "two"]),
+        (nil, "2026-01-01T00:00:00Z", "2026-01-04T00:00:00Z", ["one", "two"]),
+    ] as [(String?, String?, String, [String])])
+    func sameIDInTwoSessionFilesAndTheSingleFile(one: String?, two: String?, file: String, expected: [String]) throws {
+        try withZipAndFolder([
+            "chat_sessions/a.json": session("a", "one", updated: one),
+            "chat_sessions/a2.json": session("a", "two", updated: two),
+            "conversations.json": list(smallChat("a", "file", updated: file)),
+        ]) { read in
+            let export = try read()
+            #expect(export.conversations.map(\.messages.first?.text) == expected)
+        }
+    }
+
+    /// All three copies are compared: the newest wins, also when an older one comes after it.
+    @Test func sameIDTwiceInTheSingleFileAndInASession() throws {
+        try withZipAndFolder([
+            "chat_sessions/a.json": session("a", "session", updated: "2026-01-01T00:00:00Z"),
+            "conversations.json": list(smallChat("a", "newest", updated: "2026-01-03T00:00:00Z"),
+                                       smallChat("a", "older", updated: "2026-01-02T00:00:00Z")),
+        ]) { read in
+            let export = try read()
+            #expect(export.conversations.map(\.messages.first?.text) == ["newest"])
+        }
+    }
+
     @Test func sameIDTwiceInOneFile() throws {
         let export = try parse(list(
             smallChat("a", "old", updated: "2026-01-01T00:00:00Z"), smallChat("b", "first"),
@@ -519,6 +566,49 @@ struct DeepSeekSingleFileReaderTests {
                 let export = try read()
                 #expect(export.conversations.map(\.id) == ["s"])
                 #expect(export.unreadableFileCount == 1)
+            }
+        }
+    }
+
+    /// A file of exactly the limit is read. One byte more is too large.
+    @Test func exactSizeLimit() throws {
+        let json = list(smallChat("a", "hi"))
+        let padded = json + String(repeating: " ", count: 700 - json.utf8.count)
+        #expect(padded.utf8.count == 700)
+        func bothLimits(_ size: UInt64) -> [ZipLimits] {
+            [ZipLimits(maxEntryBytes: size, maxTotalBytes: 1_000_000), ZipLimits(maxEntryBytes: 1_000_000, maxTotalBytes: size)]
+        }
+        for limits in bothLimits(700) {
+            let export = try withFile(Data(padded.utf8)) { try DeepSeekExportReader.read($0, limits: limits) }
+            #expect(export.conversations.map(\.id) == ["a"])
+            try withZipAndFolder(["conversations.json": padded], limits: limits) { read in
+                let export = try read()
+                #expect(export.conversations.map(\.id) == ["a"])
+            }
+        }
+        for limits in bothLimits(699) {
+            #expect(throws: ZipError.tooLarge) {
+                try withFile(Data(padded.utf8)) { try DeepSeekExportReader.read($0, limits: limits) }
+            }
+            try withZipAndFolder(["conversations.json": padded], limits: limits) { read in
+                #expect(throws: ZipError.tooLarge) { try read() }
+            }
+        }
+    }
+
+    /// Session files and conversations.json share one total size limit.
+    @Test func bothLayoutsShareTheTotalSizeLimit() throws {
+        let sessionFile = session("a", "hi")
+        let singleFile = list(smallChat("b", "hello"))
+        let total = UInt64(sessionFile.utf8.count + singleFile.utf8.count)
+        for (maxTotalBytes, ids, unreadable) in [(total, ["a", "b"], 0), (total - 1, ["a"], 1)] {
+            try withZipAndFolder(
+                ["chat_sessions/a.json": sessionFile, "conversations.json": singleFile],
+                limits: ZipLimits(maxEntryBytes: 1_000_000, maxTotalBytes: maxTotalBytes)
+            ) { read in
+                let export = try read()
+                #expect(export.conversations.map(\.id) == ids)
+                #expect(export.unreadableFileCount == unreadable)
             }
         }
     }

@@ -13,8 +13,8 @@ import Foundation
 /// The text never includes names or content from the export.
 public enum DeepSeekExportError: Error, Equatable, Sendable, CustomStringConvertible {
     /// The data is not valid JSON (or it is cut off, empty, or not UTF-8).
-    /// `DeepSeekExportReader` also throws it when at least one session file was
-    /// unreadable and no chat could be read.
+    /// `DeepSeekExportReader` also throws it when at least one file (a session
+    /// file or a `conversations.json`) was unreadable and no chat could be read.
     case invalidJSON
     /// The JSON is valid, but it is not one chat session (not an object).
     case notAChatSession
@@ -50,8 +50,10 @@ public struct DeepSeekExport: Sendable, Equatable {
     /// How many sessions were skipped because they have no `id`. In the
     /// single-file layout, only chats that also have no text are skipped.
     public var sessionsWithoutIDCount: Int
-    /// How many session files could not be read (bad JSON, not UTF-8, wrong
-    /// shape). They are skipped; the rest of the export is still scanned.
+    /// How many files could not be read: session files and `conversations.json`
+    /// files (bad JSON, not UTF-8, wrong shape). A `conversations.json` that
+    /// breaks a ZIP safety limit also counts here if session files were read.
+    /// They are skipped; the rest of the export is still scanned.
     /// If this is at least 1 and no chat could be read, `DeepSeekExportReader`
     /// throws instead.
     public var unreadableFileCount: Int

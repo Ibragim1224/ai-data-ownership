@@ -15,8 +15,9 @@ import Foundation
 ///   one level down). If `chat_sessions` folders appear in several places
 ///   (for example a backup copy), only the top-most one is read, so chats are
 ///   not counted twice.
-/// - **Both:** each chat id is counted once. The copy with the newer
+/// - **Both:** a chat that is in both is counted once. The copy with the newer
 ///   `updated_at` wins; on a tie or a missing date the `chat_sessions` file wins.
+///   `chat_sessions` files are never merged with each other.
 ///
 /// Rules for both layouts:
 /// - `__MACOSX` folders, hidden files, symlinks and unsafe ZIP paths
@@ -376,19 +377,29 @@ public enum DeepSeekExportReader {
         }
 
         /// Session files first, then the chats that are only in
-        /// `conversations.json`. Each id once: a later copy only replaces an
-        /// earlier one, in the same place, when both have a date and it is newer.
+        /// `conversations.json`. Session files are never merged with each
+        /// other, also when two have the same id. A chat from
+        /// `conversations.json` whose id is already there is left out, or takes
+        /// the place of that copy when both have a date and it is newer.
         private func mergedChats() -> [ReadChat] {
-            if singleFileChats.isEmpty { return sessions }
-            var result: [ReadChat] = []
-            var indexByID: [String: Int] = [:]
-            for chat in sessions + singleFileChats {
-                if chat.hasID, let index = indexByID[chat.conversation.id] {
-                    if let new = chat.conversation.updatedAt, let old = result[index].conversation.updatedAt, new > old {
-                        result[index] = chat
-                    }
+            var result = sessions
+            // The newest copy of each id. A copy without a date can't be replaced.
+            var newest: [String: (index: Int, date: Date)] = [:]
+            for (index, chat) in sessions.enumerated() {
+                let date = chat.conversation.updatedAt ?? .distantFuture
+                if let known = newest[chat.conversation.id], known.date >= date { continue }
+                newest[chat.conversation.id] = (index, date)
+            }
+
+            for chat in singleFileChats {
+                guard chat.hasID else { result.append(chat); continue }
+                let id = chat.conversation.id
+                if let known = newest[id] {
+                    guard let date = chat.conversation.updatedAt, date > known.date else { continue }
+                    result[known.index] = chat
+                    newest[id] = (known.index, date)
                 } else {
-                    if chat.hasID { indexByID[chat.conversation.id] = result.count }
+                    newest[id] = (result.count, chat.conversation.updatedAt ?? .distantFuture)
                     result.append(chat)
                 }
             }
