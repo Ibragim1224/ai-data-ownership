@@ -56,6 +56,17 @@ struct MarkedLabelTests {
         #expect(scan(text) == expected)
     }
 
+    /// A value that goes on behind the marks stays as it was found before.
+    @Test(arguments: [
+        ("**Password new**:River#22", "new**:River#22"), ("**Password old**=River#22", "old**=River#22"),
+        ("__Password again__:sunshine", "again__:sunshine"), ("`Password new`:482913", "new`:482913"), ("`My password is`:482913", ":482913"),
+        ("***Password reset:***：River#22", "reset:***：River#22"), ("**Пароль новый**:River#22", "новый**:River#22"),
+        ("**password: admin12**:River#22", "admin12**:River#22"),
+    ])
+    func valueBehindTheMarks(text: String, expected: String) {
+        #expect(scan(text) == ["password " + expected])
+    }
+
     /// Bold labels often stand before a rule or an explanation.
     @Test(arguments: [
         "**Password:** at least 8 characters", "**Password:** minimum 8 characters", "**Password:** Choose something strong",
@@ -82,7 +93,7 @@ struct MarkedLabelTests {
         "**Contraseña:** 12-caracteres", "**Пароль:** 8-значный", "**Пароль:** 12-символьный код",
         // a price
         "**Pass:** $15.00", "**Pass:** $1,200", "**Pass:** $1,200.50", "**Pass:** €12,50", "**Pass:** 15,00€", "**Pass:** $120/year",
-        "**Pass:** $9.99/month", "**Pass:** $10-$15", "**Pass:** $15.00–$20.00", "**Pass:** $19.99+", "**Pass:** US$15.00", "**Pass:** CA$15.00", "**Pass:** R$15.00", "**Pass:** S$15.00", "**Pass:** NT$450.00", "**Park pass:** MX$150.00", "**Pass:** USD$15.00", "**Pass:** COL$45.000", "**Pass:** ~$15.00",
+        "**Pass:** $9.99/month", "**Pass:** $10-$15", "**Pass:** $15.00–$20.00", "**Pass:** $19.99+", "**Pass:** US$15.00", "**Pass:** CA$15.00", "**Pass:** R$15.00", "**Pass:** S$15.00", "**Pass:** NT$450.00", "**Park pass:** MX$150.00", "**Pass:** USD$15.00", "**Pass:** COL$45.000", "**Pass:** COP$45.000", "**Pass:** Mex$150.00", "**Pass:** $1500/year", "**Pass:** $1000-$1500", "**Pass:** ~$15.00",
         // a ticket or a step
         "**Day pass:** $15.00", "**Day Pass (adult):** A1-2044", "**Boarding pass:** QF-1234", "**1-day pass**: QF-1234", "__Season pass:__ AB-2027",
         "**First pass:** MergeSort", "**Second pass:** MergeSort", "**2nd pass:** MergeSort", "**Two-pass:** O(n2)", "**Forward pass:** `y=W@x+b`",

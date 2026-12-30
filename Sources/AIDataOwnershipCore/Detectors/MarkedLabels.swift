@@ -115,6 +115,9 @@ struct TextWithPlainLabels {
     /// "**Password: River#22**"). It is replaced by the value without marks,
     /// or dropped when it is itself a label ("reset:**" in "**Password reset:**")
     /// or an ordinary word ("manager**" in "**Use a password manager**").
+    ///
+    /// But when it goes on behind the marks, the password can be there:
+    /// "new**:River#22" in "**Password new**:River#22" stays as it is.
     func join(_ original: [DetectedMatch], with plain: [DetectedMatch], in originalText: String) -> [DetectedMatch] {
         let before = Self.bytes(of: original, in: originalText)
         let after = Self.bytes(of: plain, in: text)
@@ -131,7 +134,8 @@ struct TextWithPlainLabels {
 
             if match.kind == .password, label < labels.count {
                 let (opening, closing) = labels[label]
-                if closing.lowerBound < range.upperBound, opening.lowerBound < range.lowerBound {
+                if closing.lowerBound < range.upperBound, opening.lowerBound < range.lowerBound,
+                   !Self.goesOn(behind: closing, in: match.range, of: originalText, at: range) {
                     // It must start at the same place. "`Pass:Blue77`!" is one
                     // password, and "Blue77" would be only a part of it.
                     let replacements = overlapping.filter { plain[$0].kind == .password }
@@ -155,6 +159,14 @@ struct TextWithPlainLabels {
         result.sort { $0.bytes.lowerBound < $1.bytes.lowerBound }
         return zip(result, KnownValueDetector.stringRanges(result.map(\.bytes), in: originalText))
             .map { DetectedMatch(kind: $0.kind, range: $1) }
+    }
+
+    /// Whether a value that runs into the closing marks has a letter or a digit
+    /// behind them. `bytes` is where the value stands.
+    private static func goesOn(behind closing: Range<Int>, in value: Range<String.Index>, of text: String, at bytes: Range<Int>) -> Bool {
+        guard closing.upperBound < bytes.upperBound else { return false }
+        let start = text.utf8.index(value.lowerBound, offsetBy: max(0, closing.upperBound - bytes.lowerBound))
+        return text[start..<value.upperBound].contains { $0.isLetter || $0.isNumber }
     }
 
     /// Positions in UTF-8 bytes, for matches in text order.
@@ -188,14 +200,14 @@ extension PasswordDetector {
     /// Values that describe a password: "12-character", "8-20-character",
     /// "8-значный", "12-128", "90-day", "SHA-256", "VARCHAR(255", "98.50%",
     /// "10/12". And prices: "$15.00", "$1,200", "$10-$15", "€120/year", "15,00€".
-    /// "$123456" has no cents, so it can be a password, and "Max$12.05" too:
-    /// only the names of dollars and pesos can stand before the "$"
-    /// ("US$15.00", "S$15.00", "MX$150.00").
+    /// "$1500/year". "$123456" has no cents, so it can be a password, and
+    /// "Max$12.05" too: before the "$" only "~" and the names of money that is
+    /// written with a "$" can stand ("US$15.00", "S$15.00", "MX$150.00", "R$15.00").
     private static let description = try! NSRegularExpression(
         pattern: #"^(?:(?:[0-9]{1,2}[-–])?[0-9]{1,3}\+?[-–+]?(?:char(?:acter)?s?|digits?|letters?|symbols?|words?|bits?|days?|hours?|min(?:ute)?s?|months?|bytes?|factor|step"#
             + #"|caracteres|d[ií]gitos|letras|значн\p{L}{2,3}|символ\p{L}{0,6}|цифр\p{L}{0,4}|букв\p{L}{0,6})"#
             + #"|[0-9]{1,2}[-–][0-9]{2,3}\+?"#
-            + #"|(?:~|(?-i:(?:US|CA|AU|NZ|HK|SG)D?|MXN?|COL?|CLP?|ARS?|NT|RD|TT|BZ|EC|FJ|MOP|[ABCJNRSZ])(?=[$]))?[$€£¥₽₴₹](?:[0-9]+(?:[.,][0-9]+)+|[0-9]{1,3}(?=[-–/]))(?:[-–][$€£¥₽₴₹]?[0-9]{1,3}(?:[.,][0-9]+)*)?\+?(?:/[a-z]{1,10})?"#
+            + #"|(?:~|(?-i:(?:US|CA|AU|NZ|HK|SG)D?|MXN?|Mex|Can|CO[LP]?|CLP?|ARS?|NT|RD|TT|BZ|EC|FJ|MOP|[ABCJNRSTZ])(?=[$]))?[$€£¥₽₴₹](?:[0-9]+(?:[.,][0-9]+)+|[0-9]{1,6}(?=[-–/]))(?:[-–][$€£¥₽₴₹]?[0-9]{1,6}(?:[.,][0-9]+)*)?\+?(?:/[a-z]{1,10})?"#
             + #"|[0-9]+(?:[.,][0-9]+)+[$€£¥₽₴₹]"#
             + #"|(?:sha|aes|md|argon|pbkdf|2fa|mfa|bcrypt|scrypt)-?[0-9]*(?:-?[a-z]{1,8}(?:-[a-z0-9]{1,8}){0,2})?"#
             + #"|(?:n?varchar2?|n?char|character|varbinary|binary|string|text)\([0-9]+(?:,[0-9]+)?\)?"#
