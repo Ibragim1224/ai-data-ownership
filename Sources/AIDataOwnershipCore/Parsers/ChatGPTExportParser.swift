@@ -4,7 +4,8 @@ import Foundation
 public enum ChatGPTExportParserError: Error, Equatable {
     /// The data is not valid JSON.
     case invalidJSON
-    /// The JSON is valid, but the top level is not an array of conversations.
+    /// The JSON is valid, but it is not a list of ChatGPT conversations: the top
+    /// level is not an array, or a chat in it is from DeepSeek (`DeepSeekFileCheck`).
     case notAConversationList
 }
 
@@ -12,7 +13,8 @@ public enum ChatGPTExportParserError: Error, Equatable {
 ///
 /// The format is not documented as a stable API, so the parser is tolerant:
 /// missing, null, or unexpected fields are skipped instead of crashing.
-/// Only data that is not JSON at all (or not a list) throws an error.
+/// Only data that is not JSON at all, not a list, or clearly a DeepSeek
+/// export (`DeepSeekFileCheck`) throws an error.
 ///
 /// How the export stores a chat: `mapping` is a tree of nodes
 /// (`{ id, message?, parent?, children[] }`). Editing a message creates a new
@@ -57,9 +59,9 @@ public enum ChatGPTExportParser {
 
     /// Calls `body` once per conversation, in file order.
     ///
-    /// Note: if the file is broken near the end, `body` may already have been
-    /// called for the conversations before the broken part when
-    /// `ChatGPTExportParserError.invalidJSON` is thrown.
+    /// Note: if the file is broken near the end, or a later chat turns out to be
+    /// from DeepSeek, `body` may already have been called for the conversations
+    /// before it when `ChatGPTExportParserError` is thrown.
     public static func forEachConversation(
         in data: Data,
         _ body: (Conversation) throws -> Void
@@ -86,7 +88,11 @@ public enum ChatGPTExportParser {
                     throw ChatGPTExportParserError.invalidJSON
                 }
                 // Skip entries that are not objects instead of failing the whole file.
-                return (element as? [String: Any]).map(parseConversation)
+                guard let chat = element as? [String: Any] else { return nil }
+                if DeepSeekFileCheck.isDeepSeekChat(chat) {
+                    throw ChatGPTExportParserError.notAConversationList
+                }
+                return parseConversation(chat)
             }
             if let conversation { try body(conversation) }
         }

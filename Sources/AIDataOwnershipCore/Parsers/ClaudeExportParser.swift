@@ -6,7 +6,8 @@ import Foundation
 public enum ClaudeExportParserError: Error, Equatable, Sendable, CustomStringConvertible {
     /// The data is not valid JSON (or it is cut off).
     case invalidJSON
-    /// The JSON is valid, but the top level is not a list of conversations.
+    /// The JSON is valid, but it is not a list of Claude conversations: the top
+    /// level is not a list, or a chat in it is from DeepSeek (`DeepSeekFileCheck`).
     case notAConversationList
     /// The file is the small "download list" (a manifest with `data_files` /
     /// `export_url`), not the export itself. Links in it are never opened.
@@ -39,7 +40,8 @@ public struct ClaudeExport: Sendable, Equatable {
 ///
 /// The format is not documented as a stable API (what we know comes from
 /// third-party write-ups), so the parser is tolerant: missing, null, or odd
-/// fields never crash it. Only data that is not JSON, or not a list, throws.
+/// fields never crash it. Only data that is not JSON, not a list, or clearly a
+/// DeepSeek export (`DeepSeekFileCheck`) throws.
 ///
 /// Format: a top-level array of conversations
 /// `{ uuid, name, created_at, updated_at, chat_messages: [...] }`. Each message is
@@ -91,8 +93,9 @@ public enum ClaudeExportParser {
     /// Calls `body` once per conversation, in file order. Returns the number of
     /// skipped (non-text) blocks.
     ///
-    /// If the data is broken near the end, `body` may already have been called
-    /// for the conversations before the broken part when the error is thrown.
+    /// If the data is broken near the end, or a later chat turns out to be from
+    /// DeepSeek, `body` may already have been called for the conversations
+    /// before it when the error is thrown.
     @discardableResult
     public static func forEachConversation(
         in data: Data,
@@ -145,6 +148,11 @@ public enum ClaudeExportParser {
             } else {
                 fields[key] = try decode(bytes[member.value])
             }
+        }
+
+        // A chat with a `chat_messages` key is always read as a Claude chat.
+        if messagesRange == nil, DeepSeekFileCheck.isDeepSeekChat(fields) {
+            throw ClaudeExportParserError.notAConversationList
         }
 
         let id = (fields["uuid"] as? String) ?? ""
