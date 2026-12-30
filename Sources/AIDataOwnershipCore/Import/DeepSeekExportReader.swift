@@ -1,23 +1,35 @@
 import Foundation
 
-/// Reads a DeepSeek data export fully on the device: the export ZIP or the
-/// unzipped export folder. **The format is unverified** (see
-/// `DeepSeekExportParser`).
+/// Reads a DeepSeek data export fully on the device: the export ZIP, the
+/// unzipped export folder, or a single `conversations.json` file. **The format
+/// is unverified** (see `DeepSeekExportParser`).
 ///
-/// - The chats are the `chat_sessions/*.json` files (one file per chat),
+/// There are two layouts. An export can have one of them or both:
+/// - **Single file:** one `conversations.json` with a list of all chats.
+///   ChatGPT and Claude use the same file name, so the content decides
+///   (`DeepSeekExportParser.parseSingleFile`). Files are tried from the top-most
+///   folder down, and only the first one with DeepSeek chats is read, so a
+///   backup copy is not counted twice.
+/// - **One file per chat:** the `chat_sessions/*.json` files,
 ///   found by folder and file name anywhere in the ZIP or folder (it may sit
 ///   one level down). If `chat_sessions` folders appear in several places
 ///   (for example a backup copy), only the top-most one is read, so chats are
-///   not counted twice. `__MACOSX` folders, hidden files, symlinks and
-///   unsafe ZIP paths (absolute, ".."): never read.
-/// - ZIPs: session files are unpacked **one at a time** into a private temp
+///   not counted twice.
+/// - **Both:** each chat id is counted once. The copy with the newer
+///   `updated_at` wins; on a tie or a missing date the `chat_sessions` file wins.
+///
+/// Rules for both layouts:
+/// - `__MACOSX` folders, hidden files, symlinks and unsafe ZIP paths
+///   (absolute, ".."): never read.
+/// - ZIPs: files are unpacked **one at a time** into a private temp
 ///   file with a random name, parsed, and deleted right away, so memory stays
 ///   small on iPhone. `ZipExtractor`'s safety checks apply (size caps shared
 ///   across the whole ZIP, zip-bomb ratio, no "zip slip", CRC check).
-/// - A session file that can't be read (bad JSON, not UTF-8) is skipped and
-///   counted in `DeepSeekExport.unreadableFileCount`; the scan goes on.
+/// - A file that can't be read (bad JSON, not UTF-8) is skipped and counted
+///   in `DeepSeekExport.unreadableFileCount`; the scan goes on.
 ///   If there are such files and no chat could be read at all, the export is
-///   damaged: `DeepSeekExportError.invalidJSON` is thrown.
+///   damaged: `DeepSeekExportError.invalidJSON` is thrown. A broken
+///   `conversations.json` is skipped as a whole.
 /// - `chat_session_index.json`, next to `chat_sessions`, is an optional hint:
 ///   it only fills in a missing title or date. If it is missing, broken, or
 ///   does not match the session files, that is fine.
@@ -33,9 +45,13 @@ public enum DeepSeekExportReader {
     /// The optional list of chats next to `chat_sessions`.
     public static let indexFileName = "chat_session_index.json"
 
-    /// Reads one export: a ZIP or an unzipped folder.
-    /// Throws `DeepSeekExportError.noChatSessions`, `DeepSeekExportError.invalidJSON`
-    /// (at least one session file was unreadable and no chat could be read), or
+    /// The file with all chats, in the single-file layout.
+    public static let singleFileName = "conversations.json"
+
+    /// Reads one export: a ZIP, an unzipped folder, or a `conversations.json`.
+    /// Throws `DeepSeekExportError.noChatSessions` (also for a ChatGPT or Claude
+    /// file), `DeepSeekExportError.invalidJSON` (at least one file was
+    /// unreadable and no chat could be read), or
     /// a `ZipError` (`.notAZip` for a file that is not a ZIP or is cut off).
     public static func read(
         _ url: URL,
@@ -46,7 +62,36 @@ public enum DeepSeekExportReader {
         if FileManager.default.fileExists(atPath: url.path, isDirectory: &isFolder), isFolder.boolValue {
             return try readFolder(url, limits: limits)
         }
+        if looksLikeSingleFile(url) {
+            return try readSingleFile(url, limits: limits)
+        }
         return try readZip(url, tempDirectory: tempDirectory, limits: limits)
+    }
+
+    // MARK: - Single file
+
+    /// True for a file that starts with "[" (a JSON list, whatever its name),
+    /// or that is named `conversations.json` and is not a ZIP. Only the first
+    /// bytes are read. Everything else goes to the ZIP reader.
+    private static func looksLikeSingleFile(_ url: URL) -> Bool {
+        guard let handle = try? FileHandle(forReadingFrom: url) else { return false }
+        defer { try? handle.close() }
+        guard let head = try? handle.read(upToCount: 4096) ?? Data() else { return false }
+        if head.starts(with: Data("PK".utf8)) { return false }
+        if isSingleFileName(url.lastPathComponent) { return true }
+
+        let text = head.starts(with: [0xEF, 0xBB, 0xBF]) ? head.dropFirst(3) : head // byte order mark
+        return text.first { ![0x20, 0x09, 0x0A, 0x0D].contains($0) } == UInt8(ascii: "[")
+    }
+
+    private static func readSingleFile(_ url: URL, limits: ZipLimits) throws -> DeepSeekExport {
+        let data = try Data(contentsOf: url, options: .alwaysMapped)
+        // Same size limits as for a ZIP.
+        if UInt64(data.count) > min(limits.maxEntryBytes, limits.maxTotalBytes) { throw ZipError.tooLarge }
+
+        var collector = Collector()
+        collector.addSingleFile(data)
+        return try collector.finish()
     }
 
     // MARK: - ZIP
@@ -58,22 +103,27 @@ public enum DeepSeekExportReader {
             .filter { ZipExtractor.isUsable($0) && !isMacMetadata($0.path) }
 
         let sessions = sessionFiles(entries, path: \.path)
-        guard !sessions.isEmpty else { throw DeepSeekExportError.noChatSessions }
+        let singleFiles = singleFiles(entries, path: \.path)
+        guard !sessions.isEmpty || !singleFiles.isEmpty else { throw DeepSeekExportError.noChatSessions }
         try FileManager.default.createDirectory(at: tempDirectory, withIntermediateDirectories: true)
         var budget = limits.maxTotalBytes   // shared by every file we unpack
+        var collector = Collector()
 
         // The index is only a hint: any problem with it is ignored.
-        var hints: [String: Hint] = [:]
-        let indexPath = indexPath(for: sessions[0].path)
-        if let index = entries.first(where: { $0.path.lowercased() == indexPath.lowercased() }) {
-            hints = (try? withUnpacked(index, from: handle, tempDirectory: tempDirectory, limits: limits,
-                                       budget: &budget, Self.hints(from:))) ?? [:]
+        if let indexPath = sessions.first.map({ indexPath(for: $0.path) }),
+           let index = entries.first(where: { $0.path.lowercased() == indexPath.lowercased() }) {
+            collector.hints = (try? withUnpacked(index, from: handle, tempDirectory: tempDirectory, limits: limits,
+                                                 budget: &budget, Self.hints(from:))) ?? [:]
         }
 
-        var collector = Collector(hints: hints)
         for entry in sessions {
             try withUnpacked(entry, from: handle, tempDirectory: tempDirectory, limits: limits, budget: &budget) {
-                collector.add($0)
+                collector.addSession($0)
+            }
+        }
+        try collector.addFirstSingleFile(of: singleFiles) { entry, collector in
+            try withUnpacked(entry, from: handle, tempDirectory: tempDirectory, limits: limits, budget: &budget) {
+                collector.addSingleFile($0)
             }
         }
         return try collector.finish()
@@ -121,7 +171,9 @@ public enum DeepSeekExportReader {
         }
 
         let sessions = sessionFiles(files, path: \.path)
-        guard !sessions.isEmpty else { throw DeepSeekExportError.noChatSessions }
+        let singleFiles = singleFiles(files, path: \.path)
+        guard !sessions.isEmpty || !singleFiles.isEmpty else { throw DeepSeekExportError.noChatSessions }
+        var collector = Collector()
 
         // Same size limits as for a ZIP.
         var budget = limits.maxTotalBytes
@@ -131,25 +183,21 @@ public enum DeepSeekExportReader {
             budget -= size
         }
 
-        var hints: [String: Hint] = [:]
-        let indexPath = indexPath(for: sessions[0].path)
-        if let index = files.first(where: { $0.path.lowercased() == indexPath.lowercased() }),
+        if let indexPath = sessions.first.map({ indexPath(for: $0.path) }),
+           let index = files.first(where: { $0.path.lowercased() == indexPath.lowercased() }),
            (try? checkSize(index.size)) != nil,
            let data = try? Data(contentsOf: index.url, options: .alwaysMapped) {
-            hints = Self.hints(from: data)
+            collector.hints = Self.hints(from: data)
         }
 
-        var collector = Collector(hints: hints)
+        // `try?`: a file that can't be opened (e.g. no permission) is counted as unreadable.
         for file in sessions {
             try checkSize(file.size)
-            let data: Data
-            do {
-                data = try Data(contentsOf: file.url, options: .alwaysMapped)
-            } catch {
-                collector.export.unreadableFileCount += 1 // e.g. no permission
-                continue
-            }
-            collector.add(data)
+            collector.addSession(try? Data(contentsOf: file.url, options: .alwaysMapped))
+        }
+        try collector.addFirstSingleFile(of: singleFiles) { file, collector in
+            try checkSize(file.size)
+            collector.addSingleFile(try? Data(contentsOf: file.url, options: .alwaysMapped))
         }
         return try collector.finish()
     }
@@ -178,6 +226,23 @@ public enum DeepSeekExportReader {
             .sorted { $0.path < $1.path }
             .filter { seenPaths.insert($0.path).inserted } // a ZIP can list a path twice
             .map(\.item)
+    }
+
+    /// Every `conversations.json` (any letter case), top-most folder first;
+    /// ties: shorter path, then alphabetical. One directly inside a
+    /// `chat_sessions` folder is a session file, so it is left out here.
+    static func singleFiles<T>(_ items: [T], path: (T) -> String) -> [T] {
+        var seenPaths = Set<String>()
+        return items
+            .map { (item: $0, path: path($0), parts: split(path($0))) }
+            .filter { isSingleFileName($0.parts.last ?? "") && $0.parts.dropLast().last?.lowercased() != sessionFolderName }
+            .sorted { ($0.parts.count, $0.path.count, $0.path) < ($1.parts.count, $1.path.count, $1.path) }
+            .filter { seenPaths.insert($0.path).inserted } // a ZIP can list a path twice
+            .map(\.item)
+    }
+
+    private static func isSingleFileName(_ name: String) -> Bool {
+        name.lowercased() == singleFileName
     }
 
     /// Where the index file would be: next to the `chat_sessions` folder
@@ -227,30 +292,107 @@ public enum DeepSeekExportReader {
         return hints
     }
 
-    // MARK: - Collecting sessions
+    // MARK: - Collecting chats
 
-    /// Parses session files one by one and keeps the counts.
+    /// Parses files one by one and keeps the chats and the counts.
     private struct Collector {
-        let hints: [String: Hint]
-        var export = DeepSeekExport()
+        typealias ReadChat = DeepSeekExportParser.ReadChat
 
-        mutating func add(_ data: Data) {
+        /// Only used for session files, which the index belongs to.
+        var hints: [String: Hint] = [:]
+        private var unreadableFileCount = 0
+        /// True once a `conversations.json` with DeepSeek chats was read.
+        private var foundSingleFile = false
+        private var foundSession = false
+        private var withoutIDCount = 0
+        private var sessions: [ReadChat] = []
+        private var singleFileChats: [ReadChat] = []
+
+        /// Adds one `chat_sessions/<id>.json` file (nil = it could not be opened).
+        mutating func addSession(_ data: Data?) {
+            guard let data else { unreadableFileCount += 1; return }
             do {
-                guard let conversation = try DeepSeekExportParser.parseSession(data: data, counts: &export) else { return }
-                export.conversations.append(filled(conversation))
+                var counts = DeepSeekExport()
+                let conversation = try DeepSeekExportParser.parseSession(data: data, counts: &counts)
+                foundSession = true
+                if let conversation {
+                    sessions.append(ReadChat(conversation: filled(conversation), counts: counts))
+                } else {
+                    withoutIDCount += 1
+                }
             } catch {
-                export.unreadableFileCount += 1 // bad JSON, not UTF-8, wrong shape
+                unreadableFileCount += 1 // bad JSON, not UTF-8, wrong shape
             }
         }
 
-        /// The result, once every file was added. Throws when files were
-        /// unreadable and no chat was read: an empty result would look as if
-        /// the user had no messages. A valid chat with no messages counts as read.
+        /// Goes through the `conversations.json` files and stops at the first
+        /// one with DeepSeek chats. `read` opens one file and adds it.
+        ///
+        /// A file that breaks a safety rule (too large, zip bomb, ...) is never
+        /// read. That stops the import, unless session files were already read:
+        /// then it only counts as one unreadable file, and no more are tried.
+        mutating func addFirstSingleFile<File>(
+            of files: [File], read: (File, inout Collector) throws -> Void
+        ) throws {
+            do {
+                for file in files where !foundSingleFile { try read(file, &self) }
+            } catch let error as ZipError {
+                if sessions.isEmpty { throw error }
+                unreadableFileCount += 1
+            }
+        }
+
+        /// Adds one `conversations.json` (nil = it could not be opened). A
+        /// file from another app is ignored.
+        mutating func addSingleFile(_ data: Data?) {
+            guard let data else { unreadableFileCount += 1; return }
+            do {
+                guard let file = try DeepSeekExportParser.parseSingleFile(data: data) else { return }
+                foundSingleFile = true
+                singleFileChats = file.chats
+                withoutIDCount += file.withoutIDCount
+            } catch {
+                unreadableFileCount += 1
+            }
+        }
+
+        /// The result, once every file was added. Throws when no chat was
+        /// read and a file was unreadable, or when no file had the right
+        /// layout: an empty result would look as if the user had no messages.
+        /// A valid chat with no messages counts as read.
         func finish() throws -> DeepSeekExport {
-            if export.conversations.isEmpty && export.unreadableFileCount > 0 {
-                throw DeepSeekExportError.invalidJSON
+            let chats = mergedChats()
+            if chats.isEmpty && unreadableFileCount > 0 { throw DeepSeekExportError.invalidJSON }
+            guard foundSession || foundSingleFile else { throw DeepSeekExportError.noChatSessions }
+
+            var export = DeepSeekExport(sessionsWithoutIDCount: withoutIDCount, unreadableFileCount: unreadableFileCount)
+            for chat in chats {
+                export.conversations.append(chat.conversation)
+                export.thinkingFragmentCount += chat.counts.thinkingFragmentCount
+                export.skippedFragmentCount += chat.counts.skippedFragmentCount
+                export.attachmentFileNames += chat.counts.attachmentFileNames
             }
             return export
+        }
+
+        /// Session files first, then the chats that are only in
+        /// `conversations.json`. Each id once: a later copy only replaces an
+        /// earlier one, in the same place, when both have a date and it is newer.
+        private func mergedChats() -> [ReadChat] {
+            if singleFileChats.isEmpty { return sessions }
+            var result: [ReadChat] = []
+            var indexByID: [String: Int] = [:]
+            for chat in sessions + singleFileChats {
+                if chat.hasID, let index = indexByID[chat.conversation.id] {
+                    if let new = chat.conversation.updatedAt, let old = result[index].conversation.updatedAt, new > old {
+                        result[index] = chat
+                    }
+                } else {
+                    if chat.hasID { indexByID[chat.conversation.id] = result.count }
+                    result.append(chat)
+                }
+            }
+            return result
         }
 
         /// Fills a missing title or date from the index.
@@ -271,7 +413,7 @@ public enum DeepSeekExportReader {
 
 extension AIDataOwnershipCore {
 
-    /// Reads a DeepSeek export (ZIP or unzipped folder), scans it with
+    /// Reads a DeepSeek export (ZIP, unzipped folder, or `conversations.json`), scans it with
     /// `detectors` and builds a `ScanReport` with `source` "deepseek".
     ///
     /// THINK (reasoning) text is an assistant message (see
