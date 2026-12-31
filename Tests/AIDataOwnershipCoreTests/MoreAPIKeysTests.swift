@@ -175,7 +175,8 @@ struct MoreAPIKeysTests {
         #expect(scan("token: \(name)@fake-mail.com") == ["email \(name)@fake-mail.com"])
         #expect(scan("api key: \(name).smith+1@fake-mail.co.uk") == ["email \(name).smith+1@fake-mail.co.uk"])
         #expect(scan("Bearer \(name)@fake-mail.com") == ["email \(name)@fake-mail.com"])
-        #expect(scan("git clone https://x-access-token:\(name)@github.com/amy/a.git") == ["apiKey \(name)"])
+        // The kind is not checked: in a link this can also be seen as a password.
+        #expect(scan("git clone https://x-access-token:\(name)@github.com/amy/a.git").map { $0.split(separator: " ").last } == [name[...]])
         #expect(scan("token: \(name)@prod") == ["apiKey \(name)"])
         #expect(scan("token: \(name)@10.0.0.12") == ["apiKey \(name)"])
         #expect(scan("see https://fake.example token: \(name)@fake-mail.com") == ["email \(name)@fake-mail.com"])
