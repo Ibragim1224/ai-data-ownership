@@ -20,7 +20,7 @@ extension SSNDetector {
     /// What may stand between the word and a number without separators:
     /// "seguro social es: **123456789**", "соцстрахование — это № 123456789".
     private static let onlyLabelSigns = try! NSRegularExpression(
-        pattern: #"^(?:[\s:#№*_`"'“”‘’«»\u2010-\u2015-]|es|это|номер|n\#(Piece.u)mero)*+$"#,
+        pattern: #"^(?:[\s:#№*_`"'“”„‘’‚«»‹›\u2010-\u2015-]|es|это|номер|n\#(Piece.u)mero)*+$"#,
         options: [.caseInsensitive]
     )
 

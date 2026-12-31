@@ -31,7 +31,9 @@ struct SSNSpanishRussianTests {
         ("123-45-6789 es mi seguro social", "123-45-6789"),
         ("123-45-6789 — это мой номер соцстрахования", "123-45-6789"),
         ("Seguridad social de mi esposa Ana: 123-45-6789", "123-45-6789"),
-        ("Seguro\nsocial\n123-45-6789", "123-45-6789"),
+        // ("es", so the English "social" rule does not find it.)
+        ("Seguro\nsocial es\n123-45-6789", "123-45-6789"),
+        ("номер социального\nстрахования 123-45-6789", "123-45-6789"),
         // Every separator that the English rules know, and a tax number (ITIN).
         ("seguro social 123.45.6789", "123.45.6789"),
         ("seguro social 123\u{2013}45\u{2013}6789", "123\u{2013}45\u{2013}6789"),
@@ -66,7 +68,7 @@ struct SSNSpanishRussianTests {
     @Test(arguments: [
         " ", ": ", ":", " es ", " es: ", " ES ", " это ", " — это ", " номер ", " número ", " numero ", " NÚMERO: ",
         " nu\u{0301}mero ",                                   // ú as two characters
-        " # ", " #", " № ", " №", " - ", " – ", " — ", " \"", " '", " «", " “", " ‘", ": **", " __", ":** ", ":__ ", " `", "\n",
+        " # ", " #", " № ", " №", " - ", " – ", " — ", " \"", " '", " «", " “", " ‘", " „", " ‚", " ‹", " ›", ": **", " __", ":** ", ":__ ", " `", "\n",
         ":\n", " número es: **",
     ])
     func directlyBefore(between: String) {
@@ -77,7 +79,7 @@ struct SSNSpanishRussianTests {
 
     @Test(arguments: [
         "**Seguro social:** 123456789", "**Número de seguro social**: 123456789", "__Seguro social:__ 123456789",
-        "`Соцстрахование`: 123456789", "«соцстрахование»: 123456789",
+        "`Соцстрахование`: 123456789", "«соцстрахование»: 123456789", "соцстрахование „123456789“",
     ])
     func labelInMarks(text: String) {
         #expect(scan(text) == ["ssn 123456789"])
@@ -102,10 +104,11 @@ struct SSNSpanishRussianTests {
     }
 
     /// The AI answer names the number, the user wrote it without the word.
+    /// With "es" in between, so only the new words can find it in the answer.
     @Test func namedInAnAnswer() {
         let found = findings(in: [
             Message(id: "m1", role: .user, text: "¿es válido 123-45-6789?", createdAt: nil),
-            Message(id: "m2", role: .assistant, text: "Tu número de seguro social 123-45-6789 es válido.", createdAt: nil),
+            Message(id: "m2", role: .assistant, text: "Tu número de seguro social es 123-45-6789, es válido.", createdAt: nil),
         ])
         #expect(found.map(\.kind) == [.ssn])
         #expect(found.map(\.messageId) == ["m1"])
@@ -185,6 +188,13 @@ struct SSNSpanishRussianTests {
     ])
     func severalNumbers(text: String, expected: [String]) {
         #expect(scan(text) == expected)
+    }
+
+    /// The English rule finds both numbers too. They are not added a second
+    /// time. Tested on the detector alone, because `Scanner` hides doubles.
+    @Test(arguments: ["seguro social 123-45-6789", "SSN, соцстрахование: 123456789"])
+    func reportedOnce(text: String) {
+        #expect(SSNDetector().detect(in: text).count == 1)
     }
 
     /// The rule for titles did not change: a plain number is always masked,
