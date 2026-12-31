@@ -34,8 +34,8 @@ private func ranges(
 /// A key must not be glued to other letters or digits (so a prefix in the
 /// middle of a longer word is ignored).
 ///
-/// More services, and random values behind a name (`api_key: 888ca15d…`), are in
-/// MoreAPIKeys.swift.
+/// More services are in MoreAPIKeys.swift, and also `NamedAPIKeyDetector` for random
+/// values behind a name (`api_key: 888ca15d…`).
 public struct APIKeyDetector: Detector {
     public init() {}
 

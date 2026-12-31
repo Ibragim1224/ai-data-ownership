@@ -13,9 +13,10 @@ struct RedDetectorsTests {
         let names = AIDataOwnershipCore.redDetectors.map { String(describing: type(of: $0)) }
         #expect(names.sorted() == [
             "APIKeyDetector", "BankAccountDetector", "CreditCardDetector", "IBANDetector",
-            "PassportDetector", "PasswordDetector", "PrivateKeyDetector", "RoutingNumberDetector",
+            "NamedAPIKeyDetector", "PassportDetector", "PasswordDetector", "PrivateKeyDetector", "RoutingNumberDetector",
             "SSNDetector",
         ])
+        #expect(names.last == "NamedAPIKeyDetector", "of two equal values the first one is kept, and a password shows less")
     }
 
     // Built step by step with explicit types so the compiler stays fast.
@@ -27,6 +28,7 @@ struct RedDetectorsTests {
         ("my ssn is 123-45-6789", .ssn),
         ("card 4111 1111 1111 1111", .creditCard),
         ("key " + fakeAPIKey, .apiKey),
+        ("api_key: " + "888ca15d83733f8d" + "3cdee5f59b82e69c", .apiKey),
         (fakePrivateKey, .privateKey),
         ("my password is FakePass1", .password),
         ("IBAN DE89 3704 0044 0532 0130 00", .iban),
