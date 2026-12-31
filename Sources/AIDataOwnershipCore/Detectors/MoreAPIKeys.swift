@@ -118,14 +118,14 @@ extension APIKeyDetector {
     /// Names of keys: "api key", "client_secret", "VERCEL_TOKEN", "slackToken".
     /// Nothing that goes on, like "api_key_id".
     private static let names: String = {
-        // These are not secret: "next_page_token", "csrf_token", "NEXT_PUBLIC_MAP_KEY".
-        let notSecret = "(?:csrf|xsrf|page|continuation|sync|cursor|cancel|pad|eos|bos|unk|upload|device|push|fcm|apns|registration|public|publishable|site)"
+        // These are not secret: "next_page_token", "csrf token", "NEXT_PUBLIC_MAP_KEY".
+        let notSecret = "(?:hash|csrf|xsrf|page|continuation|sync|cursor|cancel|pad|eos|bos|unk|upload|device|push|fcm|apns|registration|public|publishable|site)"
         let clear = #"(?:(?:api|jwt|bot)[ _\-]?(?:key|token|secret)|(?:secret|access|auth|account|signing|encryption|master|service)[ _\-]?key(?:[ _\-]?base)?"#
             + #"|(?:access|auth|bearer|refresh|session|deploy|personal|private|api[ _\-]access)[ _\-]?token|(?:client|app|consumer|webhook|signing|shared|token)[ _\-]?secret)"#
         let start = #"(?<![\p{L}0-9_\-?&])"#
         let inCode = start + #"(?![A-Za-z0-9_\-]{0,60}?(?<![A-Za-z0-9])\#(notSecret)[_\-])(?:(?:[A-Za-z0-9]{1,20}[_\-]){1,5}(?:token|secret)|(?-i:(?:[A-Z0-9]{1,20}_){1,5}KEY))"#
             + #"|(?<![\p{L}0-9?&])(?!\#(notSecret)token)(?-i:[a-z]{2,15}(?:Token|Secret))"#
-        return "(?:" + clear + "|" + start + #"(?:token(?: de acceso)?|secret)|"# + inCode
+        return "(?:" + clear + "|" + start + #"(?:(?<!\#(notSecret)(?: key)?[ \t])token(?: de acceso)?|secret)|"# + inCode
             + #"|clave (?:de )?(?:la )?api|clave secreta|ключ[ \-]api|api[ \-]ключ|(?<!\p{L})токен(?: доступа)?)"#
     }()
 
@@ -144,18 +144,21 @@ extension APIKeyDetector {
 
     // MARK: Does it look random?
 
-    /// Words of instructions: "hf_YourTokenGoesHere". And the token that every
-    /// guide to JSON Web Tokens shows (user "1234567890").
+    /// Words of instructions: "hf_YourTokenGoesHere". And samples that many guides
+    /// show: the JSON Web Token of user "1234567890", "user:pass…",
+    /// "username:pass…" and "Aladdin:open…" in base64, two Telegram bots.
     private static let exampleWord = try! NSRegularExpression(
-        pattern: #"example|placeholder|replace|insert|1234567890|abcdefgh|1a2b3c4d|a1b2c3d4|eyJzdWIiOiIxMjM0NTY3ODkw"#
+        pattern: #"example|placeholder|replace|insert|1234567890|abcdefgh|1a2b3c4d|a1b2c3d4|dXNlcjpwYXNz|dXNlcm5hbWU6cGFzc|YWxhZGRpbjpvcGVu|QWxhZGRpbjpvcGVu|ABC-DEF1234|AAHdqTcvCH1|eyJzdWIiOiIxMjM0NTY3ODkw"#
             + #"|(?-i:[Yy]our|YOUR|[Gg]oes|GOES|[Hh]ere|HERE|x{4}|X{4})"#,
         options: [.caseInsensitive])
     /// Names in code: "apiKeyV2Production", "getAccessTokenSilently2".
     private static let codeWord = try! NSRegularExpression(
         pattern: #"token|secret|key|api|env|config|process|value|param|string|variable|default|production|staging|function|request|response|version|account|service|client|server"#,
         options: [.caseInsensitive])
-    /// Not secret: Stripe's public and test keys, and the address of a crypto token.
-    private static let publicValue = try! NSRegularExpression(pattern: #"^(?:pk_|[sr]k_test_|0x[0-9a-fA-F]{40}$)"#)
+    /// Not secret: Stripe's public and test keys, the address of a crypto token,
+    /// and the first part of a JSON Web Token ("Bearer eyJhbGci…"), which only
+    /// says how the rest is signed.
+    private static let publicValue = try! NSRegularExpression(pattern: #"^(?:pk_|[sr]k_test_|0x[0-9a-fA-F]{40}$|eyJ[A-Za-z0-9_\-]*\.?$)"#)
 
     private static func has(_ pattern: NSRegularExpression, _ value: Substring) -> Bool {
         let string = String(value)

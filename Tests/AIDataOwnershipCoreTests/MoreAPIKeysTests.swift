@@ -113,6 +113,15 @@ struct MoreAPIKeysTests {
         // other names
         "client_id: @", "api_key_id: @", "next_page_token: @", "nextPageToken: '@'", "csrf_token=@", "csrfToken: '@'", "X_CSRF_TOKEN=@", "NEXT_PUBLIC_MAP_KEY=@", "STRIPE_PUBLISHABLE_KEY=@", "device_token: @",
         "primary_key=@", "token count: @", "tokens: @", "https://fake.example/verify?token=@", "https://fake.example/x?a=1&token=@",
+        "csrf token: @", "CSRF Token: @", "next page token: @", "device token = @", "public token: @", "hash_token: @", "public key token: b77a5c561934e089",
+        "Culture=neutral, PublicKeyToken=b77a5c561934e089",
+        // samples from guides
+        "Authorization: Bearer eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9...", "Authorization: Bearer eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9", "token: \"eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9…\"",
+        "Authorization: Basic dXNlcjpwYXNzd29yZA==", "Authorization: Basic dXNlcm5hbWU6cGFzc3dvcmQ=", "Authorization: Basic YWxhZGRpbjpvcGVuc2VzYW1l",
+        "bot token: 123456:ABC-DEF1234ghIkl-zyx57W2v1u123ew11", "telegram bot token 110201543:AAHdqTcvCH1vGWJxfSeofSAs0K5PALDsaw",
+        // code and settings
+        "token: ${{ secrets.GITHUB_TOKEN2 }}", "secretName: my-secret-name-v2-prod", "secret arn:aws:secretsmanager:us-east-1:123456789012:secret:prod/db-AbC123", "SSH key: SHA256:@",
+        "authorization: AWS4-HMAC-SHA256 Credential=x", "kubeadm join --token abcdef.0123456789abcdef 10.0.0.1:6443", "aws_secret_access_key: wJalrXUtnFEMI/K7MDENG/bPxRfiCYEXAMPLEKEY",
         // not secret
         "api_key: pk_live_@", "api_key=sk_test_@", "token: 0x7a250d5630B4cF539739dF2C5dAcb4c659F2488D",
     ])
