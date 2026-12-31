@@ -17,7 +17,10 @@ import Foundation
 /// A letter like "ó", "ё" or "й" can be stored as one character or as a letter
 /// plus a separate mark, so both ways are listed. The mark is optional for the
 /// letters that people often type without it.
-private enum Piece {
+///
+/// Not private: SSNSpanishRussian.swift uses it too, and also
+/// `SpanishRussianRules` and `TextPositions` below.
+enum Piece {
     static let space = #"\s++"#
     static let o = #"(?:\u00F3|o\u0301?)"#            // ó or o
     static let u = #"(?:\u00FA|u\u0301?)"#            // ú or u
@@ -236,7 +239,7 @@ extension BankAccountDetector {
 // MARK: - Rules for the new words
 
 /// Numbers that never count because of a Spanish or Russian word.
-private struct SpanishRussianRules {
+struct SpanishRussianRules {
     private let text: String
     private let nsText: NSString
     /// Phone numbers and email addresses keep their own kind. Only made when
@@ -282,7 +285,7 @@ private struct SpanishRussianRules {
 
 /// Positions in a text, in order and not overlapping. Looking one up is a
 /// binary search, so many numbers next to many words stay fast.
-private struct TextPositions {
+struct TextPositions {
     private let ranges: [NSRange]
     var isEmpty: Bool { ranges.isEmpty }
 
