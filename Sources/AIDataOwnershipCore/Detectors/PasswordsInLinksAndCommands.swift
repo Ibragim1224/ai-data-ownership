@@ -45,7 +45,8 @@ extension PasswordDetector {
     // MARK: Links
 
     /// `scheme://user:password@host`. Group 1 = user, group 2 = password.
-    /// - The user can be empty ("redis://:River22x@…") or an email address.
+    /// - The user can be empty ("redis://:River22x@…"), an email address or a
+    ///   word of instructions ("postgres://<user>:River22x@…").
     /// - The password has no "/" or "?": there the address would end. It can
     ///   have an "@": the last "@" before the host counts.
     /// - Not a port or a version: "http://localhost:3000](mailto:amy@…",
@@ -54,7 +55,7 @@ extension PasswordDetector {
     ///   the link ends before the second "@".
     /// - Every part has a limit, so a long text without an "@" stays fast.
     private static let linkPattern = try! NSRegularExpression(
-        pattern: #"(?<![A-Za-z0-9+.\-])[A-Za-z][A-Za-z0-9+.\-]{1,20}://([^\s:/?#"'<>`]{0,100}):(?![0-9]{2,5}(?:[,;:)\]>|]|\.(?![A-Za-z])))"#
+        pattern: #"(?<![A-Za-z0-9+.\-])[A-Za-z][A-Za-z0-9+.\-]{1,20}://((?:<[A-Za-z_\-]{1,30}>|[^\s:/?#"'<>`]){0,100}):(?![0-9]{2,5}(?:[,;:)\]>|]|\.(?![A-Za-z])))"#
             + #"([^\s/?"'`]{6,200}?)@(?!sha[0-9]{3}:)(?=[\w\[<{$][^\s/?@"'`]{0,250}+(?!@))"#
     )
 
@@ -77,12 +78,13 @@ extension PasswordDetector {
 
     /// The rest of a command up to an option: the same line, or the next one
     /// after a "\". Not behind "|", ";" or "&", where another command starts,
-    /// unless they stand in quotes: `curl -H "a/b; charset=utf-8" -u amy:…`. And
-    /// not behind "mkdir", which has its own "-p".
+    /// unless they stand in quotes: `curl -H "a/b; charset=utf-8" -u amy:…`. The
+    /// "'" in "doesn't" opens no quotes, the one in "-e'select 1;'" does. And not
+    /// behind "mkdir", which has its own "-p".
     ///
     /// "(?>" = a text in quotes is always read as one piece, so there is only one
     /// way to read a line and a long one stays fast.
-    private static let gap = #"(?>(?!mkdir)(?:"[^"\r\n]{0,300}"|'[^'\r\n]{0,300}'|[^\r\n|;&\\]|\\\r?\n|\\)){0,300}?[ \t]"#
+    private static let gap = #"(?>(?!(?:(?<![A-Za-z0-9_\-/.])|(?<=/bin/))mkdir[ \t])(?:"[^"\r\n]{0,300}"|(?:(?<!\p{L})|(?<=[ \t]-[A-Za-z]))'[^'\r\n]{0,300}'|[^\r\n|;&\\]|\\\r?\n|\\)){0,300}?[ \t]"#
 
     /// The last group is empty and stands where the value starts.
     private static let commands: [(pattern: NSRegularExpression, rule: Rule)] = {
@@ -113,7 +115,9 @@ extension PasswordDetector {
             // htpasswd -b file user River22x, and with "-n" there is no file.
             (htpasswd + #"(?![^\r\n]{0,60}?[ \t]-[A-Za-z]*n)\#(options)[ \t]+[^\s\-]\S{0,200}[ \t]+[^\s\-]\S{0,100}[ \t]+()(?=\S)"#, .clear),
             (htpasswd + #"(?=[^\r\n]{0,60}?[ \t]-[A-Za-z]*n)\#(options)[ \t]+[^\s\-]\S{0,100}[ \t]+()(?=\S)"#, .clear),
-            (#"(?:PGPASSWORD|SSHPASS|REDISCLI_AUTH)["']?[ \t]*[:=][ \t]*()(?=\S)"#, .clear),
+            // PGPASSWORD=River22x. Behind a name in quotes a value without quotes is
+            // code: {"PGPASSWORD": db_secret}.
+            (#"(?:PGPASSWORD|SSHPASS|REDISCLI_AUTH)(?:["']\]?[ \t]*[:=][ \t]*(?=["'])|[ \t]*[:=][ \t]*)()(?=\S)"#, .clear),
         ]
         return patterns.map { (try! NSRegularExpression(pattern: #"(?<![A-Za-z0-9_.\-])(?:"# + $0.0 + ")"), $0.1) }
     }()
@@ -146,7 +150,10 @@ extension PasswordDetector {
         let word = text[start...].prefix(300).prefix { !$0.isWhitespace }
         // "mysql -p <dump.sql" reads a file, and "<password>" is a template.
         if let first = word.first, "<>|;&".contains(first) { return nil }
-        if looksLikeCode(word) { return nil }
+        // Also in the middle of code: "{ PGPASSWORD: process.env.DB_SECRET },".
+        var code = word
+        while let last = code.last, ",;)}]".contains(last) { code.removeLast() }
+        if looksLikeCode(word) || looksLikeCode(code) { return nil }
         var end = word.dropFirst().firstIndex { "|;<>\"'`".contains($0) } ?? word.endIndex
         if let next = text[start..<end].range(of: "&&") { end = next.lowerBound }
         // "**mysql -u root -pRiver22x**": the marks stand around the command.
