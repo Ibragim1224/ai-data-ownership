@@ -95,7 +95,8 @@ extension BankAccountDetector {
 
 extension PassportDetector {
     // The Russian printed forms: 4510 123456, 45 10 123456 and 75 1234567.
-    // They may not be part of a longer chain of digits (a date may follow).
+    // They may not be part of a longer chain of digits (see chainEnd for what
+    // may follow).
     private static let spacedForms = try! NSRegularExpression(
         pattern: chainStart + "(?:[0-9]{2}\(gap)?[0-9]{2}\(gap)[0-9]{6}|[0-9]{2}\(gap)[0-9]{7})" + chainEnd
     )
@@ -111,23 +112,31 @@ extension PassportDetector {
     private static let gap = #"[ \u00A0\u202F]"#
 
     private static let chainStart = #"(?<![\p{L}\p{N}])(?<![0-9][ \u00A0\u202F./-])"#
-    /// No more digits may follow, except a full date: people often write the
-    /// issue date right after the number, "4510 123456 12.03.2015" (#91). The
-    /// date is only looked at, it does not become part of the match.
-    private static let chainEnd = #"(?![\p{L}\p{N}])(?:(?!\#(moreDigits))|(?=\#(gap)\#(fullDate)))"#
+    /// No more digits may follow, except the details that people copy from the
+    /// same passport page (#91, #102):
+    /// - one or two full dates: "4510 123456 12.03.2015 12.03.2025";
+    /// - the department code "770-001";
+    /// - one full date and then the department code.
+    /// They are only looked at, they do not become part of the match. More
+    /// digits after them make the whole chain something else.
+    private static let chainEnd: String = {
+        let departmentCode = "[0-9]{3}-[0-9]{3}"
+        let details = "(?:\(fullDate)(?:\(gap)(?:\(fullDate)|\(departmentCode)))?|\(departmentCode))"
+        return #"(?![\p{L}\p{N}])(?:(?!\#(moreDigits))|(?=\#(gap)\#(details)(?![0-9])(?!\#(moreDigits))))"#
+    }()
     private static let moreDigits = #"[ \u00A0\u202F./-][0-9]"#
 
     /// 12.03.2015, 12/03/2015 or 2015-03-12, with a real day and month and a
-    /// year from 1900 to 2099. More digits after it make it something else.
+    /// year from 1900 to 2099.
     private static let fullDate: String = {
         let (day, month, year) = ("(?:0[1-9]|[12][0-9]|3[01])", "(?:0[1-9]|1[0-2])", "(?:19|20)[0-9]{2}")
         return #"(?:\#(day)\.\#(month)\.\#(year)|\#(day)/\#(month)/\#(year)|\#(year)-\#(month)-\#(day))"#
-            + "(?![0-9])(?!\(moreDigits))"
     }()
 
-    /// True if a date follows a match of `spacedForms`. A space and a
-    /// digit are enough to know it: `chainEnd` lets nothing else through.
-    private static func dateFollows(_ range: NSRange, in text: NSString) -> Bool {
+    /// True if a date or a department code follows a match of `spacedForms`.
+    /// A space and a digit are enough to know it: `chainEnd` lets nothing else
+    /// through.
+    private static func detailsFollow(_ range: NSRange, in text: NSString) -> Bool {
         let end = NSMaxRange(range)
         guard end + 1 < text.length else { return false }
         let digits: ClosedRange<unichar> = 48...57
@@ -156,12 +165,13 @@ extension PassportDetector {
                 matchRanges(BankAccountDetector.spanishOrRussianWord, in: text)
                     + matchRanges(BankAccountDetector.englishWord, in: text)
             )
-            /// "номер счёта 75 1234567 12.03.2015, паспорт …": with a date after
-            /// it, a number that belongs to a bank word stays a bank account.
-            /// The account is only "1234567", so the bank word must be near that
-            /// part. If it is not, the number would not be found at all.
+            /// "номер счёта 75 1234567 12.03.2015, паспорт …": with a date or
+            /// department code after it, a number that belongs to a bank word
+            /// stays a bank account. The account is only "1234567", so the bank
+            /// word must be near that part. If it is not, the number would not
+            /// be found at all.
             func belongsToBankWord(_ range: NSRange) -> Bool {
-                guard Self.dateFollows(range, in: nsText),
+                guard Self.detailsFollow(range, in: nsText),
                       let account = matchRanges(BankAccountDetector.pattern, in: nsText.substring(with: range)).first
                 else { return false }
                 let accountRange = NSRange(location: range.location + account.location, length: account.length)
