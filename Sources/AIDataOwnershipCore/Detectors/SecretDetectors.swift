@@ -216,8 +216,10 @@ public struct PasswordDetector: Detector {
             let startsInLastValue = result.range.lowerBound < lastEnd
             let lastValueIsWord = startsInLastValue && (isWeak ? allowsWeak : allowsStrong)
             guard result.range.lowerBound >= readUntil || lastValueIsWord else { continue }
-            let raw = Self.valueBeforeTheNextPart(at: result.range.upperBound, ofNameAt: result.range.lowerBound, in: text)
-                ?? Self.rawValue(at: result.range.upperBound, in: text)
+            // "River22x" in "?password=River22x&next=1", a part of a link.
+            let part = Self.partOfAList(at: result.range.upperBound, ofNameAt: result.range.lowerBound, in: text)
+            let raw = part?.value ?? Self.rawValue(at: result.range.upperBound, in: text)
+            found += part?.otherSecrets ?? []
 
             // In "password: pw: Password is FakePass1" each word is the value of
             // the word before it. The last one stands before the real value.
@@ -265,13 +267,15 @@ public struct PasswordDetector: Detector {
             // an English verb). With "password:" or "password=" any value of
             // 6+ characters counts.
             let strict = shortWord || !(separator == ":" || separator == "=")
-            if strict, !Self.looksLikeASecret(value) { continue }
+            // In a list the whole text decides, so "Pwd=sunshine;Encrypt=True" counts.
+            let whole = part.map { text[$0.whole] } ?? value
+            if strict, !Self.looksLikeASecret(value), !Self.looksLikeASecret(whole) { continue }
             if onlySpaces, Self.isPlainWord(value) || value.contains("://") { continue }
             // Code that reads or passes a password (`password = input(...)`,
             // `password = os.environ["X"]`, `password: Optional[str]`). Only
             // for values without quotes: `password = "River#22"` is real.
             let quoted = text[raw.range].first.map { $0 == "\"" || $0 == "'" } ?? false
-            if !quoted, Self.looksLikeCode(value) { continue }
+            if !quoted, Self.looksLikeCode(value), Self.looksLikeCode(whole) { continue }
             // "the password is Expired", "the password is SHA256 hashed".
             // The next word only counts when the value is letters only
             // ("the password is Really too short"): a value with a digit or a

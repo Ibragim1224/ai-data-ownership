@@ -32,8 +32,8 @@ extension PasswordDetector {
                 let value = text[range]
                 if isPortOrFolder(value) || (!isLiteral && isVariable(value)) { continue }
                 let isPassword = switch command.rule {
-                case .clear: isClearAfterMarkedLabel(value)
-                case .veryClear: isClearAfterMarkedLabel(value) && isMixed(value)
+                case .clear: isClearAfterMarkedLabel(value) && !isInstruction(value)
+                case .veryClear: isClearAfterMarkedLabel(value) && isMixed(value) && !isInstruction(value)
                 case .afterUser: isLoginPassword(value, user: user.map { text[$0] } ?? "")
                 }
                 if isPassword { found.append(range) }
@@ -167,9 +167,10 @@ extension PasswordDetector {
     // MARK: Is it a password?
 
     /// `$PASS`, `${PASS}`, `%PASS%`, `$(cat file)`, `$env:PASS` (PowerShell): the
-    /// password is not here. Also a port or a folder: `$PORT:3306`, `$HOME/data`.
+    /// password is not here. Also a port or a folder: `$PORT:3306`,
+    /// `127.0.0.1:${PORT}:3306`, `$HOME/data`.
     private static let variable = try! NSRegularExpression(
-        pattern: #"^(?:\$\{.*|\$\(.*|\$(?:[Ee]nv:)?[A-Za-z_][A-Za-z0-9_]*(?::[0-9]{2,5}(?:/[a-z]{3})?)?|\$[A-Z_][A-Z0-9_]*/.*|%[A-Za-z_][A-Za-z0-9_]*%|\{\{.*|%[sdv])$"#)
+        pattern: #"^(?:\$\{.*|\$\(.*|\$(?:[Ee]nv:)?[A-Za-z_][A-Za-z0-9_]*|(?:(?:[0-9.]{7,15}|[0-9]{2,5}|\$[A-Za-z_][A-Za-z0-9_]*|\$\{[^}]{1,60}\})(?::|(?=/|$))){2,3}(?:/[a-z]{3})?|\$[A-Z_][A-Z0-9_]*/.*|%[A-Za-z_][A-Za-z0-9_]*%|\{\{.*|%[sdv])$"#)
 
     private static func isVariable(_ value: Substring) -> Bool {
         let string = String(value)
@@ -196,7 +197,7 @@ extension PasswordDetector {
     /// Words that stand for a password in instructions: "user:password@",
     /// "client_id:client_secret", "[YOUR-PASSWORD]", "YOUR_PASSWORD_HERE".
     private static let templateWord = try! NSRegularExpression(
-        pattern: #"^[^\p{L}\p{N}]*(?:(?:your?|my|the|db|user|admin|root|some|client|access|api|app|new|real|super|top|url|encoded|escaped|personal|auth|secret)[ _\-]?)*"#
+        pattern: #"^[^\p{L}\p{N}]*(?:your[ _\-](?:[a-z]{2,12}[ _\-]){1,2})?(?:(?:your?|my|the|db|user|admin|root|some|client|access|api|app|new|real|super|top|url|encoded|escaped|personal|auth|secret)[ _\-]?)*"#
             + #"(?:pass(?:word|wd|phrase|code)?s?|pwd|pw|secret|token|key|credentials?|value|x-oauth-basic|passwor[dt]|kennwort|senha|contrase[nñ]a|clave|mot[ _\-]?de[ _\-]?passe|пароль)(?:[ _\-]?(?:goes[ _\-]?)?here)?[^\p{L}\p{N}]*$"#,
         options: [.caseInsensitive]
     )
@@ -207,8 +208,18 @@ extension PasswordDetector {
     private static func isLoginPassword(_ value: Substring, user: Substring) -> Bool {
         if value.count < minimumLength || isPlaceholder(value) { return false }
         if value.lowercased() == user.lowercased() { return false }
+        return !isTemplateWord(value)
+    }
+
+    private static func isTemplateWord(_ value: Substring) -> Bool {
         let string = String(value)
-        return templateWord.firstMatch(in: string, range: NSRange(location: 0, length: (string as NSString).length)) == nil
+        return templateWord.firstMatch(in: string, range: NSRange(location: 0, length: (string as NSString).length)) != nil
+    }
+
+    /// "docker login -p YOUR_TOKEN", "sshpass -p MyPassword". With a digit or
+    /// another symbol it can be a real password: "MyPassword!".
+    private static func isInstruction(_ value: Substring) -> Bool {
+        value.allSatisfy { $0.isLetter || "_-".contains($0) } && isTemplateWord(value)
     }
 
     // MARK: The next part of a link
@@ -219,13 +230,32 @@ extension PasswordDetector {
     private static let nextPart = try! NSRegularExpression(
         pattern: #"&(?:amp;)?[A-Za-z_][A-Za-z0-9_.\-]{0,40}=|;[A-Za-z_][A-Za-z0-9_.\-]{0,40}(?: [A-Za-z][A-Za-z0-9_.\-]{0,40}){0,3} ?="#)
 
-    /// The value of a part of a link or of a list of settings, which ends before
-    /// the next part. `nil` when it is the last part or no part at all: the name
-    /// must stand right behind "?" or "&", or behind ";", and before a "=".
+    /// The name of a part with a secret: "&newPassword=", "&password2=",
+    /// "&password_confirmation=", ";SslPassword=", "&client_secret=". But not
+    /// "&token_type=" or "&keyword=".
+    private static let secretName = try! NSRegularExpression(
+        pattern: #"(?:pass(?:word|wd|phrase|code)?|pwd|pw|secret|token|key)(?:[_\-.]?(?:[0-9]{1,2}|confirm(?:ation)?|repeat|again|new|old))? ?=$"#,
+        options: [.caseInsensitive]
+    )
+
+    /// One value of a link ("?password=River22x&next=1") or of a list of settings
+    /// ("User Id=amy;Password=River22x;Encrypt=true").
+    struct PartOfAList {
+        /// "River22x"
+        var value: RawValue
+        /// "River22x&next=1", everything up to the next space.
+        var whole: Range<String.Index>
+        /// The values of later parts whose names say that they are secret.
+        var otherSecrets: [RawValue]
+    }
+
+    /// The value ends before the next part. `nil` when it is the last part or no
+    /// part at all: the name must stand right behind "?" or "&", or behind ";",
+    /// and before a "=".
     ///
     /// Only the next 300 characters are read, so a link with thousands of parts
     /// is not read again and again.
-    static func valueBeforeTheNextPart(at start: String.Index, ofNameAt name: String.Index, in text: String) -> RawValue? {
+    static func partOfAList(at start: String.Index, ofNameAt name: String.Index, in text: String) -> PartOfAList? {
         guard start > text.startIndex, text[text.index(before: start)] == "=", text[start] != "\"", text[start] != "'" else { return nil }
         let isNamePart = { (c: Character) in c.isLetter || c.isNumber || "_-.".contains(c) }
         let inFront = text[..<name].suffix(41)
@@ -236,13 +266,23 @@ extension PasswordDetector {
         let word = line.prefix { !$0.isWhitespace }
         // Only the name behind the ";" can have spaces, the password has none.
         let rest = String(isList ? line : word)
-        let next = nextPart.matches(in: rest, range: NSRange(location: 0, length: (rest as NSString).length))
-            .lazy.compactMap { Range($0.range, in: rest)?.lowerBound }
-            .first { rest[$0] == (isList ? ";" : "&") }
-        guard let next, rest[..<next].utf8.count < word.utf8.count else { return nil }
+        let names = nextPart.matches(in: rest, range: NSRange(location: 0, length: (rest as NSString).length))
+            .compactMap { Range($0.range, in: rest) }
+            .filter { rest[$0.lowerBound] == (isList ? ";" : "&") }
+        guard let next = names.first?.lowerBound, rest[..<next].utf8.count < word.utf8.count else { return nil }
         // "; password=River;Rock=22": too short for a password, so the ";" is
         // probably a part of it.
         if isList, next > rest.startIndex, rest[..<next].count < minimumLength { return nil }
-        return RawValue(range: start..<text.utf8.index(start, offsetBy: rest.utf8.distance(from: rest.startIndex, to: next)), isQuoted: false)
+
+        func place(_ index: String.Index) -> String.Index {
+            text.utf8.index(start, offsetBy: rest.utf8.distance(from: rest.startIndex, to: index))
+        }
+        let secrets = names.indices.compactMap { number -> RawValue? in
+            let name = NSRange(names[number], in: rest)
+            guard secretName.firstMatch(in: rest, range: name) != nil, place(names[number].upperBound) < word.endIndex else { return nil }
+            let end = number + 1 < names.count ? place(names[number + 1].lowerBound) : word.endIndex
+            return trimmed(place(names[number].upperBound)..<min(end, word.endIndex), in: text).map { RawValue(range: $0, isQuoted: false) }
+        }
+        return PartOfAList(value: RawValue(range: start..<place(next), isQuoted: false), whole: start..<word.endIndex, otherSecrets: secrets)
     }
 }

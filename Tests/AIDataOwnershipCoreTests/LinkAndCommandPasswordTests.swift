@@ -174,6 +174,34 @@ struct LinkAndCommandPasswordTests {
 
     // MARK: Titles, answers and speed
 
+    /// Main reports the value with everything behind it. Only the names and the
+    /// ordinary parts may be left out, never a password.
+    @Test(arguments: [
+        ("Server=db;Database=shop;Uid=sa;Pwd=sunshine;Encrypt=True", ["sunshine"]),
+        ("DRIVER={ODBC Driver 17 for SQL Server};SERVER=db;UID=sa;PWD=dragonfly;Encrypt=yes", ["dragonfly"]),
+        ("https://fake.example/login?user=amy&pass=sunshine&submit=1", ["sunshine"]),
+        ("https://fake.example/login?user=amy&pw=butterfly&next=home", ["butterfly"]),
+        ("https://fake.example/login?password=River22x&newPassword=Blue!44", ["River22x", "Blue!44"]),
+        ("https://fake.example/reset?password=River22x&password2=Blue!44zz", ["River22x", "Blue!44zz"]),
+        ("https://fake.example/reset?password=River22x&password_confirmation=sunshine", ["River22x", "sunshine"]),
+        ("Server=db;Password=River22x;SslPassword=Blue!44zz", ["River22x", "Blue!44zz"]),
+        ("grant_type=password&username=amy&password=River22x&client_secret=Tiger2024fake&token_type=bearer", ["River22x", "Tiger2024fake"]),
+    ])
+    func noSecretIsLostBehindTheCut(text: String, expected: [String]) {
+        #expect(scan(text) == expected.map { "password " + $0 })
+    }
+
+    @Test(arguments: [
+        "docker login -u amy -p YOUR_TOKEN", "echo YOUR_TOKEN | docker login -u amy --password-stdin",
+        "sshpass -p 'your_secret' ssh a@b", "sshpass -p MyPassword ssh a@b",
+        "docker run --name mysql -p 3306:$DB_PORT mysql", "docker run --name mysql -p $MYSQL_PORT:$MYSQL_PORT mysql",
+        "docker run --name mysql -p 127.0.0.1:$PORT:3306 mysql", "docker run --name mysql -p ${PORT}:3306/tcp mysql",
+        "redis://default:your_redis_password@h:6379", "postgres://postgres:your_postgres_password@db/x",
+    ])
+    func instructionsAndPortsStayQuiet(text: String) {
+        #expect(scan(text) == [])
+    }
+
     @Test(arguments: ["postgres://admin:River22x@db/app", "mysql -u root -pRiver22x shop"])
     func titlesAndAnswers(text: String) throws {
         #expect(Masker.maskTitle(text, detectors: []) == text.replacingOccurrences(of: "River22x", with: "********"))
