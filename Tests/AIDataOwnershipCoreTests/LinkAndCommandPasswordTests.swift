@@ -108,7 +108,8 @@ struct LinkAndCommandPasswordTests {
         "mysql -h db -e \"use shop; show tables;\" -pRiver22x", "mysql -h db -e 'a|b' -pRiver22x", "it's mysql -h db -pRiver22x",
         // "'" in a sentence opens no quotes, but right behind an option it does
         "mysql doesn't accept -pRiver22x and I don't know why", "mysql won't connect when I use -pRiver22x, what's wrong?", "curl won't let me use -u amy:River22x, why's that?",
-        "mysql -h db -e'a;b' -pRiver22x", "curl isn't happy: -u amy:River22x", "curl https://fake.example/fs/mkdir -u amy:River22x", "curl https://fake.example/mkdir -u amy:River22x",
+        "mysql -h db -e'a;b' -pRiver22x", "mysql -h db -Ne'show tables;' -pRiver22x", "curl -sH'Accept: text/html; charset=utf-8' -u amy:River22x https://fake.example", "mysql 8.0's login -pRiver22x isn't working",
+        "curl isn't happy: -u amy:River22x", "curl https://fake.example/fs/mkdir -u amy:River22x", "curl https://fake.example/mkdir -u amy:River22x",
         "{\"PGPASSWORD\": \"River22x\"}", "env = {'PGPASSWORD': 'River22x'}", "os.environ[\"PGPASSWORD\"] = \"River22x\"", "{ PGPASSWORD: 'River22x' }", "PGPASSWORD=River22x, then psql",
         "**mysql -u root -pRiver22x**", "run **sshpass -p River22x**", "***mysql -pRiver22x***", "mysql -u root -pRiver22x&& ls",
     ])
@@ -120,7 +121,7 @@ struct LinkAndCommandPasswordTests {
         ("curl -u amy:sunshine https://fake.example", ["password sunshine"]), ("curl -u 'amy:$ecret22' https://fake.example", ["password $ecret22"]),
         ("curl -u \"amy:River Rock 22\" https://fake.example", ["password River Rock 22"]), ("mysql -p'$ecretly' shop", ["password $ecretly"]),
         ("net user amy 'River Rock 22' /add", ["password River Rock 22"]), ("net use \\\\nas\\share \"River Rock 22\" /user:amy", ["password River Rock 22"]),
-        ("mysql -u root -p482913 shop", ["password 482913"]), ("sshpass -p 'River#22' ssh a", ["password River#22"]), ("sshpass -p RiverSide ssh a", ["password RiverSide"]),
+        ("mysql -u root -p482913 shop", ["password 482913"]), ("PGPASSWORD=River22x! psql", ["password River22x!"]), ("sshpass -p 'River#22' ssh a", ["password River#22"]), ("sshpass -p RiverSide ssh a", ["password RiverSide"]),
         ("mysql -pRiver22x a && curl -u amy:Blue!44 https://x", ["password River22x", "password Blue!44"]),
         ("mysql -pRiver22x -h db\nmysql -pBlue!44 -h db", ["password River22x", "password Blue!44"]),
         ("mysql -u root --password=River22x shop", ["password River22x"]), ("mysql -u root -password=River22x shop", ["password River22x"]), ("mysql -u root -p river#22", ["password river#22"]), ("mysql -pRiver22** shop", ["password River22**"]),
@@ -147,7 +148,7 @@ struct LinkAndCommandPasswordTests {
         "MYPGPASSWORD=$X; MYPGPASSWORDS are River22x", "MYSSHPASS=River22x", "sudo MYSSHPASS=River22x", "sudo x.SSHPASS=River22x", "curl isn't the tool; that's for ssh: -u amy:River22x",
         "with mysql use /bin/mkdir -p Backups/daily2", "RUN echo mysql (mkdir -p Backups/daily2)",
         // code, variables, files and folders
-        "env: { PGPASSWORD: process.env.DB_SECRET }", "PGPASSWORD: process.env.DB_SECRET,", "const env = { PGPASSWORD: process.env.DB_SECRET};", "PGPASSWORD: config.db.secret,", "f({ PGPASSWORD: config.db.secret2 });",
+        "env: { PGPASSWORD: process.env.DB_SECRET }", "PGPASSWORD: process.env.DB_SECRET,", "const env = { PGPASSWORD: process.env.DB_SECRET};", "PGPASSWORD: config.db.secret,", "f({ PGPASSWORD: config.db.secret2 });", "PGPASSWORD: process.env.DB_PASSWORD!,", "f({PGPASSWORD: config.db.secret2})", "f(PGPASSWORD=config.db.secret2)", "[PGPASSWORD=config.db.secret]", "{PGPASSWORD: config.db.secret}",
         "{\"PGPASSWORD\": db_secret}", "env['PGPASSWORD'] = settings_db2", "PGPASSWORD=os.getenv(\"DB_PW\") psql", "docker login -u amy -p $env:DOCKER_TOKEN", "docker login -u amy -p \"$Env:DOCKER_TOKEN\"",
         "docker run --name mysql -p $MYSQL_PORT:3306 -d mysql:8", "docker run --name mysql -p $MYSQL_PORT:3306/tcp mysql", "mysql -u root -p $HOME/data2",
         "docker exec mysql mkdir -p backups/daily2", "docker exec mysql mkdir -m 755 -p Backups/daily2", "mysql -u root -p <Dump2.sql", "mysql -u root -p >Dump2.sql", "mysql -u root -p;ls2222",

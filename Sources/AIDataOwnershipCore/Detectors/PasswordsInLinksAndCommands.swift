@@ -79,12 +79,12 @@ extension PasswordDetector {
     /// The rest of a command up to an option: the same line, or the next one
     /// after a "\". Not behind "|", ";" or "&", where another command starts,
     /// unless they stand in quotes: `curl -H "a/b; charset=utf-8" -u amy:…`. The
-    /// "'" in "doesn't" opens no quotes, the one in "-e'select 1;'" does. And not
+    /// "'" in "doesn't" or "8.0's" opens no quotes, the one in "-Ne'select 1;'" does. And not
     /// behind "mkdir", which has its own "-p".
     ///
     /// "(?>" = a text in quotes is always read as one piece, so there is only one
     /// way to read a line and a long one stays fast.
-    private static let gap = #"(?>(?!(?:(?<![A-Za-z0-9_\-/.])|(?<=/bin/))mkdir[ \t])(?:"[^"\r\n]{0,300}"|(?:(?<!\p{L})|(?<=[ \t]-[A-Za-z]))'[^'\r\n]{0,300}'|[^\r\n|;&\\]|\\\r?\n|\\)){0,300}?[ \t]"#
+    private static let gap = #"(?>(?!(?:(?<![A-Za-z0-9_\-/.])|(?<=/bin/))mkdir[ \t])(?:"[^"\r\n]{0,300}"|(?:(?<![\p{L}\p{N}])|(?<=[ \t]-[A-Za-z]{1,6}))'[^'\r\n]{0,300}'|[^\r\n|;&\\]|\\\r?\n|\\)){0,300}?[ \t]"#
 
     /// The last group is empty and stands where the value starts.
     private static let commands: [(pattern: NSRegularExpression, rule: Rule)] = {
@@ -150,9 +150,9 @@ extension PasswordDetector {
         let word = text[start...].prefix(300).prefix { !$0.isWhitespace }
         // "mysql -p <dump.sql" reads a file, and "<password>" is a template.
         if let first = word.first, "<>|;&".contains(first) { return nil }
-        // Also in the middle of code: "{ PGPASSWORD: process.env.DB_SECRET },".
+        // Also in the middle of code: "{ PGPASSWORD: process.env.DB_SECRET! },".
         var code = word
-        while let last = code.last, ",;)}]".contains(last) { code.removeLast() }
+        while let last = code.last, ",;)}]!".contains(last) { code.removeLast() }
         if looksLikeCode(word) || looksLikeCode(code) { return nil }
         var end = word.dropFirst().firstIndex { "|;<>\"'`".contains($0) } ?? word.endIndex
         if let next = text[start..<end].range(of: "&&") { end = next.lowerBound }
