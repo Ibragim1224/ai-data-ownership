@@ -45,7 +45,7 @@ struct MarkedLabelTests {
         ("**Password:** help@fake-mail.com", ["email help@fake-mail.com"]),
         ("**Reset password:** +442079460958", ["phone +442079460958"]),
         // Close to a price, a length, a ticket or a name.
-        ("**Password:** $123456", ["password $123456"]), ("**Password:** $2024/summer", ["password $2024/summer"]),
+        ("**Password:** $123456", ["password $123456"]), ("**Password:** $2024/summer", ["password $2024/summer"]), ("**Password:** $2024/monday", ["password $2024/monday"]),
         ("**Password:** €2024/river", ["password €2024/river"]), ("**Password:** $2024-2025", ["password $2024-2025"]), ("**Password:** $15-2024", ["password $15-2024"]), ("**Password:** $2024-15", ["password $2024-15"]),
         ("**Password:** $1234/abcd", ["password $1234/abcd"]),
         ("**Password:** Blue$15.00", ["password Blue$15.00"]),
@@ -59,23 +59,35 @@ struct MarkedLabelTests {
         #expect(scan(text) == expected)
     }
 
-    /// A value that goes on behind the marks stays as it was found before.
+    /// The password stands right behind a label with a second word.
     @Test(arguments: [
-        ("**Password new**:River#22", "new**:River#22"), ("**Password old**=River#22", "old**=River#22"),
-        ("__Password again__:sunshine", "again__:sunshine"), ("`Password new`:482913", "new`:482913"),
-        ("***Password reset:***：River#22", "reset:***：River#22"), ("**Пароль новый**:River#22", "новый**:River#22"),
-        ("**Password again=**=River#22", "again=**=River#22"), ("**Password reset：**：sunshine", "reset：**：sunshine"),
+        ("**Password new**:River#22", "River#22"), ("**Password old**=River#22", "River#22"), ("**Password (old):**:River#22", "River#22"),
+        ("`Password new`:482913", "482913"), ("***Password reset:***：River#22", "River#22"), ("**Пароль новый**:River#22", "River#22"), ("**Contraseña nueva**:River#22", "River#22"),
+        ("**Password again=**=River#22", "River#22"), ("**Password reset：**：River#22", "River#22"), ("**`password new`**:River#22", "River#22"),
+        ("**Password new**:*River#22*", "*River#22*"), ("**Password new**:c2VjcmV0MTI=", "c2VjcmV0MTI="), ("__password is__=River#22", "River#22"), ("**Password manager**:1Password!7", "1Password!7"),
+        ("**Password new**:passcode=Blue!44", "Blue!44"),
         // The password is inside the marks.
-        ("**Password: River#22**:keep", "River#22"), ("**password: admin12**:River#22", "admin12"),
+        ("**Password: River#22**:keep", "River#22"), ("**password: admin12**:River#22", "admin12"), ("**Password: Sun4River=**:keepit", "Sun4River="),
+        ("**Password c2VjcmV0=**:keepit", "c2VjcmV0="),
     ])
     func valueBehindTheMarks(text: String, expected: String) {
         #expect(scan(text) == ["password " + expected])
     }
 
-    @Test func aSecondPasswordBehindTheMarks() {
+    @Test func otherFindingsBehindTheMarks() {
         #expect(scan("**Password: River#22**:passcode=Blue!44") == ["password River#22", "password Blue!44"])
-        #expect(reportTitle("River#22 login", message: "*Password: River#22*:keep") == "******** login")
-        #expect(reportTitle("$2024/summer login", message: "my password is $2024/summer!") == "******** login")
+        #expect(scan("**Password: Sun4River=**:passcode=Blue!44") == ["password Sun4River=", "password Blue!44"])
+        #expect(scan("**Password reset**:help@fake-mail.com") == ["email help@fake-mail.com"])
+    }
+
+    @Test(arguments: [
+        ("River#22", "*Password: River#22*:keep"), ("River#22", "**Password new**:River#22"), ("River#22", "**Пароль новый**:River#22"),
+        // Close to a price, but found without a bold label.
+        ("$2024/summer", "my password is $2024/summer!"), ("$1500/year", "my password is $1500/year!"),
+        ("$1000-$1500", "my password is $1000-$1500!"), ("Can$12.05", "my password is Can$12.05!"),
+    ])
+    func theSamePasswordInATitle(value: String, message: String) {
+        #expect(reportTitle("\(value) login", message: message) == "******** login")
     }
 
     /// Bold labels often stand before a rule or an explanation.
@@ -116,7 +128,8 @@ struct MarkedLabelTests {
         "### **Password security**", "**Change your password regularly** and safely", "**Use a password  manager** (like Bitwarden)",
         // no value
         "**Password (old):** none", "**Password strength:** weak",
-        "**Password strength**:weak", "**Password length**:12", "**Password hint**:pet", "**Password hint**:**pet**", "**Use a password manager**! It helps",
+        "**Password strength**:weak", "**Password strength**:medium", "__Password again__:sunshine", "**Password length**:12", "**Password length**:12-128",
+        "**Password rotation**:90-days", "**Password hashing**:SHA-256", "**Password Manager**:1Password", "__password is__=medium", "**Season pass new**:$1500/year", "**Password hint**:pet", "**Password hint**:**pet**", "**Use a password manager**! It helps",
     ])
     func rulesAndExplanationsStayQuiet(text: String) {
         #expect(scan(text) == [])
