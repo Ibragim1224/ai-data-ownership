@@ -49,11 +49,13 @@ extension PasswordDetector {
     /// - The password has no "/" or "?": there the address would end. It can
     ///   have an "@": the last "@" before the host counts.
     /// - Not a port or a version: "http://localhost:3000](mailto:amy@…",
-    ///   "docker://alpine:3.19.1@sha256:…".
+    ///   "docker://alpine:3.19.1@sha256:…". But "2024.River" is a password.
+    /// - The host has no quotes: in {"url":"redis://:River22x@h","to":"amy@…"}
+    ///   the link ends before the second "@".
     /// - Every part has a limit, so a long text without an "@" stays fast.
     private static let linkPattern = try! NSRegularExpression(
-        pattern: #"(?<![A-Za-z0-9+.\-])[A-Za-z][A-Za-z0-9+.\-]{1,20}://([^\s:/?#"'<>`]{0,100}):(?![0-9]{2,5}[,;:.)\]>|])"#
-            + #"([^\s/?"'`]{6,200}?)@(?!sha[0-9]{3}:)(?=[\w\[<{$][^\s/?@]{0,250}+(?!@))"#
+        pattern: #"(?<![A-Za-z0-9+.\-])[A-Za-z][A-Za-z0-9+.\-]{1,20}://([^\s:/?#"'<>`]{0,100}):(?![0-9]{2,5}(?:[,;:)\]>|]|\.(?![A-Za-z])))"#
+            + #"([^\s/?"'`]{6,200}?)@(?!sha[0-9]{3}:)(?=[\w\[<{$][^\s/?@"'`]{0,250}+(?!@))"#
     )
 
     // MARK: Commands
@@ -61,8 +63,8 @@ extension PasswordDetector {
     private enum Rule {
         /// A digit, a symbol or mixed letters: "docker login with the -p option".
         case clear
-        /// Also two kinds of characters: after "mysql -p " the name of a
-        /// database is usual ("shop_2024").
+        /// Also a mix of characters: after "mysql -p " the name of a database is
+        /// usual ("shop_2024", "WordPress").
         case veryClear
         /// Behind "user:", so an ordinary word counts too. Group 1 = user.
         case afterUser
@@ -74,8 +76,13 @@ extension PasswordDetector {
     )
 
     /// The rest of a command up to an option: the same line, or the next one
-    /// after a "\". Not behind "|", ";" or "&", where another command starts.
-    private static let gap = #"(?:[^\r\n|;&\\]|\\\r?\n|\\){0,300}?[ \t]"#
+    /// after a "\". Not behind "|", ";" or "&", where another command starts,
+    /// unless they stand in quotes: `curl -H "a/b; charset=utf-8" -u amy:…`. And
+    /// not behind "mkdir", which has its own "-p".
+    ///
+    /// "(?>" = a text in quotes is always read as one piece, so there is only one
+    /// way to read a line and a long one stays fast.
+    private static let gap = #"(?>(?!mkdir)(?:"[^"\r\n]{0,300}"|'[^'\r\n]{0,300}'|[^\r\n|;&\\]|\\\r?\n|\\)){0,300}?[ \t]"#
 
     /// The last group is empty and stands where the value starts.
     private static let commands: [(pattern: NSRegularExpression, rule: Rule)] = {
@@ -126,17 +133,36 @@ extension PasswordDetector {
                 return (range, quote == "'")
             }
         }
-        var raw = rawValue(at: start, in: text)
-        if !raw.isQuoted, let end = text[raw.range].firstIndex(where: { "|;<>\"'`".contains($0) }), end > start { raw.range = start..<end }
-        guard let range = trimmed(raw.range, in: text) else { return nil }
-        return (range, raw.isQuoted && text[start] == "'")
+        if text[start] == "\"" || text[start] == "'" {
+            let raw = rawValue(at: start, in: text)
+            if raw.isQuoted {
+                guard let range = trimmed(raw.range, in: text) else { return nil }
+                return (range, text[start] == "'")
+            }
+        }
+
+        // A password is never longer than this, and a line of thousands of
+        // commands without a space is not read again and again.
+        let word = text[start...].prefix(300).prefix { !$0.isWhitespace }
+        // "mysql -p <dump.sql" reads a file, and "<password>" is a template.
+        if let first = word.first, "<>|;&".contains(first) { return nil }
+        if looksLikeCode(word) { return nil }
+        var end = word.dropFirst().firstIndex { "|;<>\"'`".contains($0) } ?? word.endIndex
+        if let next = text[start..<end].range(of: "&&") { end = next.lowerBound }
+        // "**mysql -u root -pRiver22x**": the marks stand around the command.
+        let line = text[..<start].suffix(300)
+        if text[start..<end].hasSuffix("**"), line[(line.lastIndex(where: \.isNewline) ?? line.startIndex)...].contains("**") {
+            while end > start, text[text.index(before: end)] == "*" { end = text.index(before: end) }
+        }
+        return trimmed(start..<end, in: text).map { ($0, false) }
     }
 
     // MARK: Is it a password?
 
-    /// `$PASS`, `${PASS}`, `%PASS%`, `$(cat file)`: the password is not here.
+    /// `$PASS`, `${PASS}`, `%PASS%`, `$(cat file)`, `$env:PASS` (PowerShell): the
+    /// password is not here. Also a port or a folder: `$PORT:3306`, `$HOME/data`.
     private static let variable = try! NSRegularExpression(
-        pattern: #"^(?:\$\{.*|\$\(.*|\$[A-Za-z_][A-Za-z0-9_]*|%[A-Za-z_][A-Za-z0-9_]*%|\{\{.*|%[sdv])$"#)
+        pattern: #"^(?:\$\{.*|\$\(.*|\$(?:[Ee]nv:)?[A-Za-z_][A-Za-z0-9_]*(?::[0-9]{2,5}(?:/[a-z]{3})?)?|\$[A-Z_][A-Z0-9_]*/.*|%[A-Za-z_][A-Za-z0-9_]*%|\{\{.*|%[sdv])$"#)
 
     private static func isVariable(_ value: Substring) -> Bool {
         let string = String(value)
@@ -152,18 +178,19 @@ extension PasswordDetector {
         return portOrFolder.firstMatch(in: string, range: NSRange(location: 0, length: (string as NSString).length)) != nil
     }
 
-    /// At least a digit or a symbol, and a capital letter or a second symbol:
-    /// "River22x" and "river#22", but not "shop_2024" or "app-db1".
+    /// A symbol other than "_", "-" and ".", or a capital letter, a small letter
+    /// and a digit: "river#22" and "River22x", but not "shop_2024" or "WordPress".
     private static func isMixed(_ value: Substring) -> Bool {
         let isNamePart = { (c: Character) in c.isLetter || c.isNumber || "_-.".contains(c) }
-        return !value.allSatisfy(isNamePart) || (value.contains(where: \.isUppercase) && value.contains(where: \.isLowercase))
+        return !value.allSatisfy(isNamePart)
+            || (value.contains(where: \.isUppercase) && value.contains(where: \.isLowercase) && value.contains(where: \.isNumber))
     }
 
     /// Words that stand for a password in instructions: "user:password@",
-    /// "client_id:client_secret", "[YOUR-PASSWORD]".
+    /// "client_id:client_secret", "[YOUR-PASSWORD]", "YOUR_PASSWORD_HERE".
     private static let templateWord = try! NSRegularExpression(
         pattern: #"^[^\p{L}\p{N}]*(?:(?:your?|my|the|db|user|admin|root|some|client|access|api|app|new|real|super|top|url|encoded|escaped|personal|auth|secret)[ _\-]?)*"#
-            + #"(?:pass(?:word|wd|phrase|code)?s?|pwd|pw|secret|token|key|credentials?|value|x-oauth-basic|passwor[dt]|kennwort|senha|contrase[nñ]a|clave|mot[ _\-]?de[ _\-]?passe|пароль)[^\p{L}\p{N}]*$"#,
+            + #"(?:pass(?:word|wd|phrase|code)?s?|pwd|pw|secret|token|key|credentials?|value|x-oauth-basic|passwor[dt]|kennwort|senha|contrase[nñ]a|clave|mot[ _\-]?de[ _\-]?passe|пароль)(?:[ _\-]?(?:goes[ _\-]?)?here)?[^\p{L}\p{N}]*$"#,
         options: [.caseInsensitive]
     )
 
@@ -180,8 +207,10 @@ extension PasswordDetector {
     // MARK: The next part of a link
 
     /// The name of the next part: "&next=" in "?password=River22x&next=1" or
-    /// ";Encrypt=" in "User Id=amy;Password=River22x;Encrypt=true".
-    private static let nextPart = try! NSRegularExpression(pattern: #"[&;](?:amp;)?[A-Za-z_][A-Za-z0-9_.\-]{0,40}="#)
+    /// ";Encrypt=" in "User Id=amy;Password=River22x;Encrypt=true". In a list of
+    /// settings the name can have spaces: ";User ID=".
+    private static let nextPart = try! NSRegularExpression(
+        pattern: #"&(?:amp;)?[A-Za-z_][A-Za-z0-9_.\-]{0,40}=|;[A-Za-z_][A-Za-z0-9_.\-]{0,40}(?: [A-Za-z][A-Za-z0-9_.\-]{0,40}){0,3} ?="#)
 
     /// The value of a part of a link or of a list of settings, which ends before
     /// the next part. `nil` when it is the last part or no part at all: the name
@@ -196,11 +225,14 @@ extension PasswordDetector {
         let isList = inFront.last { !isNamePart($0) && $0 != " " } == ";"
         guard isList || inFront.last(where: { !isNamePart($0) }).map({ "?&".contains($0) }) == true else { return nil }
 
-        let rest = String(text[start...].prefix(300).prefix { !$0.isWhitespace })
+        let line = text[start...].prefix(300).prefix { !$0.isNewline }
+        let word = line.prefix { !$0.isWhitespace }
+        // Only the name behind the ";" can have spaces, the password has none.
+        let rest = String(isList ? line : word)
         let next = nextPart.matches(in: rest, range: NSRange(location: 0, length: (rest as NSString).length))
             .lazy.compactMap { Range($0.range, in: rest)?.lowerBound }
             .first { rest[$0] == (isList ? ";" : "&") }
-        guard let next else { return nil }
+        guard let next, rest[..<next].utf8.count < word.utf8.count else { return nil }
         // "; password=River;Rock=22": too short for a password, so the ";" is
         // probably a part of it.
         if isList, next > rest.startIndex, rest[..<next].count < minimumLength { return nil }

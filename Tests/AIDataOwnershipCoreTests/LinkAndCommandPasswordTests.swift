@@ -33,6 +33,8 @@ struct LinkAndCommandPasswordTests {
         ("postgres://admin:River%2322@db/app", ["password River%2322"]), ("postgres://admin:P@ss#22x@localhost/app", ["password P@ss#22x"]),
         ("postgres://admin:Rivers@22x@localhost/app", ["password Rivers@22x"]), ("amqp://amy:sunshine@mq", ["password sunshine"]),
         ("mysql://admin:482913@db/app", ["password 482913"]), ("mysql://admin:2024!Rock@db/app", ["password 2024!Rock"]),
+        ("mysql://amy:2024.River@db/app", ["password 2024.River"]), ("mysql://amy:River2@db/app", ["password River2"]), ("mysql://amy:River@db/app", []),
+        ("{\"url\":\"redis://:River22x@localhost\",\"to\":\"amy@fake-mail.com\"}", ["password River22x"]),
         // Two links, and a link after a password.
         ("mysql://a:River22x@db/x redis://:Blue!44@h/0", ["password River22x", "password Blue!44"]),
         ("password: River22x, amqp://amy:Blue!44@mq", ["password River22x", "password Blue!44"]),
@@ -49,7 +51,7 @@ struct LinkAndCommandPasswordTests {
         "postgresql://%s:%s@%s/%s", "https://$USER:$TOKEN@fake.example/a.git", "https://amy:%TOKEN%@fake.example", "mysql://amy:$PG_LOGIN2@db/x", "mysql://amy:${PG_LOGIN2}@db/x", "mysql://amy:......@db/x", "mysql://root:mysecretpassword@db/x",
         "mysql://root:your_password@db/x", "https://x:x-oauth-basic@fake.example", "https://client_id:client_secret@fake.example", "redis://:******@h/0",
         "https://amy:{{ token }}@fake.example", "ftp://amy:пароль@fake.example", "ftp://amy:passwort@fake.example", "ftp://amy:contrasena@fake.example",
-        "ftp://amy:mot_de_passe@fake.example", "ftp://amy:senha@fake.example", "mongodb://root:example@mongo:27017", "postgres://admin:changeme@db",
+        "ftp://amy:mot_de_passe@fake.example", "ftp://amy:senha@fake.example", "postgres://user:YOUR_PASSWORD_HERE@host/db", "postgres://user:password-goes-here@host/db", "mongodb://root:example@mongo:27017", "postgres://admin:changeme@db",
         // a port, a path, a version
         "https://fake.example:8080/a@b", "https://fake.example:8443/path/@amy", "http://localhost:3000/@vite/client", "http://localhost:3000?a@b",
         "[http://localhost:3000](mailto:amy@b)", "http://localhost:3000,amy@b", "docker://alpine:3.19.1@sha256:0a1b2c3d", "ssh://git@fake.example:2222/a.git",
@@ -68,7 +70,10 @@ struct LinkAndCommandPasswordTests {
         ("https://fake.example/login?password=River22x&passcode=Blue!44", ["password River22x", "password Blue!44"]),
         ("jdbc:sqlserver://db;user=sa;password=River22x;encrypt=true", ["password River22x"]),
         ("Server=db;User Id=amy;Password=River22x;Encrypt=True;", ["password River22x"]),
-        ("Server=db; Password=River22x; Encrypt=True;", ["password River22x"]),
+        ("Server=db; Password=River22x; Encrypt=True;", ["password River22x"]), ("Server=db;Password=River22x;User ID=sa", ["password River22x"]),
+        ("Server=db;Password=River22x;Integrated Security = no", ["password River22x"]), ("Server=db;Password=River22x ;User ID=sa", ["password River22x"]),
+        // In a list only ";" ends a value, and in a link only "&".
+        ("Server=db;Password=River22x&b=2;Encrypt=True", ["password River22x&b=2"]), ("https://fake.example/?password=River22x;a=1&next=1", ["password River22x;a=1"]),
         // No list of parts: "&" and ";" belong to the password.
         ("password=River&Rock=22", ["password River&Rock=22"]), ("password: River;Rock=22", ["password River;Rock=22"]),
         ("https://fake.example/?password=River&22x", ["password River&22x"]), ("a;password=River&Rock=22", ["password River&Rock=22"]),
@@ -98,6 +103,10 @@ struct LinkAndCommandPasswordTests {
         "echo River22x | docker login -u amy --password-stdin", "net use Z: \\\\nas\\share River22x /user:amy", "net use \\\\nas\\share /user:amy River22x",
         "NET USER amy River22x /ADD", "htpasswd -b .htpasswd amy River22x", "htpasswd -nb amy River22x", "htpasswd -c -b -C 10 .htpasswd amy River22x",
         "htpasswd -bc /etc/web/.htpasswd amy River22x\nok", "htpasswd -b file amy 'River22x' please", "net user amy \"River22x\" /add",
+        // ";", "&" and "|" in quotes don't end the command
+        "curl -H \"Accept: application/json; charset=utf-8\" -u amy:River22x https://fake.example", "curl \"https://fake.example/a?x=1&y=2\" -u amy:River22x",
+        "mysql -h db -e \"use shop; show tables;\" -pRiver22x", "mysql -h db -e 'a|b' -pRiver22x", "it's mysql -h db -pRiver22x",
+        "**mysql -u root -pRiver22x**", "run **sshpass -p River22x**", "***mysql -pRiver22x***", "mysql -u root -pRiver22x&& ls",
     ])
     func passwordInACommand(text: String) {
         #expect(scan(text) == ["password River22x"])
@@ -110,7 +119,8 @@ struct LinkAndCommandPasswordTests {
         ("mysql -u root -p482913 shop", ["password 482913"]), ("sshpass -p 'River#22' ssh a", ["password River#22"]), ("sshpass -p RiverSide ssh a", ["password RiverSide"]),
         ("mysql -pRiver22x a && curl -u amy:Blue!44 https://x", ["password River22x", "password Blue!44"]),
         ("mysql -pRiver22x -h db\nmysql -pBlue!44 -h db", ["password River22x", "password Blue!44"]),
-        ("mysql -u root --password=River22x shop", ["password River22x"]),
+        ("mysql -u root --password=River22x shop", ["password River22x"]), ("mysql -u root -password=River22x shop", ["password River22x"]), ("mysql -u root -p river#22", ["password river#22"]), ("mysql -pRiver22** shop", ["password River22**"]),
+        ("mysql -pRiver&22x shop", ["password River&22x"]), ("mysql -h \"db; -pRiver22x shop", []),
     ])
     func otherCommands(text: String, expected: [String]) {
         #expect(scan(text) == expected)
@@ -130,10 +140,29 @@ struct LinkAndCommandPasswordTests {
         "htpasswd -b file2 amy2", "SSHPASS=$PASS2", "PGPASSWORD= psql -h db1", "PGPASSWORD=password", "docker run --name mysql -p 3306:3306 -d mysql:8", "docker run --name mysql -p3306:3306 mysql",
         "docker run --name mongo -p 127.0.0.1:27017:27017 mongo", "docker run --name mongo -p 27017:27017/tcp mongo", "mysql ports: nmap -p 3306,33060 db1", "mysql ports: nmap -p 3306-3310 db1", "for mysql: mkdir -p /var/lib/data2",
         "with mysql use mkdir -p ./data/db1", "with mysql use mkdir -p ~/data/db1", "mysql guide, step -p https://fake.example/a1", "mysql: md -p C:\\data\\db1",
-        "MYPGPASSWORDS are River22x",
+        "MYPGPASSWORD=$X; MYPGPASSWORDS are River22x", "MYSSHPASS=River22x",
+        // code, variables, files and folders
+        "env: { PGPASSWORD: process.env.DB_SECRET }", "PGPASSWORD=os.getenv(\"DB_PW\") psql", "docker login -u amy -p $env:DOCKER_TOKEN", "docker login -u amy -p \"$Env:DOCKER_TOKEN\"",
+        "docker run --name mysql -p $MYSQL_PORT:3306 -d mysql:8", "docker run --name mysql -p $MYSQL_PORT:3306/tcp mysql", "mysql -u root -p $HOME/data2",
+        "docker exec mysql mkdir -p backups/daily2", "docker exec mysql mkdir -m 755 -p Backups/daily2", "mysql -u root -p <Dump2.sql", "mysql -u root -p >Dump2.sql", "mysql -u root -p;ls2222",
+        "mysql -u root -p WordPress", "mysql -u root -p&&ls2222", "mysql -u root -password1 shop",
+        "with mysql use cp -p ./data/db1 b", "with mysql use cp -p ~/data/db1 b", "with mysql use cp -p /var/lib/data2 b",
     ])
     func otherCommandsStayQuiet(text: String) {
         #expect(scan(text) == [])
+    }
+
+    /// Every part has a limit, so a long text stays fast.
+    @Test func limits() {
+        let long = String(repeating: "River22x", count: 40)
+        #expect(scan("ftp://amy:\(long.prefix(200))@db/app") == ["password \(long.prefix(200))"])
+        #expect(scan("ftp://amy:\(long.prefix(201))@db/app") == [])
+        // 300 characters between the command and its option (" -h " and 296 more)
+        #expect(scan("mysql -h \(String(repeating: "a", count: 296)) -pRiver22x") == ["password River22x"])
+        #expect(scan("mysql -h \(String(repeating: "a", count: 297)) -pRiver22x") == [])
+        // 300 characters to find the next part ("&next=" has 6)
+        #expect(scan("https://fake.example/?password=\(long.prefix(294))&next=1") == ["password \(long.prefix(294))"])
+        #expect(scan("https://fake.example/?password=\(long.prefix(295))&next=1") == ["password \(long.prefix(295))&next=1"])
     }
 
     // MARK: Titles, answers and speed
@@ -150,7 +179,8 @@ struct LinkAndCommandPasswordTests {
 
     /// 8x more text should take about 8x longer; quadratic code would take 64x.
     @Test(arguments: [
-        "a://", "a://b:", "a://b:cccccc@", "a-", "x:y@", "mysql ", "mysql -p", "mysql -p ", "mysql \\\n", "curl -u a:", "curl -u \"a:", "echo a ", "echo a | ",
+        "a://", "a://b:", "a://b:cccccc@", "a-", "x:y@", "mysql ", "mysql -p", "mysql -p ", "mysql \\\n", "curl -u a:", "curl -u \"a:", "sudo echo a ", "sudo echo a | ", "PGPASSWORD=a;", "PGPASSWORD=\"a;", "SSHPASS=a&&",
+        "curl \"a;b\" ", "curl 'a ", "mysql \"a\"", "mysql -pa**", ";password=a;b c", "redis://:River22x@\"",
         "echo a | sudo ", "net use ", "net use \\\\a ", "htpasswd -b ", "htpasswd -b a b ", "sshpass -p ", "docker login ", "?password=a&", ";password=River22x;b=",
     ])
     func manyPartsScanInLinearTime(piece: String) {
