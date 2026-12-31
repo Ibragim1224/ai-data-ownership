@@ -30,6 +30,8 @@ import Foundation
 ///   characters before it, with only "is", "number", "no", "#", ":",
 ///   spaces, quotes, brackets or bold marks ("my social **123-45-6789**") in
 ///   between. So "social media 123-45-6789" is not reported.
+/// - Spanish and Russian words ("seguro social", "соцстрахование") have their
+///   own, stricter rules: see `spanishAndRussianNumbers`.
 ///
 /// A number right after the word "passport" ("Passport no. 123456789") is
 /// left to `PassportDetector`, also if a context word is near it.
@@ -107,33 +109,46 @@ public struct SSNDetector: Detector {
 
     public func detect(in text: String) -> [DetectedMatch] {
         let nsText = text as NSString
-        let fullRange = NSRange(location: 0, length: nsText.length)
+        let candidates = Self.candidates(in: nsText)
         // Searched at most once per text, and only if 1040 or 1099 is the
         // only context word near a number.
         lazy var longNumbers = Self.longNumbers(in: text)
 
-        return Self.numberPattern.matches(in: text, range: fullRange).compactMap { match in
-            let area = nsText.substring(with: match.range(at: 1))
-            let separator = nsText.substring(with: match.range(at: 2))
-            let group = nsText.substring(with: match.range(at: 3))
-            let serial = nsText.substring(with: match.range(at: 4))
-
-            guard let kind = Self.numberKind(area: area, group: group, serial: serial) else {
-                return nil
-            }
+        let english: [DetectedMatch] = candidates.compactMap { candidate in
             // Title mode skips the context word only for plain SSNs.
             let needsContext = requiresContextWord
-                || kind == .itin
-                || Self.contextOnlySeparators.contains(separator)
+                || candidate.kind == .itin
+                || Self.contextOnlySeparators.contains(candidate.separator)
             // Titles are only masked, so the kind doesn't matter there.
-            if requiresContextWord, PassportDetector.isLabeled(match.range, in: nsText) { return nil }
+            if requiresContextWord, PassportDetector.isLabeled(candidate.range, in: nsText) { return nil }
             guard !needsContext
-                    || hasContextWord(near: match.range, in: nsText)
-                    || hasTaxForm(near: match.range, in: nsText, longNumbers: { longNumbers }),
-                  let range = Range(match.range, in: text) else {
+                    || hasContextWord(near: candidate.range, in: nsText)
+                    || hasTaxForm(near: candidate.range, in: nsText, longNumbers: { longNumbers }),
+                  let range = Range(candidate.range, in: text) else {
                 return nil
             }
             return DetectedMatch(kind: .ssn, range: range)
+        }
+        // The title mode keeps its own rule. Titles are also masked with the
+        // detectors for messages, so the new words help there too.
+        guard requiresContextWord else { return english }
+        return english + spanishAndRussianNumbers(in: text, candidates: candidates, foundAlready: english)
+    }
+
+    /// A number that passes every rule except the context word.
+    struct Candidate {
+        let range: NSRange
+        /// The sign between the three parts, or "" for `123456789`.
+        let separator: String
+        let kind: NumberKind
+    }
+
+    private static func candidates(in text: NSString) -> [Candidate] {
+        let fullRange = NSRange(location: 0, length: text.length)
+        return numberPattern.matches(in: text as String, range: fullRange).compactMap { match in
+            let part = { text.substring(with: match.range(at: $0)) }
+            guard let kind = numberKind(area: part(1), group: part(3), serial: part(4)) else { return nil }
+            return Candidate(range: match.range, separator: part(2), kind: kind)
         }
     }
 
