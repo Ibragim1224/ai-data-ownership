@@ -225,15 +225,20 @@ struct TextWithPlainLabels {
     }
 
     /// The name of the next finding: "DB_PASSWORD" in "River#22,DB_PASSWORD=…" and
-    /// "email" in "River#22;email:help@…". It stands behind a separator or marks, or
-    /// it is the whole text. "river" in "Tiger!river:help@…" belongs to the password,
-    /// and "482913_password=" has a password before the name.
-    private static let nextName = try! NSRegularExpression(
-        pattern: #"(?:[,;|/&\s][*_`"']*(?:[\p{L}0-9]{1,20}[_\-.]){0,3}|[*_`]+|^(?:(?:db|wi-?fi|new|old|my|app|user|admin|root|login|web|test)[_\-.]){0,2})"#
-            + #"(?:pass(?:code|words?|wd)?|pwd|pw|contrase[nñ]a|clave|пароль|e-?mail|mail|login|user(?:name)?|phone|tel|mobile|card|ssn|account|iban|passport|token|key|secret"#
-            + #"|correo|usuario|tel[eé]fono|tarjeta|cuenta|почта|логин|телефон|тел|карта|сч[её]т|паспорт)[*_`"']*$"#,
-        options: [.caseInsensitive]
-    )
+    /// "email" in "River#22:email:help@…". It stands behind a separator or marks, or
+    /// it is the whole text. "river" in "Tiger!river:help@…" belongs to the password.
+    /// Behind one "_" only a long word is a name: "482913_password=" has a password
+    /// before it, but "Tiger_mail:help@…" is one.
+    private static let nextName: NSRegularExpression = {
+        let password = "password|passcode|passwd|pwd|contrase[nñ]a|пароль"
+        let name = "(?:" + password + #"|passwords|pass|pw|clave|api[_\-]?key|(?:e-?mail|mail|login|user|phone|tel|mobile|card|ssn|account|iban|passport|token|key|secret"#
+            + #"|correo|usuario|tel[eé]fono|tarjeta|cuenta|почта|логин|телефон|тел|карта|сч[её]т|паспорт)(?:[_\-.]?(?:name|number|address))?)"#
+        return try! NSRegularExpression(
+            pattern: #"(?:(?:[,;|/&:：=\s][*_`"']*(?:[\p{L}0-9]{1,20}[_\-.]){0,3}|(?:[*`]|__)[*_`]*|^(?:(?:db|wi-?fi|new|old|my|app|user|admin|root|login|web|test)[_\-.]){0,2})"#
+                + name + "|_(?:" + password + #"))[*_`"']*$"#,
+            options: [.caseInsensitive]
+        )
+    }()
 
     private static func withoutTheNextName(_ part: Substring) -> Substring {
         let end = String(part.suffix(80))

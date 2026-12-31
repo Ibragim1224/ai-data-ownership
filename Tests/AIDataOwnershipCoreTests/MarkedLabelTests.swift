@@ -89,14 +89,30 @@ struct MarkedLabelTests {
             #expect(scan("**Password new**:River#22,\(name)=Blue!44") == ["password River#22", "password Blue!44"], "\(name)")
             #expect(scan("**Password (new)**:River#22;\(name)=Blue!44") == ["password River#22", "password Blue!44"], "\(name)")
         }
-        for name in ["email", "e-mail", "user_email", "login", "почта", "correo"] {
-            #expect(scan("**Password new**:River#22,\(name):help@fake-mail.com") == ["password River#22", "email help@fake-mail.com"], "\(name)")
+        for name in ["email", "e-mail", "mail", "user_email", "email_address", "login", "user", "username", "user_name", "phone", "phone_number", "tel", "mobile", "card", "cardNumber", "ssn", "account",
+                     "account-number", "iban", "passport", "passport.number", "token", "key", "apikey", "api_key", "my_app_api_key", "secret", "clave", "correo", "usuario", "teléfono", "tarjeta", "cuenta",
+                     "почта", "логин", "телефон", "тел", "карта", "счёт", "счет", "паспорт"] {
+            for separator in [",", ";", ":", "=", "|", "/", "&", ",**", ";`"] {
+                #expect(scan("**Password new**:River#22\(separator)\(name):help@fake-mail.com") == ["password River#22", "email help@fake-mail.com"], "\(separator)\(name)")
+            }
         }
+        for name in ["password", "passcode", "passwd", "pwd", "pass", "pw", "contraseña", "contrasena", "пароль", "DB_PASSWORD", "my-app.password"] {
+            for separator in [",", ":", "=", ",`", "/**"] {
+                #expect(scan("**Password new**:River#22\(separator)\(name)=Blue!44") == ["password River#22", "password Blue!44"], "\(separator)\(name)")
+            }
+        }
+        // Behind one "_" only a long password word is a name.
+        #expect(scan("**Password (new)**:482913_password=Blue!44") == ["password 482913", "password Blue!44"])
+        #expect(scan("**Password new**:Tiger_mail:help@fake-mail.com") == ["password Tiger_mail", "email help@fake-mail.com"])
+        #expect(scan("**Пароль новый**:Tiger22_token:help@fake-mail.com") == ["password Tiger22_token", "email help@fake-mail.com"])
+        #expect(scan("**Password new**:Summer2024_pass:help@fake-mail.com").first == "password Summer2024_pass")
+        // The whole text is a name.
+        #expect(scan("**Password (new)**:passcode=Blue!44") == ["password Blue!44"])
+        #expect(scan("**Password (new)**:DB_PASSWORD=Blue!44") == ["password Blue!44"])
+        #expect(scan("**Password (new)**:new_wifi_password=Blue!44") == ["password Blue!44"])
         // Without a separator, or when it is no name, the word belongs to the password.
         #expect(scan("**Password (new)**:Tiger!river:help@fake-mail.com") == ["password Tiger!river", "email help@fake-mail.com"])
         #expect(scan("**Password new**:Kot#Fake:help@fake-mail.com") == ["password Kot#Fake", "email help@fake-mail.com"])
-        #expect(scan("**Password (new)**:482913_password=Blue!44") == ["password 482913", "password Blue!44"])
-        #expect(scan("**Password (new)**:DB_PASSWORD=Blue!44") == ["password Blue!44"])
         #expect(scan("**Password new**:Tiger!mail:help@fake-mail.com") == ["password Tiger!mail", "email help@fake-mail.com"])
         #expect(scan("**Password new**:Tiger!,river:help@fake-mail.com") == ["password Tiger!,river", "email help@fake-mail.com"])
         #expect(scan("**Password new**:Tiger!mypassword=Blue!44") == ["password Tiger!mypassword=Blue!44"])
