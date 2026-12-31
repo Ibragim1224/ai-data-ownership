@@ -45,7 +45,10 @@ struct MarkedLabelTests {
         ("**Password:** help@fake-mail.com", ["email help@fake-mail.com"]),
         ("**Reset password:** +442079460958", ["phone +442079460958"]),
         // Close to a price, a length, a ticket or a name.
-        ("**Password:** $123456", ["password $123456"]), ("**Password:** Blue$15.00", ["password Blue$15.00"]),
+        ("**Password:** $123456", ["password $123456"]), ("**Password:** $2024/summer", ["password $2024/summer"]),
+        ("**Password:** €2024/river", ["password €2024/river"]), ("**Password:** $2024-2025", ["password $2024-2025"]), ("**Password:** $15-2024", ["password $15-2024"]), ("**Password:** $2024-15", ["password $2024-15"]),
+        ("**Password:** $1234/abcd", ["password $1234/abcd"]),
+        ("**Password:** Blue$15.00", ["password Blue$15.00"]),
         ("**Password:** 1234-5678", ["password 1234-5678"]), ("**Password:** Rock/Roll!", ["password Rock/Roll!"]),
         ("**Password:** `River/22`: ok", ["password River/22"]),
         ("**Day pass password:** River#22", ["password River#22"]), ("**Last pass:** River#22", ["password River#22"]),
@@ -59,12 +62,20 @@ struct MarkedLabelTests {
     /// A value that goes on behind the marks stays as it was found before.
     @Test(arguments: [
         ("**Password new**:River#22", "new**:River#22"), ("**Password old**=River#22", "old**=River#22"),
-        ("__Password again__:sunshine", "again__:sunshine"), ("`Password new`:482913", "new`:482913"), ("`My password is`:482913", ":482913"),
+        ("__Password again__:sunshine", "again__:sunshine"), ("`Password new`:482913", "new`:482913"),
         ("***Password reset:***：River#22", "reset:***：River#22"), ("**Пароль новый**:River#22", "новый**:River#22"),
-        ("**password: admin12**:River#22", "admin12**:River#22"),
+        ("**Password again=**=River#22", "again=**=River#22"), ("**Password reset：**：sunshine", "reset：**：sunshine"),
+        // The password is inside the marks.
+        ("**Password: River#22**:keep", "River#22"), ("**password: admin12**:River#22", "admin12"),
     ])
     func valueBehindTheMarks(text: String, expected: String) {
         #expect(scan(text) == ["password " + expected])
+    }
+
+    @Test func aSecondPasswordBehindTheMarks() {
+        #expect(scan("**Password: River#22**:passcode=Blue!44") == ["password River#22", "password Blue!44"])
+        #expect(reportTitle("River#22 login", message: "*Password: River#22*:keep") == "******** login")
+        #expect(reportTitle("$2024/summer login", message: "my password is $2024/summer!") == "******** login")
     }
 
     /// Bold labels often stand before a rule or an explanation.
@@ -94,6 +105,7 @@ struct MarkedLabelTests {
         // a price
         "**Pass:** $15.00", "**Pass:** $1,200", "**Pass:** $1,200.50", "**Pass:** €12,50", "**Pass:** 15,00€", "**Pass:** $120/year",
         "**Pass:** $9.99/month", "**Pass:** $10-$15", "**Pass:** $15.00–$20.00", "**Pass:** $19.99+", "**Pass:** US$15.00", "**Pass:** CA$15.00", "**Pass:** R$15.00", "**Pass:** S$15.00", "**Pass:** NT$450.00", "**Park pass:** MX$150.00", "**Pass:** USD$15.00", "**Pass:** COL$45.000", "**Pass:** COP$45.000", "**Pass:** Mex$150.00", "**Pass:** $1500/year", "**Pass:** $1000-$1500", "**Pass:** ~$15.00",
+        "**Pass:** Can$150.00", "**Pass:** T$150.00", "**Pass:** CO$45.000", "**Pass:** $500-$1500/month",
         // a ticket or a step
         "**Day pass:** $15.00", "**Day Pass (adult):** A1-2044", "**Boarding pass:** QF-1234", "**1-day pass**: QF-1234", "__Season pass:__ AB-2027",
         "**First pass:** MergeSort", "**Second pass:** MergeSort", "**2nd pass:** MergeSort", "**Two-pass:** O(n2)", "**Forward pass:** `y=W@x+b`",
@@ -104,6 +116,7 @@ struct MarkedLabelTests {
         "### **Password security**", "**Change your password regularly** and safely", "**Use a password  manager** (like Bitwarden)",
         // no value
         "**Password (old):** none", "**Password strength:** weak",
+        "**Password strength**:weak", "**Password length**:12", "**Password hint**:pet", "**Password hint**:**pet**", "**Use a password manager**! It helps",
     ])
     func rulesAndExplanationsStayQuiet(text: String) {
         #expect(scan(text) == [])
