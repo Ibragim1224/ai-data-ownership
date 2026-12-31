@@ -26,10 +26,10 @@ struct MoreAPIKeysTests {
         "xoxc-" + random(40), "xoxe.xoxp-1-" + random(60), "xapp-1-A0-" + random(40), "hf_" + random(34), "hf_" + "qWmLkVbNcXzRtYpSdFgHjKaQeTuIoPaSdFg",
         "SG." + random(22) + "." + random(43), "npm_" + random(36), "pypi-AgEI" + random(60), "GOCSPX-" + random(28),
         "gsk_" + random(52), "xai-" + random(80), "pplx-" + random(48), "r8_" + random(37), "whsec_" + random(32),
-        "dop_v1_" + hex(64), "shpat_" + hex(32), "dapi" + hex(32), "ntn_" + random(46), "secret_" + random(43), "lin_api_" + random(40), "sbp_" + hex(40),
+        "dop_v1_" + hex(64), "shpat_" + hex(32), "dapi" + hex(32), "dapi" + hex(32) + "-2", "ntn_" + random(46), "secret_" + random(43), "lin_api_" + random(40), "sbp_" + hex(40),
         "figd_" + random(40), "PMAK-" + hex(24) + "-" + hex(34), "pat" + random(14) + "." + hex(64), "sq0atp-" + random(22),
         "eyJhbGciOiJIUzI1NiJ9." + "eyJzdWIiOiJ1c2VyLTQ4MjEifQ." + random(43),
-        "MTA1Njg3ODk5MTIzNDU2Nzg5.GxYz12." + random(38),
+        "MTA1Njg3ODk5MTIzNDU2Nzg5.GxYz12." + random(38), "ODc2NTQzMjEwOTg3NjU0MzIx.GxYz12." + random(27), "MTA1Njg3ODk5MTIzNDU2Nzg5MA.GxYz12." + random(38),
     ]
 
     @Test(arguments: shapes)
@@ -62,6 +62,10 @@ struct MoreAPIKeysTests {
         #expect(scan("https://api.telegram.org/bot\(other)/getMe") == ["apiKey \(other)"])
         #expect(scan("Use this token to access the HTTP API:\n\(other)") == ["apiKey \(other)"])
         #expect(scan("the time is \(other)") == [])
+        #expect(scan("at the bottom: \(other)") == [])
+        #expect(scan("both are \(other)") == [])
+        #expect(scan("my chatbot uses \(other)") == ["apiKey \(other)"])
+        #expect(scan("bot token 7123456:the_name_of_a_long_setting_in_v2") == [])
     }
 
     static let noKeys: [String] = [
@@ -71,6 +75,10 @@ struct MoreAPIKeysTests {
         "eyJhbGciOiJIUzI1NiJ9 is the first part", "ghs_" + random(20), "AC" + hex(32), "sk_test_" + random(24),
         // the token of every guide to JSON Web Tokens
         "eyJhbGciOiJIUzI1NiJ9." + "eyJzdWIiOiIxMjM0NTY3ODkwIiwibmFtZSI6IkpvaG4gRG9lIn0." + random(43),
+        // names in code, links and packages
+        "self.NavigationViewController.shared.configureCollectionViewLayout", "com.acme.NotificationServiceFactory.create.configurationPropertiesLoader",
+        "https://fake.example/blog/pypi-publishing-with-trusted-publishers-from-github-actions-step-by-step", "xapp-thumbnailers-for-all-ebook-covers", "xapp-Thumbnailers-For-All-Ebook-Covers", "pypi-Publishing-With-Trusted-Publishers-From-GitHub-Actions-Step-By-Step",
+        "glrt-runner-for-all-new-projects-in-2024", "SG.NavigationViewController.configureCollectionViewLayoutForAll", "xoxc-this-is-the-name-of-my-old-robot",
         // numbers that only look random
         "commit " + hex(40), "md5: " + hex(32), "sha256:" + hex(64), "id: 123e4567-e89b-12d3-a456-426614174000",
     ]
@@ -89,6 +97,7 @@ struct MoreAPIKeysTests {
         "refresh_token: @", "bot token: @", "session token: @", "client_secret: @", "clientSecret: '@'", "webhook secret: @", "jwt_secret=@", "token: @", "{\"token\":\"@\"}", "my token is @", "secret: @",
         "VERCEL_TOKEN=@", "notion_token = @", "slackToken: '@'", "MAPS_KEY=@", "my-app-secret: @",
         "Authorization: Bearer @", "curl -H \"Authorization: Bearer @\" https://fake.example", "-H 'Authorization: token @'", "authorization: @", "Bearer @",
+        "API key:\n\n@", "Here is your API key:\n\n```\n@\n```", "**Token:**\n```text\n@\n```", "API key:\r\n\r\n    @", "website token: @", "iPad token: @", "NEXT_AUTH_SECRET=@", "NEXT_PRIVATE_TOKEN=@",
         "mi clave api es @", "clave de la API: @", "token de acceso: @", "ключ API: @", "API-ключ: @", "токен: @", "мой токен это @",
     ])
     func valueBehindAName(form: String) {
@@ -96,6 +105,27 @@ struct MoreAPIKeysTests {
             let text = form.replacingOccurrences(of: "@", with: value)
             #expect(scan(text) == ["apiKey \(value)"], "\(text)")
         }
+    }
+
+    /// The value of a Cloudflare tunnel starts like a JSON Web Token.
+    @Test func otherLongValues() {
+        let tunnel = "eyJhIjoi" + String(Self.random(70)) + "Key" + Self.random(70)
+        #expect(scan("TUNNEL_TOKEN=\(tunnel)") == ["apiKey \(tunnel)"])
+        // the longest name, and a long value
+        let name = String(repeating: String(repeating: "A", count: 20) + "_", count: 5) + "TOKEN"
+        #expect(scan("ok \(name)=\(Self.random(300))") == ["apiKey \(Self.random(300))"])
+        #expect(scan("token: \(Self.random(30))Key\(Self.random(30))") == ["apiKey \(Self.random(30))Key\(Self.random(30))"])
+    }
+
+    /// Before "@fake-mail.com" it is the name of an email address.
+    @Test func emailBehindAName() {
+        let name = "a8f3k2j9x7q1m5z8w2"
+        #expect(scan("token: \(name)@fake-mail.com") == ["email \(name)@fake-mail.com"])
+        #expect(scan("api key: \(name).smith+1@fake-mail.co.uk") == ["email \(name).smith+1@fake-mail.co.uk"])
+        #expect(scan("Bearer \(name)@fake-mail.com") == ["email \(name)@fake-mail.com"])
+        #expect(scan("git clone https://x-access-token:\(name)@github.com/amy/a.git") == ["apiKey \(name)"])
+        #expect(scan("token: \(name)@prod") == ["apiKey \(name)"])
+        #expect(scan("see https://fake.example token: \(name)@fake-mail.com") == ["email \(name)@fake-mail.com"])
     }
 
     @Test func basicLogin() {
@@ -113,6 +143,8 @@ struct MoreAPIKeysTests {
         // other names
         "client_id: @", "api_key_id: @", "next_page_token: @", "nextPageToken: '@'", "csrf_token=@", "csrfToken: '@'", "X_CSRF_TOKEN=@", "NEXT_PUBLIC_MAP_KEY=@", "STRIPE_PUBLISHABLE_KEY=@", "device_token: @",
         "primary_key=@", "token count: @", "tokens: @", "https://fake.example/verify?token=@", "https://fake.example/x?a=1&token=@",
+        "NEXT_PUBLIC_API_KEY=@", "NEXT_PUBLIC_AUTH_TOKEN=@", "public api key: @", "publishable-api-key: @", "nextToken=@", "next_token: @", "paginationToken: @", "pagination_token=@", "skipToken: '@'", "next token: @",
+        "clientToken: @", "client token: @", "IDEMPOTENCY_KEY=@", "CACHE_KEY=user_@", "api_key: 123e4567-e89b-12d3-a456-426614174000", "See the API key page.\n\n@", "API key\n\n@",
         "csrf token: @", "CSRF Token: @", "next page token: @", "device token = @", "public token: @", "hash_token: @", "public key token: b77a5c561934e089",
         "Culture=neutral, PublicKeyToken=b77a5c561934e089",
         // samples from guides
@@ -145,6 +177,9 @@ struct MoreAPIKeysTests {
     /// Only a prefix that everybody knows is shown, and the last 4 characters.
     static let masks: [(String, String)] = [
         ("glpat-\(random(20))", "glp..."), ("SG.\(random(22)).\(random(43))", "SG...."), ("sk-\(random(28))", "sk-..."), ("AKIA\("Q7X2M4K9P1R8S5T3")", "AKI..."),
+        ("r8_\(random(37))", "r8_..."), ("sq0atp-\(random(22))", "sq0..."), ("pat\(random(14)).\(hex(64))", "pat..."), ("dapi\(hex(32))", "dap..."), ("ghp_\(random(36))", "ghp..."),
+        ("key-\(hex(32))", "key..."), ("xoxe.xoxp-1-\(random(60))", "xox..."), ("github_pat_\(random(40))", "git..."), ("sk_live_\(random(24))", "sk_..."),
+        ("kQ-8mZ2q7Wm2\(random(20))", "****"), ("Zx9-Qw3_Er5\(random(24))", "****"), ("pat\(random(30))", "****"), ("my_\(random(24))", "****"),
         (hex(32), "****"), (random(32), "****"), ("e7a1b2c4-93d5-4f60-8a7b-1c2d3e4f5a6b", "****"),
     ]
 

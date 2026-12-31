@@ -50,53 +50,75 @@ extension APIKeyDetector {
 
     private static func keys(in text: String, _ part: NSRange) -> [Range<String.Index>] {
         // The rules can look at the characters around the part.
-        func matches(_ rule: NSRegularExpression) -> [NSTextCheckingResult] {
-            rule.matches(in: text, options: [.withTransparentBounds], range: part)
+        func matches(_ rule: NSRegularExpression, in range: NSRange? = nil) -> [NSTextCheckingResult] {
+            rule.matches(in: text, options: [.withTransparentBounds], range: range ?? part)
         }
         var found: [Range<String.Index>] = []
         for match in matches(shapes) {
             // The only group that took part, or the whole match.
             let group = (1..<match.numberOfRanges).first { match.range(at: $0).location != NSNotFound } ?? 0
-            if let range = Range(match.range(at: group), in: text), !isExample(text[range]) { found.append(range) }
+            if let range = Range(match.range(at: group), in: text), !isExample(text[range]), !isNameWithHyphens(text[range]) { found.append(range) }
         }
         for match in matches(awsPair) + matches(awsSecret) {
             if let range = Range(match.range(at: 1), in: text), !isExample(text[range]) { found.append(range) }
         }
         for match in matches(telegram) {
             guard let range = Range(match.range(at: 1), in: text), !isExample(text[range]) else { continue }
-            let before = text[..<range.lowerBound].suffix(100).lowercased()
-            if text[range].contains(":AA") || before.contains("bot") || before.contains("token") || before.contains("telegram") { found.append(range) }
+            guard text[range].contains(where: \.isUppercase), text[range].contains(where: \.isLowercase) else { continue }
+            if text[range].contains(":AA") || has(telegramWord, text[..<range.lowerBound].suffix(100)) { found.append(range) }
         }
-        for match in matches(named) + matches(authorization) {
-            if let range = Range(match.range(at: 1), in: text), looksRandom(text[range]) { found.append(range) }
+        // The rule with the names is the slowest one, so it only reads the text
+        // around their words. That is enough space for the longest name and value.
+        var around: [NSRange] = []
+        for word in matches(nameWord).map(\.range) {
+            let start = max(part.location, word.location - 120), end = min(NSMaxRange(part), NSMaxRange(word) + 450)
+            if let last = around.last, start <= NSMaxRange(last) {
+                around[around.count - 1].length = end - last.location
+            } else {
+                around.append(NSRange(location: start, length: end - start))
+            }
+        }
+        for match in around.flatMap({ matches(named, in: $0) }) + matches(authorization) {
+            if let range = Range(match.range(at: 1), in: text), looksRandom(text[range]), !isEmailName(range, in: text) { found.append(range) }
         }
         return found
     }
 
+    /// "token: a8f3k2j9x7q1m5z8w2@fake-mail.com" is an email address. In a link,
+    /// "https://x-access-token:a8f3…@github.com", the value is a key.
+    private static func isEmailName(_ range: Range<String.Index>, in text: String) -> Bool {
+        let rest = text[range.upperBound...].prefix(100)
+        guard rest.first == "@", rest.dropFirst().prefix(while: { $0.isLetter || $0.isNumber || $0 == "-" || $0 == "." }).dropLast().contains(".") else { return false }
+        let word = text[..<range.lowerBound].suffix(150)
+        return !word[(word.lastIndex(where: \.isWhitespace) ?? word.startIndex)...].contains("://")
+    }
+
     // MARK: 1. Keys with a clear shape
 
-    /// There are no official lengths for most of them, so each one has only a
-    /// minimum length.
+    /// There are no official lengths for most of them, so most have only a
+    /// minimum length. Where the start is short or an ordinary word ("dapi",
+    /// "secret_", "sbp_", "PMAK-", "pat"), the usual length must be exact.
     private static let shapes = try! NSRegularExpression(
         pattern: #"(?<![A-Za-z0-9_\-])(?:"# + [
             #"gh[pousr]_[A-Za-z0-9]{36,}"#,                                          // GitHub
             #"ghs_[A-Za-z0-9_\-]{10,}\.[A-Za-z0-9_.\-]{20,1000}[A-Za-z0-9_\-]"#,     // GitHub Actions, since 2026
             #"gl(?:pat|dt|rt|rtr|cbt|ptt|ft|imt|agent|oas|soat|ffct)-[A-Za-z0-9_\-]{20,}(?:\.[A-Za-z0-9_\-]{2,}){0,3}"#,   // GitLab
-            #"(?:xoxe\.)?xox[abcdeoprs]-[A-Za-z0-9%\-]{20,}"#, #"xapp-[A-Za-z0-9\-]{20,}"#,   // Slack
+            #"(?:xoxe\.)?xox[abcdeoprs]-[A-Za-z0-9%\-]{20,}"#, #"xapp-[0-9]-[A-Za-z0-9\-]{20,}"#,   // Slack
             #"hf_[A-Za-z0-9]{30,}"#,                                                 // Hugging Face
-            #"SG\.[A-Za-z0-9_\-]{16,}\.[A-Za-z0-9_\-]{30,}"#,                        // SendGrid
-            #"npm_[A-Za-z0-9]{36,}"#, #"pypi-[A-Za-z0-9_\-]{50,}"#,                  // npm, PyPI
+            #"SG\.(?=[A-Za-z_\-.]{0,60}[0-9])[A-Za-z0-9_\-]{16,}\.[A-Za-z0-9_\-]{30,}"#,                        // SendGrid
+            #"npm_[A-Za-z0-9]{36,}"#, #"pypi-AgE[A-Za-z0-9_\-]{50,}"#,                  // npm, PyPI
             #"GOCSPX-[A-Za-z0-9_\-]{20,}"#,                                          // Google OAuth client secret
             #"gsk_[A-Za-z0-9]{40,}"#, #"xai-[A-Za-z0-9]{40,}"#, #"pplx-[A-Za-z0-9]{40,}"#, #"r8_[A-Za-z0-9]{30,}"#,   // Groq, xAI, Perplexity, Replicate
             #"whsec_[A-Za-z0-9+/]{24,}"#,                                            // Stripe and other webhooks
-            #"do[opr]_v1_[a-f0-9]{40,}"#, #"shp(?:at|ca|pa|ss)_[a-fA-F0-9]{32,}"#, #"dapi[a-f0-9]{32}"#,   // DigitalOcean, Shopify, Databricks
+            #"do[opr]_v1_[a-f0-9]{40,}"#, #"shp(?:at|ca|pa|ss)_[a-fA-F0-9]{32,}"#, #"dapi[a-f0-9]{32}(?:-[0-9])?"#,   // DigitalOcean, Shopify, Databricks
             #"ntn_[A-Za-z0-9]{40,}"#, #"lin_api_[A-Za-z0-9]{30,}"#, #"sbp_[a-f0-9]{40}"#, #"figd_[A-Za-z0-9_\-]{30,}"#,   // Notion, Linear, Supabase, Figma
             #"secret_[A-Za-z0-9]{43}"#, #"PMAK-[a-f0-9]{24}-[a-f0-9]{34}"#, #"pat[A-Za-z0-9]{14}\.[a-f0-9]{64}"#, #"sq0[a-z]{3}-[A-Za-z0-9_\-]{20,}"#,   // Notion, Postman, Airtable, Square
             // Slack and Discord webhook links: whoever has the link can post.
             #"https://hooks\.slack(?:-gov)?\.com/(?:services|workflows|triggers)/[A-Za-z0-9]{6,}/[A-Za-z0-9]{6,}/([A-Za-z0-9/]{16,})"#,
             #"https://(?:(?:ptb|canary)\.)?discord(?:app)?\.com/api/(?:v[0-9]{1,2}/)?webhooks/[0-9]{15,22}/([A-Za-z0-9_\-]{50,})"#,
-            // Discord bot token: three parts, the first one is the user number.
-            #"[MNO][A-Za-z0-9_\-]{23,27}\.[A-Za-z0-9_\-]{6}\.[A-Za-z0-9_\-]{27,40}"#,
+            // Discord bot token: three parts. The first one is the user number in
+            // base64, where every three digits give four characters like "MTA1".
+            #"(?:[MNO][DTjz][AEIMQUYcgk][w-z0-5]){5,6}[A-Za-z0-9]{0,3}\.[A-Za-z0-9_\-]{6}\.[A-Za-z0-9_\-]{27,40}"#,
             // JSON Web Token: two parts that start with "{" in base64, and a signature.
             #"eyJ[A-Za-z0-9_\-]{10,}\.eyJ[A-Za-z0-9_\-]{10,}\.[A-Za-z0-9_\-]{20,}"#,
         ].joined(separator: "|") + #")(?![A-Za-z0-9_\-])"#
@@ -113,27 +135,36 @@ extension APIKeyDetector {
     private static let telegram = try! NSRegularExpression(
         pattern: #"(?<![0-9A-Za-ac-su-z_\-])(?:bot)?([0-9]{6,12}:[A-Za-z0-9_\-]{30,50})(?![A-Za-z0-9_\-])"#)
 
+    /// "bot", but not "bottom" or "both".
+    private static let telegramWord = try! NSRegularExpression(pattern: "bot(?!t|h|an)|token|telegram", options: [.caseInsensitive])
+
     // MARK: 2. Random values behind a name
+
+    /// One of these words is in every name below.
+    private static let nameWord = try! NSRegularExpression(pattern: "key|token|secret|clave|ключ|токен", options: [.caseInsensitive])
 
     /// Names of keys: "api key", "client_secret", "VERCEL_TOKEN", "slackToken".
     /// Nothing that goes on, like "api_key_id".
     private static let names: String = {
-        // These are not secret: "next_page_token", "csrf token", "NEXT_PUBLIC_MAP_KEY".
-        let notSecret = "(?:hash|csrf|xsrf|page|continuation|sync|cursor|cancel|pad|eos|bos|unk|upload|device|push|fcm|apns|registration|public|publishable|site)"
-        let clear = #"(?:(?:api|jwt|bot)[ _\-]?(?:key|token|secret)|(?:secret|access|auth|account|signing|encryption|master|service)[ _\-]?key(?:[ _\-]?base)?"#
+        // These are not secret: "next_page_token", "csrf token", "NEXT_PUBLIC_MAP_KEY",
+        // and right before "token" also "nextToken" and "client token".
+        let notSecret = "(?:hash|csrf|xsrf|page|continuation|sync|cursor|cancel|pad|eos|bos|unk|upload|device|push|fcm|apns|registration|public|publishable|site|cache|idempotency)"
+        let notBefore = "(?:" + notSecret + "|next|skip|pagination|client)"
+        let clear = #"(?<!public[ _\-])(?<!publishable[ _\-])(?:(?:api|jwt|bot)[ _\-]?(?:key|token|secret)|(?:secret|access|auth|account|signing|encryption|master|service)[ _\-]?key(?:[ _\-]?base)?"#
             + #"|(?:access|auth|bearer|refresh|session|deploy|personal|private|api[ _\-]access)[ _\-]?token|(?:client|app|consumer|webhook|signing|shared|token)[ _\-]?secret)"#
         let start = #"(?<![\p{L}0-9_\-?&])"#
-        let inCode = start + #"(?![A-Za-z0-9_\-]{0,60}?(?<![A-Za-z0-9])\#(notSecret)[_\-])(?:(?:[A-Za-z0-9]{1,20}[_\-]){1,5}(?:token|secret)|(?-i:(?:[A-Z0-9]{1,20}_){1,5}KEY))"#
-            + #"|(?<![\p{L}0-9?&])(?!\#(notSecret)token)(?-i:[a-z]{2,15}(?:Token|Secret))"#
-        return "(?:" + clear + "|" + start + #"(?:(?<!\#(notSecret)(?: key)?[ \t])token(?: de acceso)?|secret)|"# + inCode
+        let inCode = start + #"(?![A-Za-z0-9_\-]{0,60}?(?<![A-Za-z0-9])(?:\#(notSecret)[_\-]|\#(notBefore)[_\-]token))(?:(?:[A-Za-z0-9]{1,20}[_\-]){1,5}(?:token|secret)|(?-i:(?:[A-Z0-9]{1,20}_){1,5}KEY))"#
+            + #"|(?<![\p{L}0-9?&])(?!\#(notBefore)token)(?-i:[a-z]{2,15}(?:Token|Secret))"#
+        return "(?:" + clear + "|" + start + #"(?:(?<!(?<!\p{L})\#(notBefore)(?: key)?[ \t])token(?: de acceso)?|secret)|"# + inCode
             + #"|clave (?:de )?(?:la )?api|clave secreta|ключ[ \-]api|api[ \-]ключ|(?<!\p{L})токен(?: доступа)?)"#
     }()
 
     /// Marks and quotes around the name, one separator, marks and quotes before
-    /// the value: "**API key:** `888c…`". Every part has a limit, so a long text
-    /// of names stays fast.
+    /// the value: "**API key:** `888c…`". Behind a ":" the value can stand two
+    /// lines below, also in a block of code. Every part has a limit, so a long
+    /// text of names stays fast.
     private static let named = try! NSRegularExpression(
-        pattern: names + #"(?![_\-]{0,4}[\p{L}0-9])["'`*_\])]{0,4}(?:[ \t]\([^()\r\n]{1,20}\)["'`*_]{0,4})?[ \t]{0,8}(?:(?:[:=：]|:=|=>|->|\bis:?|\bes:?|\bэто:?|[-–—])["'`*_]{0,4}[ \t]{0,8})?(?:\r?\n[ \t]{0,8})?["'`*_(\[]{0,4}([A-Za-z0-9][A-Za-z0-9_\-.+/~]{14,300}[A-Za-z0-9]={0,2})(?![A-Za-z0-9_\-+/~(])"#,
+        pattern: names + #"(?![_\-]{0,4}[\p{L}0-9])["'`*_\])]{0,4}(?:[ \t]\([^()\r\n]{1,20}\)["'`*_]{0,4})?[ \t]{0,8}(?:[:：]["'`*_]{0,4}[ \t]{0,8}(?:\r?\n[ \t]{0,8}){1,2}(?:```[A-Za-z]{0,10}\r?\n[ \t]{0,8})?|(?:(?:[:=：]|:=|=>|->|\bis:?|\bes:?|\bэто:?|[-–—])["'`*_]{0,4}[ \t]{0,8})?(?:\r?\n[ \t]{0,8})?)["'`*_(\[]{0,4}([A-Za-z0-9][A-Za-z0-9_\-.+/~]{14,300}[A-Za-z0-9]={0,2})(?![A-Za-z0-9_\-+/~(])"#,
         options: [.caseInsensitive]
     )
 
@@ -148,7 +179,7 @@ extension APIKeyDetector {
     /// show: the JSON Web Token of user "1234567890", "user:pass…",
     /// "username:pass…" and "Aladdin:open…" in base64, two Telegram bots.
     private static let exampleWord = try! NSRegularExpression(
-        pattern: #"example|placeholder|replace|insert|1234567890|abcdefgh|1a2b3c4d|a1b2c3d4|dXNlcjpwYXNz|dXNlcm5hbWU6cGFzc|YWxhZGRpbjpvcGVu|QWxhZGRpbjpvcGVu|ABC-DEF1234|AAHdqTcvCH1|eyJzdWIiOiIxMjM0NTY3ODkw"#
+        pattern: #"example|placeholder|replace|insert|1234567890|abcdefgh|1a2b3c4d|a1b2c3d4|123e4567|dXNlcjpwYXNz|dXNlcm5hbWU6cGFzc|YWxhZGRpbjpvcGVu|QWxhZGRpbjpvcGVu|ABC-DEF1234|AAHdqTcvCH1|eyJzdWIiOiIxMjM0NTY3ODkw"#
             + #"|(?-i:[Yy]our|YOUR|[Gg]oes|GOES|[Hh]ere|HERE|x{4}|X{4})"#,
         options: [.caseInsensitive])
     /// Names in code: "apiKeyV2Production", "getAccessTokenSilently2".
@@ -157,8 +188,8 @@ extension APIKeyDetector {
         options: [.caseInsensitive])
     /// Not secret: Stripe's public and test keys, the address of a crypto token,
     /// and the first part of a JSON Web Token ("Bearer eyJhbGci…"), which only
-    /// says how the rest is signed.
-    private static let publicValue = try! NSRegularExpression(pattern: #"^(?:pk_|[sr]k_test_|0x[0-9a-fA-F]{40}$|eyJ[A-Za-z0-9_\-]*\.?$)"#)
+    /// says how the rest is signed: {"alg":…, {"typ":…, {"kid":…, {"x5t":….
+    private static let publicValue = try! NSRegularExpression(pattern: #"^(?:pk_|[sr]k_test_|0x[0-9a-fA-F]{40}$|eyJ(?:hbGciOi|0eXAiOi|raWQiOi|4NXQiOi)[A-Za-z0-9_\-]*\.?$)"#)
 
     private static func has(_ pattern: NSRegularExpression, _ value: Substring) -> Bool {
         let string = String(value)
@@ -171,15 +202,24 @@ extension APIKeyDetector {
         Set(value).count < 8 || has(exampleWord, value)
     }
 
+    /// "glrt-runner-for-all-new-projects": small letters, and no part that mixes
+    /// letters and digits like a key does.
+    private static func isNameWithHyphens(_ value: Substring) -> Bool {
+        let pieces = value.split { "-_.".contains($0) }
+        return pieces.count > 2 && !value.contains(where: \.isUppercase)
+            && !pieces.contains { $0.count >= 10 && $0.contains(where: \.isNumber) && $0.contains(where: \.isLetter) }
+    }
+
     /// The test for a value behind a name. Random values have a long piece where
     /// digits, capitals and small letters change all the time:
     /// "888ca15d83733f8d", but not "correctHorseBattery9" or "2024-12-31-backup".
-    /// Or the shape of a UUID, which is random too.
+    /// Or the shape of a UUID, which is random too. In a very long value a word
+    /// like "key" can stand by chance.
     static func looksRandom(_ value: Substring) -> Bool {
         if isExample(value) || has(publicValue, value) { return false }
         if isUUID(value) { return true }
         let pieces: [Substring] = value.split { !($0.isASCII && ($0.isLetter || $0.isNumber)) }
-        guard let piece = pieces.max(by: { $0.count < $1.count }), piece.count >= 12, piece.contains(where: \.isNumber), piece.contains(where: \.isLetter), !has(codeWord, piece) else { return false }
+        guard let piece = pieces.max(by: { $0.count < $1.count }), piece.count >= 12, piece.contains(where: \.isNumber), piece.contains(where: \.isLetter), piece.count >= 60 || !has(codeWord, piece) else { return false }
         // A capital before a small letter is how words start, so it does not count.
         let changes = zip(piece, piece.dropFirst()).count { a, b in
             a.isNumber != b.isNumber || (a.isLowercase && b.isUppercase)
@@ -195,8 +235,10 @@ extension APIKeyDetector {
     // MARK: Masking
 
     /// "sk-", "ghp_", "AKIA": the start of a key that only says which service it
-    /// is for.
-    private static let publicPrefix = try! NSRegularExpression(pattern: #"^(?:[A-Za-z]{2,12}[0-9]?[_\-]|AKIA|ASIA|AIza|SG\.|eyJ|dapi)"#)
+    /// is for. Only known ones: in "kQ-8mZ2…" the first letters are secret too.
+    private static let publicPrefix = try! NSRegularExpression(
+        pattern: #"^(?:sk-|[srp]k_(?:live|test)_|gh[pousr]_|github_pat_|gl[a-z]{2,5}-|xox[a-z][\-.]|xapp-|hf_|SG\.|npm_|pypi-|GOCSPX-|gsk_|xai-|pplx-|r8_|whsec_|do[opr]_v1_"#
+            + #"|shp[a-z]{2}_|dapi|ntn_|lin_api_|sbp_|figd_|secret_|PMAK-|pat[A-Za-z0-9]{14}\.|sq0[a-z]{3}-|key-|AKIA|ASIA|AIza|eyJ)"#)
 
     static func hasPublicPrefix(_ value: String) -> Bool { has(publicPrefix, value[...]) }
 }
