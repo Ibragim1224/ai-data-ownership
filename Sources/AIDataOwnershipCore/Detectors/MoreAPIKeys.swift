@@ -200,12 +200,14 @@ extension APIKeyDetector {
     /// Names of keys: "api key", "client_secret", "VERCEL_TOKEN", "slackToken".
     /// Nothing that goes on, like "api_key_id".
     private static let names: String = {
+        // `clear` also counts in a link: "?api_key=…". The link in an email with
+        // "?token=…" usually works once, so it stays quiet.
         // These are not secret: "next_page_token", "csrf token", "NEXT_PUBLIC_MAP_KEY",
         // and right before "token" also "nextToken" and "client token".
         let notSecret = "(?:hash|csrf|xsrf|page|continuation|sync|cursor|cancel|pad|eos|bos|unk|upload|device|push|fcm|apns|registration|public|publishable|site|cache|idempotency)"
         let notBefore = "(?:" + notSecret + "|next|skip|pagination|client)"
         let clear = #"(?<!public )(?<!publishable )(?:(?:api|jwt|bot)[ _\-]?(?:key|token|secret)|(?:secret|access|auth|account|signing|encryption|master|service)[ _\-]?key(?:[ _\-]?base)?"#
-            + #"|(?:access|auth|bearer|refresh|session|deploy|personal|private|api[ _\-]access)[ _\-]?token|(?:client|app|consumer|webhook|signing|shared|token)[ _\-]?secret)"#
+            + #"|(?:access|auth|bearer|refresh|session|deploy|personal|private)[ _\-]?token|(?:client|app|consumer|webhook|signing|shared|token)[ _\-]?secret)"#
         let start = #"(?:(?<![\p{L}0-9_\-?&])|(?<=[ \t]--))"#
         // "SORT_KEY" and "FOREIGN_KEY" belong to a database, "S3_OBJECT_KEY" is a file.
         let inCode = start + #"(?![A-Za-z0-9_\-]{0,60}?(?<![A-Za-z0-9])(?:\#(notSecret)[_\-]|\#(notBefore)[_\-]token|(?:sort|partition|foreign|object)[_\-]key))(?:(?:[A-Za-z0-9]{1,20}[_\-]){1,5}(?:token|secret)|(?-i:(?:[A-Z0-9]{1,20}_){1,5}KEY))"#

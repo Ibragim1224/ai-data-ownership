@@ -68,7 +68,7 @@ struct MoreAPIKeysTests {
         #expect(scan("Use this token to access the HTTP API:\n\(other)") == ["apiKey \(other)"])
         #expect(scan("the time is \(other)") == [])
         #expect(scan("my telegram: \(other)") == ["apiKey \(other)"])
-        #expect(scan("another one: \(other)") == [])
+        #expect(scan("botanical garden: \(other)") == [])
         #expect(scan("at the bottom: \(other)") == [])
         #expect(scan("both are \(other)") == [])
         #expect(scan("my chatbot uses \(other)") == ["apiKey \(other)"])
@@ -103,7 +103,7 @@ struct MoreAPIKeysTests {
         "https://fake.example/v1?api_key=@&units=metric", "secret key: @", "SECRET_KEY = \"@\"", "secret_key_base: @", "access_token=@", "accessToken: \"@\"", "auth token: @", "authToken='@'",
         "refresh_token: @", "bot token: @", "session token: @", "client_secret: @", "clientSecret: '@'", "webhook secret: @", "jwt_secret=@", "jwt key: @", "bot secret: @", "token: @",
         "signing key: @", "service key: @", "account key: @", "master key: @", "encryption key: @", "deploy token: @", "personal token: @", "private token: @", "app secret: @", "consumer secret: @", "signing secret: @", "shared secret: @", "token secret: @",
-        "API key for Weather: @", "my API key for the project is @", "api key for my shop.com = @", "**API key for Weather**: @", "token de acceso para la tienda: @", "vercel --token @", "tool --secret=@", "{\"token\":\"@\"}", "my token is @", "secret: @",
+        "API key for Weather: @", "API key for my new shop: @", "my API key for the project is @", "api key for my shop.com = @", "**API key for Weather**: @", "token de acceso para la tienda: @", "vercel --token @", "tool --secret=@", "{\"token\":\"@\"}", "my token is @", "secret: @",
         "VERCEL_TOKEN=@", "notion_token = @", "slackToken: '@'", "MAPS_KEY=@", "my-app-secret: @",
         "Authorization: Bearer @", "curl -H \"Authorization: Bearer @\" https://fake.example", "-H 'Authorization: token @'", "authorization: @", "Bearer @",
         "API key:\n\n@", "Here is your API key:\n\n```\n@\n```", "**Token:**\n```text\n@\n```", "API key:\r\n\r\n    @", "website token: @", "iPad token: @", "NEXT_AUTH_SECRET=@", "NEXT_PRIVATE_TOKEN=@",
@@ -114,6 +114,19 @@ struct MoreAPIKeysTests {
             let text = form.replacingOccurrences(of: "@", with: value)
             #expect(scan(text) == ["apiKey \(value)"], "\(text)")
         }
+    }
+
+    /// In a link only these names count, and not "token" alone.
+    static let linkNames: [String] = [
+        "api_key", "jwt_key", "bot_key", "secret_key", "access_key", "auth_key", "account_key", "signing_key", "encryption_key", "master_key", "service_key",
+        "api_token", "jwt_token", "bot_token", "access_token", "auth_token", "bearer_token", "refresh_token", "session_token", "deploy_token", "personal_token",
+        "private_token", "api_secret", "jwt_secret", "bot_secret", "client_secret", "app_secret", "consumer_secret", "webhook_secret", "signing_secret",
+        "shared_secret", "token_secret",
+    ]
+
+    @Test(arguments: linkNames)
+    func namesInALink(name: String) {
+        #expect(scan("https://fake.example/x?a=1&\(name)=\(Self.random(28))") == ["apiKey \(Self.random(28))"])
     }
 
     /// A password stays a password: nothing of it is shown.
@@ -137,6 +150,8 @@ struct MoreAPIKeysTests {
         #expect(scan("AWS access key: \(id)/\(value)") == ["apiKey \(id)"])
         #expect(scan("secret key: \(value)/\(id)") == ["apiKey \(value)", "apiKey \(id)"])
         #expect(scan("secret key: ab1/\(id) token: \(value)") == ["apiKey \(id)", "apiKey \(value)"])
+        #expect(scan("secret key: \(value.prefix(13))/\(id)") == ["apiKey \(id)"], "too short")
+        #expect(scan("secret key: correct-horse-battery-staple/\(id)") == ["apiKey \(id)"], "words")
         #expect(scan("ghp_\(long) token: \(value) token: sk-\(value)") == ["apiKey ghp_\(long)", "apiKey \(value)", "apiKey sk-\(value)"])
         #expect(scan("Authorization: Bearer \(value)") == ["apiKey \(value)"])
         // 40 characters behind "secret key", but the value goes on: not from Amazon.
