@@ -42,8 +42,8 @@ public struct GeminiExport: Sendable, Equatable {
     /// (for example from another part of a multi-part export).
     public let duplicateRecordCount: Int
     /// How many of `conversations` were grouped by time (inferred) instead
-    /// of by an id from `titleUrl`. The report model has no field for this,
-    /// so the app can read it here.
+    /// of by an id from a link (`titleUrl` or `details`). The report model has
+    /// no field for this, so the app can read it here.
     public let inferredConversationCount: Int
 
     public init(conversations: [Conversation], skippedRecordCount: Int, duplicateRecordCount: Int, inferredConversationCount: Int) {
@@ -61,7 +61,7 @@ public struct GeminiExport: Sendable, Equatable {
 /// is tolerant: unknown fields are ignored and missing fields are skipped.
 ///
 /// The file is a top-level array of activity records:
-/// `{ header, title, titleUrl, time, products, safeHtmlItem[].html, attachedFiles, ... }`.
+/// `{ header, title, titleUrl, details[].url, time, products, safeHtmlItem[].html, attachedFiles, ... }`.
 /// - Only records whose `products` or `header` mention "Gemini Apps" are chats.
 ///   "Used ..." records without a reply are not chats either. Both are counted
 ///   in `skippedRecordCount`.
@@ -73,7 +73,8 @@ public struct GeminiExport: Sendable, Equatable {
 /// **Inferred conversations.** The export has no conversation id. Records are
 /// grouped like this:
 /// 1. If `titleUrl` clearly carries a chat id (`https://gemini.google.com/app/<id>`),
-///    records with the same id form one chat.
+///    records with the same id form one chat. If it has none, the first entry
+///    of `details` whose `url` has such an id is used.
 /// 2. Otherwise records are sorted by time; a record joins the previous chat
 ///    when it is on the same day (UTC) and at most 30 minutes after it.
 ///    A new day or a longer gap starts a new chat. These chats get ids like
@@ -111,7 +112,7 @@ public enum GeminiExportParser {
         var date: Date?
         var prompt: String
         var reply: String
-        /// A chat id taken from `titleUrl`, when it clearly has one.
+        /// A chat id taken from `titleUrl` or `details`, when one clearly has it.
         var chatID: String?
     }
 
@@ -197,7 +198,7 @@ public enum GeminiExportParser {
             date: dates.date(rawTime),
             prompt: prompt,
             reply: reply,
-            chatID: chatID(fromTitleURL: dict["titleUrl"] as? String)
+            chatID: chatID(from: dict)
         )
     }
 
@@ -215,10 +216,21 @@ public enum GeminiExportParser {
         return title.hasPrefix(prefix) ? String(title.dropFirst(prefix.count)) : title
     }
 
+    /// The chat id of a record: from `titleUrl`, or else from the first entry
+    /// of `details` whose `url` passes the same strict check. A missing or
+    /// oddly shaped `details` is ignored.
+    static func chatID(from dict: [String: Any]) -> String? {
+        if let id = chatID(fromLink: dict["titleUrl"] as? String) { return id }
+        for entry in (dict["details"] as? [Any]) ?? [] {
+            if let id = chatID(fromLink: (entry as? [String: Any])?["url"] as? String) { return id }
+        }
+        return nil
+    }
+
     /// The chat id in `https://gemini.google.com/app/<id>`, if the URL has
     /// exactly that form and the id is 8 to 64 letters or digits. Otherwise
     /// nil, so we never guess an id from an unknown link. Links are never opened.
-    static func chatID(fromTitleURL value: String?) -> String? {
+    static func chatID(fromLink value: String?) -> String? {
         guard let value, value.count <= 300, let url = URL(string: value),
               url.scheme == "https", url.host == "gemini.google.com" else { return nil }
         let parts = url.path.split(separator: "/")
@@ -272,7 +284,7 @@ public enum GeminiExportParser {
         var inferredCount = 0
 
         for record in sorted {
-            // 1. A clear chat id from titleUrl.
+            // 1. A clear chat id from a link.
             if let chatID = record.chatID {
                 if let index = groupIndexByChatID[chatID] {
                     groups[index].records.append(record)

@@ -181,15 +181,15 @@ struct GeminiExportParserTests {
     }
 
     @Test func chatIDIsTakenOnlyFromClearGeminiLinks() {
-        #expect(GeminiExportParser.chatID(fromTitleURL: "https://gemini.google.com/app/abc123def456") == "abc123def456")
-        #expect(GeminiExportParser.chatID(fromTitleURL: "https://gemini.google.com/app") == nil)
-        #expect(GeminiExportParser.chatID(fromTitleURL: "https://gemini.google.com/app/short") == nil)
-        #expect(GeminiExportParser.chatID(fromTitleURL: "https://gemini.google.com/app/abc123def456/extra") == nil)
-        #expect(GeminiExportParser.chatID(fromTitleURL: "http://gemini.google.com/app/abc123def456") == nil)
-        #expect(GeminiExportParser.chatID(fromTitleURL: "https://example.invalid/app/abc123def456") == nil)
-        #expect(GeminiExportParser.chatID(fromTitleURL: "https://gemini.google.com/app/abc-123-def-456") == nil)
-        #expect(GeminiExportParser.chatID(fromTitleURL: nil) == nil)
-        #expect(GeminiExportParser.chatID(fromTitleURL: "not a url at all") == nil)
+        #expect(GeminiExportParser.chatID(fromLink: "https://gemini.google.com/app/abc123def456") == "abc123def456")
+        #expect(GeminiExportParser.chatID(fromLink: "https://gemini.google.com/app") == nil)
+        #expect(GeminiExportParser.chatID(fromLink: "https://gemini.google.com/app/short") == nil)
+        #expect(GeminiExportParser.chatID(fromLink: "https://gemini.google.com/app/abc123def456/extra") == nil)
+        #expect(GeminiExportParser.chatID(fromLink: "http://gemini.google.com/app/abc123def456") == nil)
+        #expect(GeminiExportParser.chatID(fromLink: "https://example.invalid/app/abc123def456") == nil)
+        #expect(GeminiExportParser.chatID(fromLink: "https://gemini.google.com/app/abc-123-def-456") == nil)
+        #expect(GeminiExportParser.chatID(fromLink: nil) == nil)
+        #expect(GeminiExportParser.chatID(fromLink: "not a url at all") == nil)
     }
 
     @Test func timestamps() throws {
