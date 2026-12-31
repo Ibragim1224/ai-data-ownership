@@ -118,7 +118,9 @@ struct TextWithPlainLabels {
     ///
     /// What stands right behind such a label can be the password: "River#22" in
     /// "**Password new**:River#22". The rules for a value after a label in bold
-    /// decide that.
+    /// decide that. A value that was found is only split when nothing of it gets
+    /// lost: "**Password (new)**:help@…/River#22" is an email address and a
+    /// password, but "(new)**:sunshine,help@…" stays one value.
     func join(_ original: [DetectedMatch], with plain: [DetectedMatch], in originalText: String) -> [DetectedMatch] {
         let before = Self.bytes(of: original, in: originalText)
         let after = Self.bytes(of: plain, in: text)
@@ -147,26 +149,27 @@ struct TextWithPlainLabels {
                     let allBehind = overlapping.filter {
                         after[$0].lowerBound >= closing.upperBound && !":：=".contains(text[plain[$0].range.lowerBound])
                     }
-                    var findingsBehind = allBehind
-                    var valueBehind: Range<Int>?
-                    if let behind = Self.textBehind(closing, upTo: findingsBehind.first.map { after[$0].lowerBound }, in: match.range, at: range, of: originalText) {
-                        if Self.isValue(originalText[behind.text], after: word) {
-                            valueBehind = behind.bytes
-                        } else if originalText[behind.text].count >= PasswordDetector.minimumLength {
-                            findingsBehind = []   // "new**:sunshine,help@…" stays one value
-                        }
-                        if behind.isWhole { findingsBehind = [] }
-                    }
+                    let clear = allBehind.filter { plain[$0].kind != .password || PasswordDetector.isValueAfterMarkedLabel(text[plain[$0].range]) }
+                    let behind = Self.valueBehind(closing, around: allBehind.map { after[$0] }, in: match.range, at: range, after: word, of: originalText)
+                    // "reset:**" and "manager**" are no value.
+                    let isNoValue = value.last.map(":：".contains) ?? false || PasswordDetector.isWordAfterPassword(value, in: originalText)
+
                     /// Reports what stands behind the marks and not the label.
-                    func useWhatIsBehind() {
-                        if let valueBehind { result.append((.password, valueBehind)) }
-                        (valueBehind == nil ? allBehind : findingsBehind).forEach { isTaken[$0] = false }
+                    func useWhatIsBehind() -> Bool {
+                        var passwords = behind?.passwords ?? [], findings = clear
+                        if behind?.isComplete != true || clear.count < allBehind.count {
+                            if let whole = behind?.whole, behind?.isOneValue == true || !isNoValue {
+                                (passwords, findings) = ([whole], [])
+                            } else if !isNoValue {
+                                return false
+                            }
+                        }
+                        result += passwords.map { (.password, $0) }
+                        findings.forEach { isTaken[$0] = false }
+                        return !passwords.isEmpty || !findings.isEmpty
                     }
 
-                    if valueBehind != nil || !findingsBehind.isEmpty, PasswordDetector.isWordOfALabel(word, in: originalText) {
-                        useWhatIsBehind()
-                        continue
-                    }
+                    if PasswordDetector.isWordOfALabel(word, in: originalText), useWhatIsBehind() { continue }
                     // It must start at the same place. "`Pass:Blue77`!" is one
                     // password, and "Blue77" would be only a part of it.
                     let replacements = overlapping.filter { plain[$0].kind == .password }
@@ -175,8 +178,8 @@ struct TextWithPlainLabels {
                         result += replacements.map { (plain[$0].kind, after[$0]) }
                         continue
                     }
-                    if value.last.map(":：".contains) ?? false || PasswordDetector.isWordAfterPassword(value, in: originalText) {
-                        useWhatIsBehind()
+                    if isNoValue {
+                        _ = useWhatIsBehind()
                         continue
                     }
                 }
@@ -192,41 +195,66 @@ struct TextWithPlainLabels {
             .map { DetectedMatch(kind: $0.kind, range: $1) }
     }
 
-    /// The text right behind the closing marks of a label: "River#22" in
-    /// "new**:River#22". `bytes` is where the whole value stands.
-    ///
-    /// It ends before the next finding (`end`): "**Password new**:River#22,help@…".
-    /// Without a separator between them it is one value (`isWhole`): "River#22help@…".
-    private static func textBehind(
-        _ closing: Range<Int>, upTo end: Int?, in value: Range<String.Index>, at bytes: Range<Int>, of text: String
-    ) -> (text: Range<String.Index>, bytes: Range<Int>, isWhole: Bool)? {
+    /// What stands right behind the closing marks of a label, in UTF-8 bytes.
+    private struct ValueBehind {
+        /// All of it as one password, if it looks like one.
+        var whole: Range<Int>?
+        /// The passwords before, between and behind the other findings: "River#22"
+        /// in "**Password new**:River#22,help@…".
+        var passwords: [Range<Int>] = []
+        /// Everything is in a password, in a finding, a name or a separator.
+        var isComplete = true
+        /// No separator before or behind a finding: "River#22help@…".
+        var isOneValue = false
+    }
+
+    private static func valueBehind(
+        _ closing: Range<Int>, around findings: [Range<Int>], in value: Range<String.Index>, at bytes: Range<Int>, after word: Substring, of text: String
+    ) -> ValueBehind? {
         guard closing.upperBound < bytes.upperBound else { return nil }
-        let start = text.utf8.index(value.lowerBound, offsetBy: max(0, closing.upperBound - bytes.lowerBound))
+        func index(_ byte: Int) -> String.Index {
+            text.utf8.index(value.lowerBound, offsetBy: min(max(0, byte - bytes.lowerBound), bytes.count))
+        }
         // More marks can stand before the ":": "**`password new`**:River#22".
-        var rest = text[start..<value.upperBound].drop { "*_`".contains($0) }
+        var rest = text[index(closing.upperBound)..<value.upperBound].drop { "*_`".contains($0) }
         guard let separator = rest.first, ":：=".contains(separator) else { return nil }
         rest = rest.drop { ":：=".contains($0) }
 
-        var isWhole = true
-        if let end, end < bytes.upperBound {
-            var part = rest[..<max(rest.startIndex, text.utf8.index(value.lowerBound, offsetBy: end - bytes.lowerBound))]
-            guard let last = part.last else { return nil }
-            isWhole = !(":：=,;|/*_`".contains(last) || last.isWhitespace)
-            if ":：=".contains(last) {
-                while let last = part.last, ":：=".contains(last) { part.removeLast() }
-                part = withoutTheNextName(part)
-            }
-            while let last = part.last, ",;|/".contains(last) || last.isWhitespace { part.removeLast() }
-            if !isWhole { rest = part }
+        func password(in part: Substring) -> Range<Int>? {
+            guard let range = PasswordDetector.trimmed(part.startIndex..<part.endIndex, in: text), isValue(text[range], after: word) else { return nil }
+            let lower = bytes.lowerBound + text.utf8.distance(from: value.lowerBound, to: range.lowerBound)
+            return lower..<lower + text.utf8.distance(from: range.lowerBound, to: range.upperBound)
         }
-        guard let range = PasswordDetector.trimmed(rest.startIndex..<rest.endIndex, in: text) else { return nil }
-        let lower = bytes.lowerBound + text.utf8.distance(from: value.lowerBound, to: range.lowerBound)
-        return (range, lower..<lower + text.utf8.distance(from: range.lowerBound, to: range.upperBound), isWhole)
+        func isBetweenValues(_ c: Character) -> Bool { ",;|/".contains(c) || c.isWhitespace }
+        func isSeparator(_ c: Character) -> Bool { ":：=*_`".contains(c) || isBetweenValues(c) }
+
+        var behind = ValueBehind(whole: password(in: rest))
+        /// The text before a finding, or behind the last one.
+        func read(_ text: Substring, isFirst: Bool, isLast: Bool) {
+            var part = text
+            if !isLast {
+                if let last = part.last, ":：=".contains(last) { part = withoutTheNextName(part.dropLast()) }
+                while let last = part.last, isBetweenValues(last) { part.removeLast() }
+            }
+            if part.allSatisfy(isSeparator) { return }
+            if !isFirst, let first = part.first, !isSeparator(first) { behind.isOneValue = true }
+            if !isLast, let last = text.last, !isSeparator(last) { behind.isOneValue = true }
+            if !isFirst { part = part.drop { isBetweenValues($0) || ":：=".contains($0) } }
+            if let password = password(in: part) { behind.passwords.append(password) } else { behind.isComplete = false }
+        }
+        var position = rest.startIndex
+        for (number, finding) in findings.enumerated() {
+            read(text[position..<max(position, index(finding.lowerBound))], isFirst: number == 0, isLast: false)
+            position = max(position, index(finding.upperBound))
+        }
+        read(text[position..<rest.endIndex], isFirst: findings.isEmpty, isLast: true)
+        if behind.isOneValue { behind.isComplete = false }
+        return behind
     }
 
     /// The name of the next finding: "DB_PASSWORD" in "River#22,DB_PASSWORD=…" and
-    /// "email" in "River#22:email:help@…". It stands behind a separator or marks, or
-    /// it is the whole text. "river" in "Tiger!river:help@…" belongs to the password.
+    /// "email" in "River#22:email:help@…". It stands behind a separator, "**", "__" or
+    /// "`", or it is the whole text. "river" in "Tiger!river:help@…" belongs to the password.
     /// Behind one "_" only a long word is a name: "482913_password=" has a password
     /// before it, but "Tiger_mail:help@…" is one.
     private static let nextName: NSRegularExpression = {
@@ -234,7 +262,7 @@ struct TextWithPlainLabels {
         let name = "(?:" + password + #"|passwords|pass|pw|clave|api[_\-]?key|(?:e-?mail|mail|login|user|phone|tel|mobile|card|ssn|account|iban|passport|token|key|secret"#
             + #"|correo|usuario|tel[eé]fono|tarjeta|cuenta|почта|логин|телефон|тел|карта|сч[её]т|паспорт)(?:[_\-.]?(?:name|number|address))?)"#
         return try! NSRegularExpression(
-            pattern: #"(?:(?:[,;|/&:：=\s][*_`"']*(?:[\p{L}0-9]{1,20}[_\-.]){0,3}|(?:[*`]|__)[*_`]*|^(?:(?:db|wi-?fi|new|old|my|app|user|admin|root|login|web|test)[_\-.]){0,2})"#
+            pattern: #"(?:(?:[,;|/&:：=\s][*_`"']*(?:[\p{L}0-9]{1,20}[_\-.]){0,3}|(?:\*\*|__|`)[*_`]*|^(?:(?:db|wi-?fi|new|old|my|app|user|admin|root|login|web|test)[_\-.]){0,2})"#
                 + name + "|_(?:" + password + #"))[*_`"']*$"#,
             options: [.caseInsensitive]
         )
@@ -255,8 +283,8 @@ struct TextWithPlainLabels {
         // Marks say nothing about the value: "**LastPass**" is a name too.
         let plain = value.trimmingCharacters(in: CharacterSet(charactersIn: "*_`"))
         guard PasswordDetector.isValueAfterMarkedLabel(value), plain.lowercased() != "1password" else { return false }
-        // Names of apps have only letters ("LastPass", "KeePassXC").
-        return PasswordDetector.hasDigitOrSymbol(plain[...]) || !appWords.contains(word.lowercased().trimmingCharacters(in: .punctuationCharacters))
+        // Names of apps have only letters ("LastPass", "KeePassXC", "Bitwarden.com").
+        return !plain.allSatisfy { $0.isLetter || $0 == "." } || !appWords.contains(word.lowercased().trimmingCharacters(in: .punctuationCharacters))
     }
 
     /// Positions in UTF-8 bytes, for matches in text order.
