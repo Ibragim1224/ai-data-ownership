@@ -123,10 +123,20 @@ struct RussianPassportDetailsTests {
     @Test(arguments: details)
     func numberOfABankWord(details: String) {
         for word in ["номер счёта", "р/с", "account number"] {
-            #expect(scan("\(word) 75 1234567 \(details), паспорт готов") == ["bankAccount 1234567"], "\(word)")
-            #expect(scan("\(word) 4510 123456 \(details), паспорт готов") == ["bankAccount 4510 123456"], "\(word)")
+            for text in everySpace("\(word) 75 1234567 \(details), паспорт готов") {
+                #expect(scan(text) == ["bankAccount 1234567"], "\(text)")
+            }
+            // The bank rule joins groups of digits only over a plain space. With
+            // the two no-break spaces it reports the last group alone.
+            let accounts = ["4510 123456", "123456", "123456"]
+            for (text, account) in zip(everySpace("\(word) 4510 123456 \(details), паспорт готов"), accounts) {
+                #expect(scan(text) == ["bankAccount \(account)"], "\(text)")
+            }
             // The passport word is nearer.
-            #expect(scan("\(word), паспорт 75 1234567 \(details)") == ["passport 75 1234567"], "\(word)")
+            let passports = everySpace("75 1234567")
+            for (text, passport) in zip(everySpace("\(word), паспорт 75 1234567 \(details)"), passports) {
+                #expect(scan(text) == ["passport \(passport)"], "\(text)")
+            }
         }
     }
 
