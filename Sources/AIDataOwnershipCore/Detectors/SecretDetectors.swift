@@ -33,6 +33,9 @@ private func ranges(
 ///
 /// A key must not be glued to other letters or digits (so a prefix in the
 /// middle of a longer word is ignored).
+///
+/// More services, and random values behind a name (`api_key: 888ca15d…`), are in
+/// MoreAPIKeys.swift.
 public struct APIKeyDetector: Detector {
     public init() {}
 
@@ -48,7 +51,17 @@ public struct APIKeyDetector: Detector {
         .wrappedInWordGuards())
 
     public func detect(in text: String) -> [DetectedMatch] {
-        ranges(of: Self.pattern, in: text).map { DetectedMatch(kind: .apiKey, range: $0.range) }
+        // The longest value wins: "xoxe.xoxp-…" is one token and not "xoxp-…".
+        var found: [Range<String.Index>] = []
+        for range in (ranges(of: Self.pattern, in: text).map(\.range) + Self.moreKeys(in: text))
+            .sorted(by: { ($0.lowerBound, $1.upperBound) < ($1.lowerBound, $0.upperBound) }) {
+            if let last = found.last, range.lowerBound < last.upperBound {
+                if text[range].utf8.count > text[last].utf8.count { found[found.count - 1] = range }
+            } else {
+                found.append(range)
+            }
+        }
+        return found.map { DetectedMatch(kind: .apiKey, range: $0) }
     }
 }
 

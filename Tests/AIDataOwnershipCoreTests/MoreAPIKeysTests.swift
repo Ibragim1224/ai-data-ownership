@@ -1,0 +1,176 @@
+import Foundation
+import Testing
+@testable import AIDataOwnershipCore
+
+// More types of API keys, and random values behind a name. All keys are fake:
+// they are put together here from the same few random pieces.
+
+@Suite("More API keys")
+struct MoreAPIKeysTests {
+    private static let mixed = "q7Wm2Lk9Vb4Nc8Xz1Rt6Yp3Sd5Fg0HjKaQeTu"
+    private static let hex32 = "888ca15d83733f8d3cdee5f59b82e69c"
+    private static func random(_ length: Int) -> String { String(String(repeating: mixed, count: 1 + length / mixed.count).prefix(length)) }
+    private static func hex(_ length: Int) -> String { String(String(repeating: hex32, count: 1 + length / 32).prefix(length)) }
+
+    private func scan(_ text: String) -> [String] {
+        Scanner(detectors: AIDataOwnershipCore.defaultDetectors)
+            .scan([Conversation(id: "c", title: "", createdAt: nil, updatedAt: nil, messages: [Message(id: "u", role: .user, text: text, createdAt: nil)])])
+            .map { "\($0.kind.rawValue) \(text[$0.range])" }
+    }
+
+    // MARK: Keys with a clear shape
+
+    static let shapes: [String] = [
+        "ghu_" + random(36), "ghs_" + random(36), "ghr_" + random(76), "ghs_" + random(12) + "." + random(40) + "." + random(20),
+        "glpat-" + random(20), "glpat-" + random(27) + ".01.0z" + random(7), "gldt-" + random(20), "glrt-" + random(20),
+        "xoxc-" + random(40), "xoxe.xoxp-1-" + random(60), "xapp-1-A0-" + random(40), "hf_" + random(34), "hf_" + "qWmLkVbNcXzRtYpSdFgHjKaQeTuIoPaSdFg",
+        "SG." + random(22) + "." + random(43), "npm_" + random(36), "pypi-AgEI" + random(60), "GOCSPX-" + random(28),
+        "gsk_" + random(52), "xai-" + random(80), "pplx-" + random(48), "r8_" + random(37), "whsec_" + random(32),
+        "dop_v1_" + hex(64), "shpat_" + hex(32), "dapi" + hex(32), "ntn_" + random(46), "secret_" + random(43), "lin_api_" + random(40), "sbp_" + hex(40),
+        "figd_" + random(40), "PMAK-" + hex(24) + "-" + hex(34), "pat" + random(14) + "." + hex(64), "sq0atp-" + random(22),
+        "eyJhbGciOiJIUzI1NiJ9." + "eyJzdWIiOiJ1c2VyLTQ4MjEifQ." + random(43),
+        "MTA1Njg3ODk5MTIzNDU2Nzg5.GxYz12." + random(38),
+    ]
+
+    @Test(arguments: shapes)
+    func keyWithAClearShape(key: String) {
+        #expect(scan("here is \(key) ok") == ["apiKey \(key)"])
+        #expect(scan("run(\"\(key)\")") == ["apiKey \(key)"])
+        #expect(scan("It is \(key).") == ["apiKey \(key)"])
+        // "xoxp-…" behind the "." was found before too.
+        if !key.hasPrefix("xoxe.") { #expect(scan("x\(key)") == [], "glued to a letter") }
+    }
+
+    @Test func webhookLinks() {
+        let slack = Self.random(24), discord = Self.random(68)
+        #expect(scan("https://hooks.slack.com/services/T0AB12CD3/B0EF45GH6/\(slack)") == ["apiKey \(slack)"])
+        #expect(scan("curl https://discord.com/api/webhooks/104829384756102938/\(discord) -d x") == ["apiKey \(discord)"])
+        #expect(scan("https://canary.discordapp.com/api/v10/webhooks/104829384756102938/\(discord)") == ["apiKey \(discord)"])
+    }
+
+    @Test func amazon() {
+        let id = "AKIA" + "Q7X2M4K9P1R8S5T3", secret = Self.random(18) + "/" + Self.random(20) + "+"
+        #expect(scan("Access key ID,Secret access key\n\(id),\(secret)") == ["apiKey \(id)", "apiKey \(secret)"])
+        #expect(scan("aws_secret_access_key = \(secret)") == ["apiKey \(secret)"])
+        #expect(scan("AWS_SECRET_ACCESS_KEY=\"\(secret)\"") == ["apiKey \(secret)"])
+        #expect(scan("Secret access key: \(secret)x") == ["apiKey \(secret)x"], "41 characters: not from Amazon, but a random value")
+    }
+
+    @Test func telegramBot() {
+        let real = "7123456789:AA" + Self.random(33), other = "7123456:QB-" + Self.random(31)
+        #expect(scan("run \(real) now") == ["apiKey \(real)"])
+        #expect(scan("https://api.telegram.org/bot\(other)/getMe") == ["apiKey \(other)"])
+        #expect(scan("Use this token to access the HTTP API:\n\(other)") == ["apiKey \(other)"])
+        #expect(scan("the time is \(other)") == [])
+    }
+
+    static let noKeys: [String] = [
+        "hf_" + String(repeating: "x", count: 34), "npm_" + "YourTokenGoesHereAndNotInTheCode1234", "glpat-" + "your-token-goes-here", "gsk_" + String(repeating: "0", count: 52),
+        "https://hooks.slack.com/services/T00000000/B00000000/" + String(repeating: "X", count: 24), "npm_config_registry_default_for_all_users", "hf_hub_download",
+        "xai-grok-2-vision-latest-1212-preview-for-developers", "pplx-70b-online-for-all-kinds-of-questions-2024-12", "glpat-" + random(10), "hf_" + random(20),
+        "eyJhbGciOiJIUzI1NiJ9 is the first part", "ghs_" + random(20), "AC" + hex(32), "sk_test_" + random(24),
+        // the token of every guide to JSON Web Tokens
+        "eyJhbGciOiJIUzI1NiJ9." + "eyJzdWIiOiIxMjM0NTY3ODkwIiwibmFtZSI6IkpvaG4gRG9lIn0." + random(43),
+        // numbers that only look random
+        "commit " + hex(40), "md5: " + hex(32), "sha256:" + hex(64), "id: 123e4567-e89b-12d3-a456-426614174000",
+    ]
+
+    @Test(arguments: noKeys)
+    func otherValuesWithAShapeStayQuiet(text: String) {
+        #expect(scan(text) == [])
+    }
+
+    // MARK: A random value behind a name
+
+    @Test(arguments: [
+        "api_key: @", "api key: @", "API-Key = @", "apiKey: '@'", "\"apiKey\": \"@\"", "WEATHER_API_KEY=@", "x-api-key: @", "my api key is @", "My API key is: @.", "api key @",
+        "API key - @", "API Key\n@", "API key:\n@", "**API key:** `@`", "**API key**: @", "`API_KEY`: `@`", "__API key__: @", "API key (prod): @", "api_key => @", "let apiKey := @",
+        "https://fake.example/v1?api_key=@&units=metric", "secret key: @", "SECRET_KEY = \"@\"", "secret_key_base: @", "access_token=@", "accessToken: \"@\"", "auth token: @", "authToken='@'",
+        "refresh_token: @", "bot token: @", "session token: @", "client_secret: @", "clientSecret: '@'", "webhook secret: @", "jwt_secret=@", "token: @", "{\"token\":\"@\"}", "my token is @", "secret: @",
+        "VERCEL_TOKEN=@", "notion_token = @", "slackToken: '@'", "MAPS_KEY=@", "my-app-secret: @",
+        "Authorization: Bearer @", "curl -H \"Authorization: Bearer @\" https://fake.example", "-H 'Authorization: token @'", "authorization: @", "Bearer @",
+        "mi clave api es @", "clave de la API: @", "token de acceso: @", "ключ API: @", "API-ключ: @", "токен: @", "мой токен это @",
+    ])
+    func valueBehindAName(form: String) {
+        for value in [Self.hex32, Self.random(32), "e7a1b2c4-93d5-4f60-8a7b-1c2d3e4f5a6b", "e7a1b2c4-93d5-4f60-8a7b-120984657731", "key-" + Self.hex(32), "Zx9-Qw3_Er5" + Self.random(24)] {
+            let text = form.replacingOccurrences(of: "@", with: value)
+            #expect(scan(text) == ["apiKey \(value)"], "\(text)")
+        }
+    }
+
+    @Test func basicLogin() {
+        #expect(scan("Authorization: Basic " + "YW15OlJpdmVyMjJ4WXo=") == ["apiKey YW15OlJpdmVyMjJ4WXo="])
+    }
+
+    @Test(arguments: [
+        // words, names in code and instructions
+        "api_key: YOUR_API_KEY_GOES_HERE_1", "api_key = os.environ[\"OPENAI_API_KEY_2\"]", "apiKey: process.env.API_KEY_V2", "api_key=my_api_key_from_config_v2", "apiKey: apiKeyV2Production",
+        "token: getAccessTokenSilently2()", "token = response.data.accessToken2", "token: useState1AndUseEffect2()", "secret: correctHorseBattery9", "The secret is to use fresh2024tomatoes",
+        "api key: see section 12 of the manual", "access token expires in 3600 seconds", "the token is refreshed every 15 minutes", "API token limit is 128000", "max_tokens: 4096",
+        "Authorization: Bearer <token>", "Authorization: Bearer YOUR_ACCESS_TOKEN_1234", "Bearer $TOKEN", "bearer of good news2024today", "api_key: \"\"", "token: 2024-12-31T14:12:58.123Z",
+        "token: gpt-4o-mini-2024-07-18", "secret santa 2024-12-24", "api key - https://fake.example/docs/api2/keys3", "api_key: 1234567890abcdef12", "token: aaaaaaaaaaaaaaaa1111", "session token: abc123",
+        "api_key: 1a2b3c4d5e6f7a8b9c0d", "api_key=example-@", "token: YOUR-@", "api key: a2b4c-d3e5f-g6h7i", "token_@", "secret@", "my-api-key-@", "token: iOSAppOnAMacOrPC",
+        // other names
+        "client_id: @", "api_key_id: @", "next_page_token: @", "nextPageToken: '@'", "csrf_token=@", "csrfToken: '@'", "X_CSRF_TOKEN=@", "NEXT_PUBLIC_MAP_KEY=@", "STRIPE_PUBLISHABLE_KEY=@", "device_token: @",
+        "primary_key=@", "token count: @", "tokens: @", "https://fake.example/verify?token=@", "https://fake.example/x?a=1&token=@",
+        // not secret
+        "api_key: pk_live_@", "api_key=sk_test_@", "token: 0x7a250d5630B4cF539739dF2C5dAcb4c659F2488D",
+    ])
+    func otherTextStaysQuiet(form: String) {
+        #expect(scan(form.replacingOccurrences(of: "@", with: Self.random(28))) == [])
+    }
+
+    /// Only the parts of a text around long values are searched. A key must be
+    /// found wherever it is, and also when there are many long values.
+    @Test func longTexts() {
+        let key = Self.random(32), words = String(repeating: "one two. ", count: 400), link = "https://fake.example/a/long/link/without/a/key "
+        #expect(scan(words + "api_key: \(key) " + words) == ["apiKey \(key)"])
+        #expect(scan("😀 ключ " + words + "\nключ API: \(key)") == ["apiKey \(key)"])
+        #expect(scan(String(repeating: link, count: 30) + "token=\(key)\n" + String(repeating: link, count: 30)) == ["apiKey \(key)"])
+        #expect(scan("api_key: \(key)\n" + words + "\nglpat-\(Self.random(20))") == ["apiKey \(key)", "apiKey glpat-\(Self.random(20))"])
+        #expect(APIKeyDetector.partsWithLongValues(of: words) == [])
+    }
+
+    // MARK: Masks, titles and speed
+
+    /// Only a prefix that everybody knows is shown, and the last 4 characters.
+    static let masks: [(String, String)] = [
+        ("glpat-\(random(20))", "glp..."), ("SG.\(random(22)).\(random(43))", "SG...."), ("sk-\(random(28))", "sk-..."), ("AKIA\("Q7X2M4K9P1R8S5T3")", "AKI..."),
+        (hex(32), "****"), (random(32), "****"), ("e7a1b2c4-93d5-4f60-8a7b-1c2d3e4f5a6b", "****"),
+    ]
+
+    @Test(arguments: masks)
+    func mask(key: String, start: String) {
+        #expect(Masker.mask(key, kind: .apiKey) == start + key.suffix(4))
+    }
+
+    @Test func titlesAndAnswers() throws {
+        let key = Self.hex32
+        #expect(Masker.maskTitle("api key \(key) fails", detectors: []) == "api key ****e69c fails")
+        let chat = Conversation(id: "c", title: "\(key) fails", createdAt: nil, updatedAt: nil, messages: [
+            Message(id: "u", role: .user, text: "WEATHER_API_KEY=\(key)", createdAt: nil), Message(id: "a", role: .assistant, text: "Call it with \(key).", createdAt: nil),
+        ])
+        let report = ScanReport(conversations: [chat], findings: Scanner(detectors: AIDataOwnershipCore.defaultDetectors).scan([chat]))
+        #expect(report.findings.first?.conversationTitle == "****e69c fails")
+        #expect(report.findings.allSatisfy { $0.kind == .apiKey })
+    }
+
+    /// 8x more text should take about 8x longer; quadratic code would take 64x.
+    @Test(arguments: [
+        "api_key", "api-key-", "api_key=a1", "token ", "token-", "A_", "a_token", "AB_KEY=", "Bearer ", "ghs_aaaaaaaaaa.", "eyJaaaaaaaaaa.", "SG.", "secret key ", "1234567:", "bot123456:a",
+        "xoxe.", "AKIAQ7X2M4K9P1R8S5T3,", "authorization: ", "a1B2c3D4", "slackToken:", "токен ", "clave de la api ", "https://hooks.slack.com/services/T0AB12CD3/",
+    ])
+    func manyPartsScanInLinearTime(piece: String) {
+        func bestTime(_ bytes: Int) -> Double {
+            let text = String(repeating: piece, count: bytes / piece.utf8.count) + "("
+            return (0..<3).map { _ in
+                let start = Date()
+                _ = APIKeyDetector().detect(in: text)
+                return Date().timeIntervalSince(start)
+            }.min() ?? 0
+        }
+        let small = max(bestTime(10_000), 0.005)
+        let large = bestTime(80_000)
+        #expect(large < small * 25, "10 KB: \(small) s, 80 KB: \(large) s")
+    }
+}
