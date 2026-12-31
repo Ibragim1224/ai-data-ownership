@@ -84,6 +84,22 @@ struct MarkedLabelTests {
         #expect(scan("**Password new**:Kot#91|help@fake-mail.com") == ["password Kot#91", "email help@fake-mail.com"])
         #expect(scan("**Password new**:Kot#91/passcode=Blue!44") == ["password Kot#91", "password Blue!44"])
         #expect(scan("**Password hint**:pet,help@fake-mail.com") == ["email help@fake-mail.com"])
+        // The name of the next finding is no part of the password.
+        for name in ["DB_PASSWORD", "wifi_password", "new-password", "passcode", "contraseña", "пароль", "app.pwd"] {
+            #expect(scan("**Password new**:River#22,\(name)=Blue!44") == ["password River#22", "password Blue!44"], "\(name)")
+            #expect(scan("**Password (new)**:River#22;\(name)=Blue!44") == ["password River#22", "password Blue!44"], "\(name)")
+        }
+        for name in ["email", "e-mail", "user_email", "login", "почта", "correo"] {
+            #expect(scan("**Password new**:River#22,\(name):help@fake-mail.com") == ["password River#22", "email help@fake-mail.com"], "\(name)")
+        }
+        // Without a separator, or when it is no name, the word belongs to the password.
+        #expect(scan("**Password (new)**:Tiger!river:help@fake-mail.com") == ["password Tiger!river", "email help@fake-mail.com"])
+        #expect(scan("**Password new**:Kot#Fake:help@fake-mail.com") == ["password Kot#Fake", "email help@fake-mail.com"])
+        #expect(scan("**Password (new)**:482913_password=Blue!44") == ["password 482913", "password Blue!44"])
+        #expect(scan("**Password (new)**:DB_PASSWORD=Blue!44") == ["password Blue!44"])
+        #expect(scan("**Password new**:Tiger!mail:help@fake-mail.com") == ["password Tiger!mail", "email help@fake-mail.com"])
+        #expect(scan("**Password new**:Tiger!,river:help@fake-mail.com") == ["password Tiger!,river", "email help@fake-mail.com"])
+        #expect(scan("**Password new**:Tiger!mypassword=Blue!44") == ["password Tiger!mypassword=Blue!44"])
         // Without a separator, or behind an ordinary word, it stays one value.
         #expect(scan("**Password new**:River#22help@fake-mail.com") == ["password River#22help@fake-mail.com"])
         #expect(scan("**Пароль новый**:sunshine,212-555-0187") == ["password новый**:sunshine,212-555-0187"])
@@ -141,10 +157,20 @@ struct MarkedLabelTests {
         "**Password (old):** none", "**Password strength:** weak",
         "**Password strength**:weak", "**Password strength**:medium", "__Password again__:sunshine", "**Password length**:12", "**Password length**:12-128",
         "**Password rotation**:90-days", "**Password hashing**:SHA-256", "**Password Manager**:1Password", "__password is__=medium", "**Password new**:$1500/year",
-        "**Password manager**:LastPass", "**Password vault**:KeePassXC", "**Password app**:NordPass", "**Менеджер (пароль)**:LastPass", "**Password hint**:pet", "**Password hint**:**pet**", "**Use a password manager**! It helps",
+        "**Password hint**:pet", "**Password hint**:**pet**", "**Use a password manager**! It helps",
     ])
     func rulesAndExplanationsStayQuiet(text: String) {
         #expect(scan(text) == [])
+    }
+
+    /// The name of an app is no password, also when it has marks.
+    @Test(arguments: ["manager", "managers", "app", "apps", "vault", "tool", "generator", "keeper", "менеджер"])
+    func namesOfApps(word: String) {
+        for name in ["LastPass", "KeePassXC", "**LastPass**", "_NordPass_", "`KeePassXC`", "1Password", "**1Password**"] {
+            #expect(scan("**Password \(word)**:\(name)") == [], "\(name)")
+        }
+        #expect(scan("**Password \(word)**:River#22") == ["password River#22"])
+        #expect(scan("**Password \(word)**:**River#22**") == ["password **River#22**"])
     }
 
     /// Not marks around a label.

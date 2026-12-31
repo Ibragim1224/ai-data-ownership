@@ -213,10 +213,8 @@ struct TextWithPlainLabels {
             guard let last = part.last else { return nil }
             isWhole = !(":：=,;|/*_`".contains(last) || last.isWhitespace)
             if ":：=".contains(last) {
-                // "passcode=" is the name of the next finding and no value.
                 while let last = part.last, ":：=".contains(last) { part.removeLast() }
-                while let last = part.last, last.isLetter { part.removeLast() }
-                while let last = part.last, "*_`".contains(last) { part.removeLast() }
+                part = withoutTheNextName(part)
             }
             while let last = part.last, ",;|/".contains(last) || last.isWhitespace { part.removeLast() }
             if !isWhole { rest = part }
@@ -226,14 +224,34 @@ struct TextWithPlainLabels {
         return (range, lower..<lower + text.utf8.distance(from: range.lowerBound, to: range.upperBound), isWhole)
     }
 
+    /// The name of the next finding: "DB_PASSWORD" in "River#22,DB_PASSWORD=…" and
+    /// "email" in "River#22;email:help@…". It stands behind a separator or marks, or
+    /// it is the whole text. "river" in "Tiger!river:help@…" belongs to the password,
+    /// and "482913_password=" has a password before the name.
+    private static let nextName = try! NSRegularExpression(
+        pattern: #"(?:[,;|/&\s][*_`"']*(?:[\p{L}0-9]{1,20}[_\-.]){0,3}|[*_`]+|^(?:(?:db|wi-?fi|new|old|my|app|user|admin|root|login|web|test)[_\-.]){0,2})"#
+            + #"(?:pass(?:code|words?|wd)?|pwd|pw|contrase[nñ]a|clave|пароль|e-?mail|mail|login|user(?:name)?|phone|tel|mobile|card|ssn|account|iban|passport|token|key|secret"#
+            + #"|correo|usuario|tel[eé]fono|tarjeta|cuenta|почта|логин|телефон|тел|карта|сч[её]т|паспорт)[*_`"']*$"#,
+        options: [.caseInsensitive]
+    )
+
+    private static func withoutTheNextName(_ part: Substring) -> Substring {
+        let end = String(part.suffix(80))
+        guard let match = nextName.firstMatch(in: end, range: NSRange(location: 0, length: (end as NSString).length)),
+              let name = Range(match.range, in: end) else { return part }
+        return part.dropLast(end[name].count)
+    }
+
     /// Second words of a label before the name of an app: "**Password manager**:LastPass".
     private static let appWords: Set<String> = ["manager", "managers", "app", "apps", "vault", "tool", "generator", "keeper", "менеджер"]
 
     /// Is `value` behind a label a password? `word` is the last word of the label.
     private static func isValue(_ value: Substring, after word: Substring) -> Bool {
-        guard PasswordDetector.isValueAfterMarkedLabel(value), value.lowercased() != "1password" else { return false }
+        // Marks say nothing about the value: "**LastPass**" is a name too.
+        let plain = value.trimmingCharacters(in: CharacterSet(charactersIn: "*_`"))
+        guard PasswordDetector.isValueAfterMarkedLabel(value), plain.lowercased() != "1password" else { return false }
         // Names of apps have only letters ("LastPass", "KeePassXC").
-        return PasswordDetector.hasDigitOrSymbol(value) || !appWords.contains(word.lowercased().trimmingCharacters(in: .punctuationCharacters))
+        return PasswordDetector.hasDigitOrSymbol(plain[...]) || !appWords.contains(word.lowercased().trimmingCharacters(in: .punctuationCharacters))
     }
 
     /// Positions in UTF-8 bytes, for matches in text order.
