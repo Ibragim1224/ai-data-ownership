@@ -1,0 +1,209 @@
+import Foundation
+
+// Passwords inside links and commands, where no word like "password" stands
+// before the value:
+//
+//     postgres://admin:River#22@db/app
+//     mysql -u root -pRiver22x shop
+//     curl -u amy:River22x https://…
+//
+// People paste these into a chat when something does not connect.
+
+extension PasswordDetector {
+    /// The passwords in links and commands, in no special order.
+    static func linkAndCommandValues(in text: String) -> [Range<String.Index>] {
+        let whole = NSRange(location: 0, length: (text as NSString).length)
+        var found: [Range<String.Index>] = []
+
+        if text.utf8.contains(UInt8(ascii: "@")), text.contains("://") {
+            for match in linkPattern.matches(in: text, range: whole) {
+                guard let user = Range(match.range(at: 1), in: text), let range = Range(match.range(at: 2), in: text) else { continue }
+                if !isVariable(text[range]), isLoginPassword(text[range], user: text[user]) { found.append(range) }
+            }
+        }
+
+        // Most messages have no command, so one look is enough for them.
+        guard commandWord.firstMatch(in: text, range: whole) != nil else { return found }
+        for command in commands {
+            for match in command.pattern.matches(in: text, range: whole) {
+                guard let start = Range(match.range(at: match.numberOfRanges - 1), in: text)?.lowerBound, start < text.endIndex else { continue }
+                let user = command.rule == .afterUser ? Range(match.range(at: 1), in: text) : nil
+                guard let (range, isLiteral) = shellValue(at: start, inQuotesWith: user, in: text) else { continue }
+                let value = text[range]
+                if isPortOrFolder(value) || (!isLiteral && isVariable(value)) { continue }
+                let isPassword = switch command.rule {
+                case .clear: isClearAfterMarkedLabel(value)
+                case .veryClear: isClearAfterMarkedLabel(value) && isMixed(value)
+                case .afterUser: isLoginPassword(value, user: user.map { text[$0] } ?? "")
+                }
+                if isPassword { found.append(range) }
+            }
+        }
+        return found
+    }
+
+    // MARK: Links
+
+    /// `scheme://user:password@host`. Group 1 = user, group 2 = password.
+    /// - The user can be empty ("redis://:River22x@…") or an email address.
+    /// - The password has no "/" or "?": there the address would end. It can
+    ///   have an "@": the last "@" before the host counts.
+    /// - Not a port or a version: "http://localhost:3000](mailto:amy@…",
+    ///   "docker://alpine:3.19.1@sha256:…".
+    /// - Every part has a limit, so a long text without an "@" stays fast.
+    private static let linkPattern = try! NSRegularExpression(
+        pattern: #"(?<![A-Za-z0-9+.\-])[A-Za-z][A-Za-z0-9+.\-]{1,20}://([^\s:/?#"'<>`]{0,100}):(?![0-9]{2,5}[,;:.)\]>|])"#
+            + #"([^\s/?"'`]{6,200}?)@(?!sha[0-9]{3}:)(?=[\w\[<{$][^\s/?@]{0,250}+(?!@))"#
+    )
+
+    // MARK: Commands
+
+    private enum Rule {
+        /// A digit, a symbol or mixed letters: "docker login with the -p option".
+        case clear
+        /// Also two kinds of characters: after "mysql -p " the name of a
+        /// database is usual ("shop_2024").
+        case veryClear
+        /// Behind "user:", so an ordinary word counts too. Group 1 = user.
+        case afterUser
+    }
+
+    private static let commandWord = try! NSRegularExpression(
+        pattern: #"(?<![A-Za-z0-9_])(?:mysql|mariadb|mongo|curl|sshpass|docker|podman|redis-cli|sqlcmd|net[ \t]+user?|sudo|htpasswd|PGPASSWORD|SSHPASS|REDISCLI_AUTH)"#,
+        options: [.caseInsensitive]
+    )
+
+    /// The rest of a command up to an option: the same line, or the next one
+    /// after a "\". Not behind "|", ";" or "&", where another command starts.
+    private static let gap = #"(?:[^\r\n|;&\\]|\\\r?\n|\\){0,300}?[ \t]"#
+
+    /// The last group is empty and stands where the value starts.
+    private static let commands: [(pattern: NSRegularExpression, rule: Rule)] = {
+        let mysql = #"(?:mysql(?:dump|admin|import|check|show|pump)?|mariadb(?:-dump|-admin)?)(?:\.exe)?(?=[ \t])"# + gap
+        let dockerLogin = #"(?:docker|podman)[ \t]+login(?=[ \t])"# + gap
+        let quotedOrWord = #"(?:"[^"\r\n]{1,200}"|'[^'\r\n]{1,200}'|[^\s|"'/*]\S{0,200})"#
+        let echoed = #"(?:"[^"\r\n]{1,200}"|'[^'\r\n]{1,200}'|[^\s|"']{1,200})[ \t]*\|[ \t]*"#
+        let readsIt = #"(?:sudo(?=[ \t])\#(gap)-[A-Za-z]*S\b|\#(dockerLogin)--password-stdin)"#
+        let htpasswd = #"htpasswd(?=[^\r\n]{0,60}?[ \t]-[A-Za-z]*b)"#
+        let options = #"(?:[ \t]+-[A-Za-z]+(?:[ \t]+[0-9]{1,2}(?=[ \t]))?){1,5}"#
+        let patterns: [(String, Rule)] = [
+            // mysql -u root -pRiver22x: "-p" and the password are one word.
+            (mysql + #"-p(?!assword)()(?=[^\s=])"#, .clear),
+            (mysql + #"-p[ \t]+()(?=[^\s\-])"#, .veryClear),
+            (#"sshpass(?=[ \t])\#(gap)-p(?!assword)[ \t]*()(?=[^\s\-])"#, .clear),
+            (dockerLogin + #"-p(?!assword)[ \t=]*()(?=[^\s\-])"#, .clear),
+            (#"mongo(?:sh|dump|restore|export|import)?(?=[ \t])\#(gap)-p(?!assword|ort)[ \t]*()(?=[^\s\-])"#, .clear),
+            (#"redis-cli(?=[ \t])\#(gap)(?:-a|--pass)[ \t]+()(?=[^\s\-])"#, .clear),
+            (#"sqlcmd(?=[ \t])\#(gap)-P[ \t]*()(?=[^\s\-])"#, .clear),
+            // curl -u amy:River22x, also with quotes around both.
+            (#"curl(?:\.exe)?(?=[ \t])\#(gap)(?:-[A-Za-z]{0,6}[uU][ \t]*|--(?:proxy-)?user[ \t=]+)["']?([^\s:"'/]{1,100}):()(?=\S)"#, .afterUser),
+            // echo River22x | sudo -S …, echo River22x | docker login --password-stdin
+            (#"echo[ \t]+(?:-n[ \t]+)?()(?="# + echoed + readsIt + ")", .clear),
+            // net use Z: \\nas\share River22x /user:amy, or the password last.
+            (#"(?i:net[ \t]+use)[ \t]+(?:(?:[A-Za-z]:|\*)[ \t]+)?\\\\\S{1,200}[ \t]+()(?=\#(quotedOrWord)[ \t]+/[uU])"#, .clear),
+            (#"(?i:net[ \t]+use)(?=[ \t])\#(gap)/(?i:user):\S{1,100}[ \t]+()(?=[^\s/*])"#, .clear),
+            (#"(?i:net[ \t]+user)[ \t]+[^\s/]\S{0,100}[ \t]+()(?=\#(quotedOrWord)[ \t]+/(?i:add))"#, .clear),
+            // htpasswd -b file user River22x, and with "-n" there is no file.
+            (htpasswd + #"(?![^\r\n]{0,60}?[ \t]-[A-Za-z]*n)\#(options)[ \t]+[^\s\-]\S{0,200}[ \t]+[^\s\-]\S{0,100}[ \t]+()(?=\S)"#, .clear),
+            (htpasswd + #"(?=[^\r\n]{0,60}?[ \t]-[A-Za-z]*n)\#(options)[ \t]+[^\s\-]\S{0,100}[ \t]+()(?=\S)"#, .clear),
+            (#"(?:PGPASSWORD|SSHPASS|REDISCLI_AUTH)["']?[ \t]*[:=][ \t]*()(?=\S)"#, .clear),
+        ]
+        return patterns.map { (try! NSRegularExpression(pattern: #"(?<![A-Za-z0-9_.\-])(?:"# + $0.0 + ")"), $0.1) }
+    }()
+
+    /// The value as a shell reads it: the text in quotes, or everything up to a
+    /// space or to the next command. With `user` the quotes can stand around
+    /// both: "amy:River#22". `isLiteral` = in single quotes, where "$" is an
+    /// ordinary character.
+    private static func shellValue(
+        at start: String.Index, inQuotesWith user: Range<String.Index>?, in text: String
+    ) -> (Range<String.Index>, isLiteral: Bool)? {
+        if let user, user.lowerBound > text.startIndex {
+            let quote = text[text.index(before: user.lowerBound)]
+            if quote == "\"" || quote == "'" {
+                let line = text[start...].prefix(200).prefix { !$0.isNewline }
+                guard let end = line.firstIndex(of: quote), let range = trimmed(start..<end, in: text) else { return nil }
+                return (range, quote == "'")
+            }
+        }
+        var raw = rawValue(at: start, in: text)
+        if !raw.isQuoted, let end = text[raw.range].firstIndex(where: { "|;<>\"'`".contains($0) }), end > start { raw.range = start..<end }
+        guard let range = trimmed(raw.range, in: text) else { return nil }
+        return (range, raw.isQuoted && text[start] == "'")
+    }
+
+    // MARK: Is it a password?
+
+    /// `$PASS`, `${PASS}`, `%PASS%`, `$(cat file)`: the password is not here.
+    private static let variable = try! NSRegularExpression(
+        pattern: #"^(?:\$\{.*|\$\(.*|\$[A-Za-z_][A-Za-z0-9_]*|%[A-Za-z_][A-Za-z0-9_]*%|\{\{.*|%[sdv])$"#)
+
+    private static func isVariable(_ value: Substring) -> Bool {
+        let string = String(value)
+        return variable.firstMatch(in: string, range: NSRange(location: 0, length: (string as NSString).length)) != nil
+    }
+
+    /// "docker run --name mysql -p 3306:3306", "for mysql: mkdir -p /data/db1".
+    /// There "-p" belongs to another command.
+    private static let portOrFolder = try! NSRegularExpression(pattern: #"^(?:(?:[0-9.]{7,15}:)?[0-9]{2,5}(?:[:,\-][0-9]{2,5})+(?:/[a-z]{3})?|(?:~|\.{1,2})?/.*|[A-Za-z]:\\.*|[a-z]+://.*)$"#)
+
+    private static func isPortOrFolder(_ value: Substring) -> Bool {
+        let string = String(value)
+        return portOrFolder.firstMatch(in: string, range: NSRange(location: 0, length: (string as NSString).length)) != nil
+    }
+
+    /// At least a digit or a symbol, and a capital letter or a second symbol:
+    /// "River22x" and "river#22", but not "shop_2024" or "app-db1".
+    private static func isMixed(_ value: Substring) -> Bool {
+        let isNamePart = { (c: Character) in c.isLetter || c.isNumber || "_-.".contains(c) }
+        return !value.allSatisfy(isNamePart) || (value.contains(where: \.isUppercase) && value.contains(where: \.isLowercase))
+    }
+
+    /// Words that stand for a password in instructions: "user:password@",
+    /// "client_id:client_secret", "[YOUR-PASSWORD]".
+    private static let templateWord = try! NSRegularExpression(
+        pattern: #"^[^\p{L}\p{N}]*(?:(?:your?|my|the|db|user|admin|root|some|client|access|api|app|new|real|super|top|url|encoded|escaped|personal|auth|secret)[ _\-]?)*"#
+            + #"(?:pass(?:word|wd|phrase|code)?s?|pwd|pw|secret|token|key|credentials?|value|x-oauth-basic|passwor[dt]|kennwort|senha|contrase[nñ]a|clave|mot[ _\-]?de[ _\-]?passe|пароль)[^\p{L}\p{N}]*$"#,
+        options: [.caseInsensitive]
+    )
+
+    /// The rule for "user:value" in a link or after "curl -u". Only a password
+    /// stands there, so ordinary words count, but not the words of instructions
+    /// and not "postgres:postgres", the login that comes with the program.
+    private static func isLoginPassword(_ value: Substring, user: Substring) -> Bool {
+        if value.count < minimumLength || isPlaceholder(value) { return false }
+        if value.lowercased() == user.lowercased() { return false }
+        let string = String(value)
+        return templateWord.firstMatch(in: string, range: NSRange(location: 0, length: (string as NSString).length)) == nil
+    }
+
+    // MARK: The next part of a link
+
+    /// The name of the next part: "&next=" in "?password=River22x&next=1" or
+    /// ";Encrypt=" in "User Id=amy;Password=River22x;Encrypt=true".
+    private static let nextPart = try! NSRegularExpression(pattern: #"[&;](?:amp;)?[A-Za-z_][A-Za-z0-9_.\-]{0,40}="#)
+
+    /// The value of a part of a link or of a list of settings, which ends before
+    /// the next part. `nil` when it is the last part or no part at all: the name
+    /// must stand right behind "?" or "&", or behind ";", and before a "=".
+    ///
+    /// Only the next 300 characters are read, so a link with thousands of parts
+    /// is not read again and again.
+    static func valueBeforeTheNextPart(at start: String.Index, ofNameAt name: String.Index, in text: String) -> RawValue? {
+        guard start > text.startIndex, text[text.index(before: start)] == "=", text[start] != "\"", text[start] != "'" else { return nil }
+        let isNamePart = { (c: Character) in c.isLetter || c.isNumber || "_-.".contains(c) }
+        let inFront = text[..<name].suffix(41)
+        let isList = inFront.last { !isNamePart($0) && $0 != " " } == ";"
+        guard isList || inFront.last(where: { !isNamePart($0) }).map({ "?&".contains($0) }) == true else { return nil }
+
+        let rest = String(text[start...].prefix(300).prefix { !$0.isWhitespace })
+        let next = nextPart.matches(in: rest, range: NSRange(location: 0, length: (rest as NSString).length))
+            .lazy.compactMap { Range($0.range, in: rest)?.lowerBound }
+            .first { rest[$0] == (isList ? ";" : "&") }
+        guard let next else { return nil }
+        // "; password=River;Rock=22": too short for a password, so the ";" is
+        // probably a part of it.
+        if isList, next > rest.startIndex, rest[..<next].count < minimumLength { return nil }
+        return RawValue(range: start..<text.utf8.index(start, offsetBy: rest.utf8.distance(from: rest.startIndex, to: next)), isQuoted: false)
+    }
+}

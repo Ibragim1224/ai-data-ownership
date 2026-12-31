@@ -111,6 +111,8 @@ public struct PrivateKeyDetector: Detector {
 ///    must be a single token.
 /// 5. Spanish and Russian password words, and "es" or "это" after an English
 ///    one. They have their own rules, see PasswordSpanishRussian.swift.
+/// 6. Links and commands: `postgres://admin:River#22@db`, `mysql -pRiver22x`,
+///    see PasswordsInLinksAndCommands.swift.
 ///
 /// When the value is itself a name with a value (`password DB_PASSWORD=River#22`,
 /// `password=River#22 is my password`), only the inner value is reported.
@@ -214,7 +216,8 @@ public struct PasswordDetector: Detector {
             let startsInLastValue = result.range.lowerBound < lastEnd
             let lastValueIsWord = startsInLastValue && (isWeak ? allowsWeak : allowsStrong)
             guard result.range.lowerBound >= readUntil || lastValueIsWord else { continue }
-            let raw = Self.rawValue(at: result.range.upperBound, in: text)
+            let raw = Self.valueBeforeTheNextPart(at: result.range.upperBound, ofNameAt: result.range.lowerBound, in: text)
+                ?? Self.rawValue(at: result.range.upperBound, in: text)
 
             // In "password: pw: Password is FakePass1" each word is the value of
             // the word before it. The last one stands before the real value.
@@ -299,7 +302,8 @@ public struct PasswordDetector: Detector {
         // add values: in "contraseña: DB_PASSWORD=River#22" the English form
         // already found the exact value, so it stays as it is.
         let known = Self.withoutOverlaps(Self.withoutKeyNames(found, in: text))
-        let added = Self.withoutKnown(Self.spanishAndRussianValues(in: text), known: known)
+        let added = Self.withoutKnown(
+            Self.spanishAndRussianValues(in: text) + Self.linkAndCommandValues(in: text), known: known)
 
         return Self.withoutOverlaps(known + added).map { DetectedMatch(kind: .password, range: $0) }
     }
