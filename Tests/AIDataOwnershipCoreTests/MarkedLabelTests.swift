@@ -62,6 +62,7 @@ struct MarkedLabelTests {
     /// The password stands right behind a label with a second word.
     @Test(arguments: [
         ("**Password new**:River#22", "River#22"), ("**Password old**=River#22", "River#22"), ("**Password (old):**:River#22", "River#22"),
+        ("**Password (new)**:River#22", "River#22"), ("**Password [old]**=River#22", "River#22"), ("**Contraseña (nueva)**:River#22", "River#22"), ("**Пароль (новый)**:River#22", "River#22"),
         ("`Password new`:482913", "482913"), ("***Password reset:***：River#22", "River#22"), ("**Пароль новый**:River#22", "River#22"), ("**Contraseña nueva**:River#22", "River#22"),
         ("**Password again=**=River#22", "River#22"), ("**Password reset：**：River#22", "River#22"), ("**`password new`**:River#22", "River#22"),
         ("**Password new**:*River#22*", "*River#22*"), ("**Password new**:c2VjcmV0MTI=", "c2VjcmV0MTI="), ("__password is__=River#22", "River#22"), ("**Password manager**:1Password!7", "1Password!7"),
@@ -78,10 +79,20 @@ struct MarkedLabelTests {
         #expect(scan("**Password: River#22**:passcode=Blue!44") == ["password River#22", "password Blue!44"])
         #expect(scan("**Password: Sun4River=**:passcode=Blue!44") == ["password Sun4River=", "password Blue!44"])
         #expect(scan("**Password reset**:help@fake-mail.com") == ["email help@fake-mail.com"])
+        #expect(scan("**Пароль новый**:Kot#91,help@fake-mail.com") == ["password Kot#91", "email help@fake-mail.com"])
+        #expect(scan("**Password old=**=River#22,help@fake-mail.com") == ["password River#22", "email help@fake-mail.com"])
+        #expect(scan("**Password new**:Kot#91|help@fake-mail.com") == ["password Kot#91", "email help@fake-mail.com"])
+        #expect(scan("**Password new**:Kot#91/passcode=Blue!44") == ["password Kot#91", "password Blue!44"])
+        #expect(scan("**Password hint**:pet,help@fake-mail.com") == ["email help@fake-mail.com"])
+        // Without a separator, or behind an ordinary word, it stays one value.
+        #expect(scan("**Password new**:River#22help@fake-mail.com") == ["password River#22help@fake-mail.com"])
+        #expect(scan("**Пароль новый**:sunshine,212-555-0187") == ["password новый**:sunshine,212-555-0187"])
+        #expect(scan("**Password manager**:LastPass,help@fake-mail.com") == ["email help@fake-mail.com"])
+        #expect(scan("*password new=*=River#22!**password:RiverSide**") == ["password River#22!", "password RiverSide"])
     }
 
     @Test(arguments: [
-        ("River#22", "*Password: River#22*:keep"), ("River#22", "**Password new**:River#22"), ("River#22", "**Пароль новый**:River#22"),
+        ("River#22", "*Password: River#22*:keep"), ("River#22", "**Password new**:River#22"), ("River#22", "**Пароль новый**:River#22"), ("River#22", "**Password (new)**:River#22"),
         // Close to a price, but found without a bold label.
         ("$2024/summer", "my password is $2024/summer!"), ("$1500/year", "my password is $1500/year!"),
         ("$1000-$1500", "my password is $1000-$1500!"), ("Can$12.05", "my password is Can$12.05!"),
@@ -129,7 +140,8 @@ struct MarkedLabelTests {
         // no value
         "**Password (old):** none", "**Password strength:** weak",
         "**Password strength**:weak", "**Password strength**:medium", "__Password again__:sunshine", "**Password length**:12", "**Password length**:12-128",
-        "**Password rotation**:90-days", "**Password hashing**:SHA-256", "**Password Manager**:1Password", "__password is__=medium", "**Season pass new**:$1500/year", "**Password hint**:pet", "**Password hint**:**pet**", "**Use a password manager**! It helps",
+        "**Password rotation**:90-days", "**Password hashing**:SHA-256", "**Password Manager**:1Password", "__password is__=medium", "**Password new**:$1500/year",
+        "**Password manager**:LastPass", "**Password vault**:KeePassXC", "**Password app**:NordPass", "**Менеджер (пароль)**:LastPass", "**Password hint**:pet", "**Password hint**:**pet**", "**Use a password manager**! It helps",
     ])
     func rulesAndExplanationsStayQuiet(text: String) {
         #expect(scan(text) == [])

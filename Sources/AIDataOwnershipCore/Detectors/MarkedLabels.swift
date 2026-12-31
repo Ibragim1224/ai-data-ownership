@@ -138,21 +138,31 @@ struct TextWithPlainLabels {
                 if closing.lowerBound < range.upperBound, opening.lowerBound < range.lowerBound {
                     let end = originalText.utf8.index(match.range.lowerBound, offsetBy: max(0, closing.lowerBound - range.lowerBound))
                     let value = originalText[match.range.lowerBound..<end]
-                    // "Blue!44" in "**Password new**:passcode=Blue!44". A finding with
-                    // the ":" of the label in it is the value behind the marks.
-                    let findingsBehind = overlapping.filter {
-                        after[$0].lowerBound >= closing.upperBound && !":：=".contains(text[plain[$0].range.lowerBound])
-                    }
-                    let valueBehind = Self.valueBehind(closing, in: match.range, at: range, of: originalText)
-                    /// Reports what stands behind the marks and not the label.
-                    func useWhatIsBehind() {
-                        if findingsBehind.isEmpty, let valueBehind { result.append((.password, valueBehind)) }
-                        findingsBehind.forEach { isTaken[$0] = false }
-                    }
-
                     // "new" and "again=" belong to the label, "Sun4River=" does not.
                     var word = value
                     while let last = word.last, ":：=".contains(last) { word.removeLast() }
+
+                    // "Blue!44" in "**Password new**:passcode=Blue!44". A finding with
+                    // the ":" of the label in it is the value behind the marks.
+                    let allBehind = overlapping.filter {
+                        after[$0].lowerBound >= closing.upperBound && !":：=".contains(text[plain[$0].range.lowerBound])
+                    }
+                    var findingsBehind = allBehind
+                    var valueBehind: Range<Int>?
+                    if let behind = Self.textBehind(closing, upTo: findingsBehind.first.map { after[$0].lowerBound }, in: match.range, at: range, of: originalText) {
+                        if Self.isValue(originalText[behind.text], after: word) {
+                            valueBehind = behind.bytes
+                        } else if originalText[behind.text].count >= PasswordDetector.minimumLength {
+                            findingsBehind = []   // "new**:sunshine,help@…" stays one value
+                        }
+                        if behind.isWhole { findingsBehind = [] }
+                    }
+                    /// Reports what stands behind the marks and not the label.
+                    func useWhatIsBehind() {
+                        if let valueBehind { result.append((.password, valueBehind)) }
+                        (valueBehind == nil ? allBehind : findingsBehind).forEach { isTaken[$0] = false }
+                    }
+
                     if valueBehind != nil || !findingsBehind.isEmpty, PasswordDetector.isWordOfALabel(word, in: originalText) {
                         useWhatIsBehind()
                         continue
@@ -182,22 +192,48 @@ struct TextWithPlainLabels {
             .map { DetectedMatch(kind: $0.kind, range: $1) }
     }
 
-    /// The value right behind the closing marks of a label: "River#22" in
+    /// The text right behind the closing marks of a label: "River#22" in
     /// "new**:River#22". `bytes` is where the whole value stands.
-    private static func valueBehind(
-        _ closing: Range<Int>, in value: Range<String.Index>, at bytes: Range<Int>, of text: String
-    ) -> Range<Int>? {
+    ///
+    /// It ends before the next finding (`end`): "**Password new**:River#22,help@…".
+    /// Without a separator between them it is one value (`isWhole`): "River#22help@…".
+    private static func textBehind(
+        _ closing: Range<Int>, upTo end: Int?, in value: Range<String.Index>, at bytes: Range<Int>, of text: String
+    ) -> (text: Range<String.Index>, bytes: Range<Int>, isWhole: Bool)? {
         guard closing.upperBound < bytes.upperBound else { return nil }
         let start = text.utf8.index(value.lowerBound, offsetBy: max(0, closing.upperBound - bytes.lowerBound))
         // More marks can stand before the ":": "**`password new`**:River#22".
         var rest = text[start..<value.upperBound].drop { "*_`".contains($0) }
         guard let separator = rest.first, ":：=".contains(separator) else { return nil }
         rest = rest.drop { ":：=".contains($0) }
-        guard let range = PasswordDetector.trimmed(rest.startIndex..<rest.endIndex, in: text),
-              PasswordDetector.isValueAfterMarkedLabel(text[range]),
-              text[range].lowercased() != "1password" else { return nil }   // an app: "**Password manager**:1Password"
+
+        var isWhole = true
+        if let end, end < bytes.upperBound {
+            var part = rest[..<max(rest.startIndex, text.utf8.index(value.lowerBound, offsetBy: end - bytes.lowerBound))]
+            guard let last = part.last else { return nil }
+            isWhole = !(":：=,;|/*_`".contains(last) || last.isWhitespace)
+            if ":：=".contains(last) {
+                // "passcode=" is the name of the next finding and no value.
+                while let last = part.last, ":：=".contains(last) { part.removeLast() }
+                while let last = part.last, last.isLetter { part.removeLast() }
+                while let last = part.last, "*_`".contains(last) { part.removeLast() }
+            }
+            while let last = part.last, ",;|/".contains(last) || last.isWhitespace { part.removeLast() }
+            if !isWhole { rest = part }
+        }
+        guard let range = PasswordDetector.trimmed(rest.startIndex..<rest.endIndex, in: text) else { return nil }
         let lower = bytes.lowerBound + text.utf8.distance(from: value.lowerBound, to: range.lowerBound)
-        return lower..<lower + text.utf8.distance(from: range.lowerBound, to: range.upperBound)
+        return (range, lower..<lower + text.utf8.distance(from: range.lowerBound, to: range.upperBound), isWhole)
+    }
+
+    /// Second words of a label before the name of an app: "**Password manager**:LastPass".
+    private static let appWords: Set<String> = ["manager", "managers", "app", "apps", "vault", "tool", "generator", "keeper", "менеджер"]
+
+    /// Is `value` behind a label a password? `word` is the last word of the label.
+    private static func isValue(_ value: Substring, after word: Substring) -> Bool {
+        guard PasswordDetector.isValueAfterMarkedLabel(value), value.lowercased() != "1password" else { return false }
+        // Names of apps have only letters ("LastPass", "KeePassXC").
+        return PasswordDetector.hasDigitOrSymbol(value) || !appWords.contains(word.lowercased().trimmingCharacters(in: .punctuationCharacters))
     }
 
     /// Positions in UTF-8 bytes, for matches in text order.
@@ -279,11 +315,17 @@ extension PasswordDetector {
     }
 
     /// The same in all languages, for a label with a value behind it: "новый" in
-    /// "**Пароль новый**:River#22".
+    /// "**Пароль новый**:River#22". It can stand in brackets: "**Password (new)**:River#22".
     static func isWordOfALabel(_ value: Substring, in text: String) -> Bool {
         if isWordAfterPassword(value, in: text) { return true }
+        var value = value
+        var before = text[..<value.startIndex].suffix(40)
+        if let last = value.last, ")]".contains(last) {
+            value.removeLast()
+            // The detector leaves out a "(" before a value, but not a "[".
+            if value.first == "[" { value.removeFirst() } else if before.last == "(" { before.removeLast() }
+        }
         guard isPlainWord(value) else { return false }
-        let before = text[..<value.startIndex].suffix(40)
         guard let end = before.lastIndex(where: { !" \t".contains($0) }), before.index(after: end) < before.endIndex else { return false }
         let label = String(before[...end])
         let whole = NSRange(location: 0, length: (label as NSString).length)
