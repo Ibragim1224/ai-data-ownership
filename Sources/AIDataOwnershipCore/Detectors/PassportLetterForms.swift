@@ -19,7 +19,7 @@ extension PassportDetector {
     private static let letterForms = try! NSRegularExpression(
         pattern: standsAloneBefore
             + "(?:(?:[A-Z][0-9]{7}|[a-z][0-9]{7,8}|([a-z]{2})[0-9]{7})"
-            + #"|(?<![0-9]\#(gap))([A-Z]{2})\#(gap)[0-9]{7}(?!\#(moreDigitsAfterSpace)))"#
+            + #"|(?:(?<![0-9]\#(gap))|(?<=\#(dateBefore)))([A-Z]{2})\#(gap)[0-9]{7}(?!\#(moreDigitsAfterSpace)))"#
             + standsAloneAfter
     )
 
@@ -41,15 +41,37 @@ extension PassportDetector {
     private static let standsAloneAfter =
         #"(?![\p{L}\p{M}\p{N}@])(?!\#(joiner)\#(letterOrDigit))(?![.:\u2013][0-9])(?!\.\p{Ll})"#
 
+    // MARK: Dates next to the spaced form
+
+    private static let day = "(?:0?[1-9]|[12][0-9]|3[01])"   // also used for the month
+    private static let year = "(?:19|20)[0-9]{2}"
+    /// "12.03.2030", "12/2030", "2030-03-12", and "12.03.30" with the same sign twice.
+    private static let date =
+        #"(?:(?:\#(day)[./-])?\#(day)[./-]\#(year)|\#(year)-\#(day)-\#(day)"#
+        + #"|\#(day)\.\#(day)\.[0-9]{2}(?!\.[0-9])|\#(day)/\#(day)/[0-9]{2}(?!/[0-9])|\#(day)-\#(day)-[0-9]{2}(?!-[0-9]))(?![0-9])"#
+    /// The start of a month name in English, Spanish or Russian, in any capitals.
+    private static let month =
+        "(?i:jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec|ene|abr|ago|dic|янв|фев|мар|апр|мая|май|июн|июл|авг|сен|окт|ноя|дек)"
+
     /// "AB 1234567 890" is a longer number. But a date ("AB 1234567 12.03.2030",
-    /// "AB 1234567 12/2030") and a small number with its own word ("AB 1234567 2 weeks ago") are not
-    /// a part of it.
-    private static let moreDigitsAfterSpace: String = {
-        let dayOrMonth = "(?:0?[1-9]|[12][0-9]|3[01])"
-        let year = "(?:19|20)[0-9]{2}"
-        let date = "(?:(?:\(dayOrMonth)[./-])?\(dayOrMonth)[./-]\(year)|\(year)-\(dayOrMonth)-\(dayOrMonth))(?![0-9])"
-        return #"\#(gap)(?!\#(date)|[0-9]{1,2} \p{Ll})[0-9]"#
-    }()
+    /// "AB 1234567 12 MAR 2030") and a small number with its own word
+    /// ("AB 1234567 2 weeks ago") are not a part of it.
+    private static let moreDigitsAfterSpace =
+        #"\#(gap)(?!\#(date)|\#(day)(?i:st|nd|rd|th)?[ ./-]?(?i:de )?\#(month)|[0-9]{1,2} \p{Ll})[0-9]"#
+
+    /// "12 AB 1234567" can be a longer number, but after a full date
+    /// ("issued 12.03.2020 AB 1234567", "issued 12 March 2020 AB 1234567")
+    /// the two letters start a new one.
+    private static let dateBefore =
+        #"(?:(?<![0-9])(?<![0-9][./])(?<!\b[0-9]{1,3}-)\#(date)|\#(month)\p{L}{0,7}[.,]?[ ./-](?:(?i:de )|\#(day)(?i:st|nd|rd|th)?,? )?\#(year))\#(gap)"#
+
+    /// Is this whole value written in one of the shapes above? The older rules
+    /// never report these shapes.
+    static func isLetterForm(_ value: String) -> Bool {
+        guard value.utf16.count <= 10 else { return false }   // "AB 1234567"
+        let all = NSRange(location: 0, length: value.utf16.count)
+        return letterForms.firstMatch(in: value, range: all)?.range == all
+    }
 
     // MARK: Two letters that are a word
 

@@ -75,9 +75,24 @@ struct PassportLetterFormsTests {
     @Test(arguments: [
         " 12.03.2030", " 03/25/2030", " 2030-03-12", " 12/2030", " 1.3.2030, Madrid", "\u{00A0}12.03.2030", " 12.03.2020 12.03.2030",
         "\n12.03.2030", ", 12.03.2030", " 2 weeks ago", " 10 days ago",
+        // A month name, in any capitals.
+        " 12 March 2030", " 12 MAR 2030", " 12-MAR-2030", " 12Mar2030", " 3rd March 2030", " 12 march 2030", " 1 Dec 2030", " 12 MARZO 2030",
+        " 12 DE MARZO DE 2030", " 12 Марта 2030", " 12 МАР 2030",
+        // A year with two digits.
+        " 12.03.30", " 12/03/30", " 12-03-30", " 1.3.30, Madrid", " 12.03.20 12.03.30",
     ])
     func detailsAfterTheSpacedForm(after: String) {
         #expect(scan("passport AB 1234567\(after)") == ["passport AB 1234567"])
+    }
+
+    /// A full date before the spaced form.
+    @Test(arguments: [
+        "issued 12.03.2020 ", "issued 12.03.2020\u{00A0}", "issued 03/25/2020 ", "issued 2020-03-12 ", "issued 12/2020 ", "issued 12.03.20 ",
+        "12.03.2010-12.03.2020 ", "issued 12 March 2020 ", "issued 12 MAR 2020 ", "issued March 12, 2020 ", "issued 12-MAR-2020 ",
+        "12 de marzo de 2020 ", "12 марта 2020 ", "12.03.2020 12.03.2030 ",
+    ])
+    func dateBeforeTheSpacedForm(before: String) {
+        #expect(scan("passport \(before)AB 1234567") == ["passport AB 1234567"])
     }
 
     /// The word moves away one character at a time.
@@ -130,6 +145,106 @@ struct PassportLetterFormsTests {
         #expect(found.map(\.messageId) == ["m1"])
     }
 
+    // MARK: A password, not a passport
+
+    /// The same value is called a password somewhere else in the chat. Then it
+    /// is a password in the whole chat, and no character of it is shown.
+    static let passwordChats: [[(Role, String)]] = [
+        // The answer calls it a password, the user only wrote "passport".
+        [(.user, "VALUE, good enough for the passport site?"), (.assistant, "Your password is VALUE. It is too weak.")],
+        [(.assistant, "Your password is **VALUE**."), (.user, "ok, VALUE for the passport site")],
+        // Two answers that don't agree, in both orders.
+        [(.user, "is VALUE ok?"), (.assistant, "Your passport VALUE is valid."), (.assistant, "Sorry, I mean your password: VALUE")],
+        [(.user, "is VALUE ok?"), (.assistant, "Your password: VALUE"), (.assistant, "Your passport VALUE is valid.")],
+        // The same when the user wrote it twice, in one message or in two.
+        [(.user, "VALUE or VALUE?"), (.assistant, "Your passport VALUE is valid."), (.assistant, "Your password: VALUE")],
+        [(.user, "is VALUE ok?"), (.user, "VALUE for the passport site"), (.assistant, "Your password: VALUE"), (.assistant, "Your passport VALUE is valid.")],
+        // The user calls it a password, before or after the other message.
+        [(.user, "password: VALUE"), (.assistant, "Your passport VALUE is valid."), (.user, "VALUE again")],
+        [(.user, "password: VALUE"), (.user, "is VALUE good enough for the passport site?")],
+        [(.user, "is VALUE good enough for the passport site?"), (.user, "password: VALUE")],
+        // "!" can be a part of the password or not.
+        [(.user, "password: VALUE!"), (.user, "is VALUE good enough for the passport site?")],
+    ]
+
+    @Test(arguments: passwordChats.indices, ["k1234567", "K1234567", "a12345678", "ab1234567"])
+    func calledAPasswordElsewhere(index: Int, value: String) {
+        func put(_ text: String) -> String { text.replacingOccurrences(of: "VALUE", with: value) }
+        let messages = Self.passwordChats[index].enumerated().map { number, item in
+            Message(id: "m\(number)", role: item.0, text: put(item.1), createdAt: nil)
+        }
+        let chat = Conversation(id: "c1", title: put("VALUE for the passport site"), createdAt: nil, updatedAt: nil, messages: messages)
+        for includeAnswers in [false, true] {
+            let found = Scanner(detectors: AIDataOwnershipCore.defaultDetectors, includeAssistantMessages: includeAnswers).scan([chat])
+            #expect(found.count == 1)   // a repeated value is not reported as something else
+            #expect(Set(found.map(\.kind)) == [.password])
+            #expect(Set(found.map(\.maskedValue)) == ["********"])
+            let report = ScanReport(conversations: [chat], findings: found, includesAssistantMessages: includeAnswers)
+            #expect(Set(report.findings.map(\.conversationTitle)) == ["******** for the passport site"])
+        }
+    }
+
+    /// The same in an earlier version of an edited message.
+    @Test func calledAPasswordInAnEarlierVersion() {
+        let chat = Conversation(
+            id: "c1", title: "Fake", createdAt: nil, updatedAt: nil,
+            messages: [Message(id: "m1", role: .user, text: "k1234567 for the passport site", createdAt: nil)],
+            earlierMessages: [Message(id: "m2", role: .user, text: "my password: k1234567", createdAt: nil)]
+        )
+        #expect(Scanner(detectors: AIDataOwnershipCore.defaultDetectors).scan([chat]).map(\.kind) == [.password])
+    }
+
+    /// Only the password is a password, the other number stays a passport number.
+    @Test func passportAndPasswordInOneMessage() {
+        let found = findings(in: [
+            Message(id: "m1", role: .user, text: "passport K7654321, is k1234567 ok for the passport site?", createdAt: nil),
+            Message(id: "m2", role: .assistant, text: "Your password k1234567 is too weak.", createdAt: nil),
+        ])
+        #expect(found.map(\.kind) == [.passport, .password])
+        #expect(found.map(\.maskedValue) == ["****4321", "********"])
+    }
+
+    /// The digits after the letters are the password.
+    @Test func passwordInsideTheSpacedForm() {
+        let found = findings(in: [
+            Message(id: "m1", role: .user, text: "AB 1234567 for the passport site", createdAt: nil),
+            Message(id: "m2", role: .assistant, text: "Your password: 1234567", createdAt: nil),
+        ])
+        #expect(found.map(\.maskedValue) == ["********"])
+        #expect(found.map(\.kind) == [.password])
+    }
+
+    /// An account number that the answer names is reported as before (#85).
+    @Test func accountNumberNamedInAnAnswer() {
+        let found = findings(in: [
+            Message(id: "m1", role: .user, text: "my passport is AB 1234567", createdAt: nil),
+            Message(id: "m2", role: .assistant, text: "Your account number 1234567 is fine.", createdAt: nil),
+        ])
+        #expect(found.map(\.kind) == [.bankAccount])
+    }
+
+    /// Both ways of writing stay when the answer has the older form.
+    @Test func passportNamedInTheOlderForm() {
+        let found = findings(in: [
+            Message(id: "m1", role: .user, text: "my passport is AB 1234567", createdAt: nil),
+            Message(id: "m2", role: .assistant, text: "Your passport AB1234567 is valid.", createdAt: nil),
+            Message(id: "m3", role: .user, text: "so passport ab1234567 is ok", createdAt: nil),
+        ])
+        #expect(found.map(\.kind) == [.passport, .passport])
+    }
+
+    /// Another password in the chat changes nothing, and the older form
+    /// (letter + 8 digits in capitals) keeps its kind as before.
+    @Test func otherPasswordsInTheChat() {
+        for (number, password) in [("k1234567", "k7654321"), ("k1234567", "K1234567"), ("AB 1234567", "ab1234567"), ("A12345678", "A12345678")] {
+            let found = findings(in: [
+                Message(id: "m1", role: .user, text: "my passport is \(number)", createdAt: nil),
+                Message(id: "m2", role: .assistant, text: "Your password: \(password)", createdAt: nil),
+            ])
+            #expect(found.map(\.kind) == [.passport], "\(number), \(password)")
+        }
+    }
+
     // MARK: Not found
 
     @Test(arguments: [
@@ -151,6 +266,10 @@ struct PassportLetterFormsTests {
         "passport 12 AB 1234567", "passport 12\u{00A0}AB 1234567", "passport AB 1234567\u{00A0}890", "passport AB 1234567\u{202F}890",
         "passport AB 1234567 2019", "passport AB 1234567 12 AB", "passport AB 1234567 890 files", "passport AB 1234567 45.13.2030", "passport AB 1234567 45/2030",
         "passport AB 1234567 12.03.20301",
+        "passport AB 1234567 12.03.3", "passport AB 1234567 12.03.301", "passport AB 1234567 12.03/30", "passport AB 1234567 45.13.30",
+        "passport AB 1234567 12.03.30.40", "passport AB 1234567 12/03/30/40", "passport AB 1234567 12-03-30-40", "passport AB 1234567 45 March",
+        "passport 2020 AB 1234567", "passport 45.13.2020 AB 1234567", "passport 45-13-2020 AB 1234567", "passport 112.03.2020 AB 1234567",
+        "passport 12.03.20201 AB 1234567", "passport 7.12.03.2020 AB 1234567", "passport 12.03 AB 1234567", "passport 12.03.2020 7 AB 1234567",
     ])
     func notFound(text: String) {
         #expect(scan(text).isEmpty, "false alarm in: \(text)")
@@ -235,7 +354,7 @@ struct PassportLetterFormsTests {
     static let repeatedPieces: [String] = [
         "passport K1234567 ", "K1234567 ", "AB 1234567 ", "AB 1234567 890 ", "passport ab1234567, ", "AT 1234567 ", "AB ", "a1",
         "1234567 ", "passport ", "passport,K1234567,", "https://passport/K1234567,", ".passport", "a.ab/", "passport AB 1234567 12.03.2030 ",
-        " ", "seguro social passport K1234567 123-45-6789 ",
+        "12.03.2020 AB 1234567 ", "12 March 2020 AB 1234567 12 March 2030 ", "12.03.20-", "march ", " ", "seguro social passport K1234567 123-45-6789 ",
     ]
 
     /// Seconds of work done by this thread, so other tests that run at the

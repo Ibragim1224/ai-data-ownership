@@ -1,3 +1,5 @@
+import Foundation
+
 /// Runs every detector over every message and returns masked findings.
 ///
 /// By default only messages written by the **user** are scanned (those are
@@ -32,31 +34,72 @@ public struct Scanner: Sendable {
         let message: Message
         let fromEarlierVersion: Bool
         /// Everything the detectors found in it, in text order.
-        let found: [Finding]
+        var found: [Finding]
         /// What goes into the result, in text order.
         var reported: [Finding]
     }
 
     private func scan(_ conversation: Conversation) -> [Finding] {
-        // The values reported in this chat so far.
-        var reported = Set<ReportedValue>()
+        // First the visible messages, then the earlier versions.
         var scanned: [ScannedMessage] = []
-        for message in conversation.messages where shouldScan(message) {
-            let found = scan(message, in: conversation, fromEarlierVersion: false)
-            reported.formUnion(found.map(ReportedValue.init))
-            scanned.append(ScannedMessage(message: message, fromEarlierVersion: false, found: found, reported: found))
+        for (messages, isEarlier) in [(conversation.messages, false), (conversation.earlierMessages, true)] {
+            for message in messages where shouldScan(message) {
+                let found = scan(message, in: conversation, fromEarlierVersion: isEarlier)
+                scanned.append(ScannedMessage(message: message, fromEarlierVersion: isEarlier, found: found, reported: []))
+            }
         }
+        guard !scanned.isEmpty else { return [] }   // the user wrote nothing
+
+        let named = includeAssistantMessages ? [] : valuesNamedInAnswers(of: conversation)
+        let otherNames = Self.valuesWithAnotherName(in: scanned, named: named)
+        Self.removePassports(from: &scanned, calledSomethingElseIn: otherNames)
+
         // An edit usually keeps most of the text, so a value that is
         // already reported in this chat is not reported again.
-        for message in conversation.earlierMessages where shouldScan(message) {
-            let found = scan(message, in: conversation, fromEarlierVersion: true)
-            let new = found.filter { reported.insert(ReportedValue($0)).inserted }
-            scanned.append(ScannedMessage(message: message, fromEarlierVersion: true, found: found, reported: new))
+        var reported = Set<ReportedValue>()
+        for i in scanned.indices {
+            let found = scanned[i].found
+            scanned[i].reported = found.filter {
+                reported.insert(ReportedValue($0)).inserted || !scanned[i].fromEarlierVersion
+            }
         }
-        if !includeAssistantMessages {
-            addValuesNamedInAnswers(of: conversation, to: &scanned)
-        }
+        addValuesNamedInAnswers(named, otherNames: otherNames, of: conversation, to: &scanned)
         return scanned.flatMap(\.reported)
+    }
+
+    // MARK: - A passport number or something else?
+
+    /// "k1234567" near the word "passport" can be a passport number or a
+    /// password ("k1234567, good enough for the passport site?"). If another
+    /// place in the chat calls it a password, it is one: a passport number
+    /// would show its last 4 characters. The same for an account number that
+    /// an AI answer names.
+    ///
+    /// These are the values that such a number is compared with: the passwords
+    /// of the user, and everything but passports in the AI answers.
+    ///
+    /// Only for the shapes in PassportLetterForms.swift. Those only add
+    /// numbers that are nothing else.
+    private static func valuesWithAnotherName(in scanned: [ScannedMessage], named: [KnownValue]) -> KnownValueDetector {
+        KnownValueDetector(named.filter { $0.kind != .passport } + scanned.flatMap { item in
+            item.found.filter { $0.kind == .password }
+                .flatMap { KnownValue.values(kind: .password, range: $0.range, in: item.message.text) }
+        })
+    }
+
+    private static func removePassports(
+        from scanned: inout [ScannedMessage], calledSomethingElseIn otherNames: KnownValueDetector
+    ) {
+        for i in scanned.indices {
+            let text = scanned[i].message.text
+            func isLetterForm(_ finding: Finding) -> Bool {
+                finding.kind == .passport && PassportDetector.isLetterForm(String(text[finding.range]))
+            }
+            guard scanned[i].found.contains(where: isLetterForm) else { continue }
+            let places = TextPositions(otherNames.detect(in: text), in: text)
+            guard !places.isEmpty else { continue }
+            scanned[i].found.removeAll { isLetterForm($0) && places.overlaps(NSRange($0.range, in: text)) }
+        }
     }
 
     /// The same kind and the same value (compared by fingerprint).
@@ -110,15 +153,9 @@ public struct Scanner: Sendable {
 
     // MARK: - Values named in the AI's answers
 
-    /// Adds values that the detectors find in an AI answer and that the user
-    /// wrote in the same chat, before or after that answer.
-    ///
-    /// Each value is added at most once, to the first message that has it, and
-    /// only if the chat has no finding for it yet. Findings that are already
-    /// there never change. The values stay in memory only.
-    private func addValuesNamedInAnswers(of conversation: Conversation, to scanned: inout [ScannedMessage]) {
-        guard !scanned.isEmpty else { return }   // the user wrote nothing
-
+    /// The values that the detectors find in the AI answers of a chat. They
+    /// stay in memory only.
+    private func valuesNamedInAnswers(of conversation: Conversation) -> [KnownValue] {
         var candidates: [KnownValue] = []
         var parts: [KnownValue] = []   // after the whole values, because of two equal ones the first is kept
         for message in conversation.messages + conversation.earlierMessages where message.role == .assistant {
@@ -128,8 +165,20 @@ public struct Scanner: Sendable {
                 parts += values.dropFirst()
             }
         }
-        guard !candidates.isEmpty else { return }
-        candidates += parts
+        return candidates + parts
+    }
+
+    /// Adds the values from the AI answers (`named`) that the user wrote in the
+    /// same chat, before or after that answer.
+    ///
+    /// Each value is added at most once, to the first message that has it, and
+    /// only if the chat has no finding for it yet. Findings that are already
+    /// there never change.
+    private func addValuesNamedInAnswers(
+        _ named: [KnownValue], otherNames: KnownValueDetector, of conversation: Conversation, to scanned: inout [ScannedMessage]
+    ) {
+        guard !named.isEmpty else { return }
+        var candidates = named
 
         var reported = Set<String>()
         for item in scanned {
@@ -144,7 +193,7 @@ public struct Scanner: Sendable {
         })
 
         for i in scanned.indices {
-            let new = Self.newMatches(of: finder, in: scanned[i], reported: &reported)
+            let new = Self.newMatches(of: finder, otherNames: otherNames, in: scanned[i], reported: &reported)
             guard !new.isEmpty else { continue }
             let (message, isEarlier) = (scanned[i].message, scanned[i].fromEarlierVersion)
             scanned[i].reported += new.map {
@@ -156,12 +205,22 @@ public struct Scanner: Sendable {
 
     /// The values of `finder` to add to one message: not in `reported` yet,
     /// and not over a finding or over each other. When two values overlap, the
-    /// most severe is kept, then the longest, then the earliest.
+    /// most severe is kept, then the longest, then the earliest. No
+    /// passport number that is called something else (see `valuesWithAnotherName`).
     private static func newMatches(
-        of finder: KnownValueDetector, in item: ScannedMessage, reported: inout Set<String>
+        of finder: KnownValueDetector, otherNames: KnownValueDetector, in item: ScannedMessage, reported: inout Set<String>
     ) -> [DetectedMatch] {
         let text = item.message.text
-        let matches = finder.matches(in: text)
+        var found = finder.matches(in: text)
+        func isLetterForm(_ match: KnownValueDetector.Match) -> Bool {
+            finder.values[match.value].kind == .passport && PassportDetector.isLetterForm(finder.values[match.value].text)
+        }
+        if found.contains(where: isLetterForm) {
+            var hasOtherName = [Bool](repeating: false, count: text.utf8.count)
+            for match in otherNames.matches(in: text) { for i in match.bytes { hasOtherName[i] = true } }
+            found.removeAll { isLetterForm($0) && hasOtherName[$0.bytes].contains(true) }
+        }
+        let matches = found
             .filter { !finder.values[$0.value].isReported(in: reported) }
             .sorted { a, b in
                 let (first, second) = (finder.values[a.value].kind.severity, finder.values[b.value].kind.severity)
