@@ -282,7 +282,7 @@ struct TextWithPlainLabels {
     private static func isValue(_ value: Substring, after word: Substring) -> Bool {
         // Marks say nothing about the value: "**LastPass**" is a name too.
         let plain = value.trimmingCharacters(in: CharacterSet(charactersIn: "*_`"))
-        guard PasswordDetector.isValueAfterMarkedLabel(value), plain.lowercased() != "1password" else { return false }
+        guard PasswordDetector.isValueAfterMarkedLabel(value), !["1password", "1password.com"].contains(plain.lowercased()) else { return false }
         // Names of apps have only letters ("LastPass", "KeePassXC", "Bitwarden.com").
         return !plain.allSatisfy { $0.isLetter || $0 == "." } || !appWords.contains(word.lowercased().trimmingCharacters(in: .punctuationCharacters))
     }

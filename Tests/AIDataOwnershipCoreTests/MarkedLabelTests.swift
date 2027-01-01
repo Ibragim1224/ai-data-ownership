@@ -155,16 +155,23 @@ struct MarkedLabelTests {
         }
     }
 
-    /// Main finds nothing here, so only what is clear is reported.
-    @Test func onlyClearValuesBehindAnOrdinaryLabel() {
+    /// The parts do not cover everything.
+    @Test func valuesThatAreNotSplit() {
+        // Main finds only the email addresses here, so what is clear is reported.
         #expect(scan("**Password new**:sunshine,help@fake-mail.com") == ["email help@fake-mail.com"])
         #expect(scan("**Password new**:passcode=sunshine") == [])
         #expect(scan("**Password new**:River#22,password=sunshine") == ["password River#22"])
         #expect(scan("**Password new**:River#22,help@fake-mail.com,Tiger!44") == ["password River#22", "email help@fake-mail.com", "password Tiger!44"])
-        #expect(scan("**Пароль новый**:sunshine,212-555-0187") == ["password sunshine,212-555-0187"], "main finds this one")
-        // As on main: "passcode=sunshine" alone doesn't look like a password.
+        // Main reports these as one value, so they stay one.
+        #expect(scan("**Пароль новый**:sunshine,212-555-0187") == ["password sunshine,212-555-0187"])
         #expect(scan("**Password (new)**:passcode=sunshine") == ["password new)**:passcode=sunshine"])
         #expect(scan("**Password (new)**:$1500,4242424242424242") == ["password new)**:$1500,4242424242424242"])
+        // In brackets the word is read like the one without them.
+        #expect(scan("**Password (manager)**:LastPass") == ["password manager)**:LastPass"])
+        #expect(scan("**Password (manager)**:River#22") == ["password River#22"])
+        // Quotes and marks can stand around the name of the next value.
+        #expect(scan("**Password new**:River#22,\"email\":help@fake-mail.com") == ["password River#22", "email help@fake-mail.com"])
+        #expect(scan("**Password new**:River#22,**email**:help@fake-mail.com") == ["password River#22", "email help@fake-mail.com"])
         // No ":" behind the marks.
         #expect(scan("**Password (new)**River#22,help@fake-mail.com") == ["password new)**River#22,help@fake-mail.com"])
     }
@@ -228,7 +235,7 @@ struct MarkedLabelTests {
     /// The name of an app is no password, also when it has marks.
     @Test(arguments: ["manager", "managers", "app", "apps", "vault", "tool", "generator", "keeper", "менеджер"])
     func namesOfApps(word: String) {
-        for name in ["LastPass", "KeePassXC", "**LastPass**", "_NordPass_", "`KeePassXC`", "1Password", "**1Password**", "Bitwarden.com"] {
+        for name in ["LastPass", "KeePassXC", "**LastPass**", "_NordPass_", "`KeePassXC`", "1Password", "**1Password**", "1Password.com", "Bitwarden.com"] {
             #expect(scan("**Password \(word)**:\(name)") == [], "\(name)")
         }
         #expect(scan("**Password \(word)**:River#22") == ["password River#22"])
@@ -241,6 +248,9 @@ struct MarkedLabelTests {
             #expect(scan("**Password new**:$1500/\(unit)") == [], "\(unit)")
         }
         #expect(scan("**Password new**:$123456/year") == [])
+        for price in ["€1500/year", "£1500/year", "¥1500/year", "₽1500/year", "₴1500/year", "₹1500/year", "$1000–$1500", "$1000-$1500"] {
+            #expect(scan("**Password new**:\(price)") == [], "\(price)")
+        }
         #expect(scan("**Password new**:$1234567/year") == ["password $1234567/year"])
         #expect(scan("**Password new**:$1500/summer") == ["password $1500/summer"])
     }
