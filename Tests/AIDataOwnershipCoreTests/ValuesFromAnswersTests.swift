@@ -137,6 +137,19 @@ struct ValuesFromAnswersScannerTests {
         let double = "token=\(key)!token=\(key)a"
         let both = chat(user("see \(double) ok"), answer("Your password \(double) is strong."))
         #expect(values(scan(both), in: both) == [double] && scan(both).map(\.kind) == [.password])
+        // The same password without "my secret:" in front is still found, in every order.
+        for texts in [["\(key)!x, good enough?", "my secret: \(key)!x"], ["my secret: \(key)!x", "\(key)!x, good enough?"]] {
+            let two = chat(user(texts[0]), user(texts[1], id: "u2"), answer("Your password \"\(key)!x\" is strong."))
+            #expect(values(scan(two), in: two) == [key + "!x", key + "!x"])
+        }
+        let earlier = chat(user("\(key)!x, good enough?"), answer("Your password \"\(key)!x\" is strong."), earlier: [user("my secret: \(key)!x", id: "e")])
+        #expect(scan(earlier).contains { !$0.fromEarlierVersion && $0.kind == .password })
+        // A password that ends inside another key, and two that overlap: nothing overlaps and nothing gets lost.
+        let second = "sk-proj-" + "aB3dE5fG7hJ9kL1mN2pQ4rS6"
+        let cut = chat(user("my secret: \(key)!\(second)"), answer("Your password \(key)!sk-proj is strong."))
+        #expect(values(scan(cut), in: cut) == [key, second])
+        let overlap = chat(user("my secret: \(key)!x,Blue-44"), answer("Your password \"\(key)!x\" is strong. Your password \"x,Blue-44\" is strong."))
+        #expect(values(scan(overlap), in: overlap) == [key, "x,Blue-44"])
     }
 
     @Test func apiKeyIsMatchedWithTheSameCapitals() {

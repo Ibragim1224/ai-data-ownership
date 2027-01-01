@@ -250,11 +250,62 @@ extension PasswordDetector {
     /// "&password_confirmation=", ";SslPassword=", "&client_secret=", "&pin=".
     /// But not "&token_type=", "&keyword=", "&shipping=" or "&sort_key=".
     private static let secretName = try! NSRegularExpression(
-        pattern: #"(?:pass(?:word|wd|phrase|code)?|pwd|pw|contrasena|clave|senha|secret|token|(?<!(?<![A-Za-z])(?:sort|order|group|partition|foreign|object|cache|public)[_\-.]?)key"#
+        pattern: #"(?:pass(?:word|wd|phrase|code)?|pwd|pw|contrasena|(?<!palabra[_\-.]?)clave|senha|secret|token|(?<!(?<![A-Za-z])(?:sort|order|group|partition|foreign|object|cache|public)[_\-.]?)key"#
             + "|" + code + #"|(?:secret|security)[_\-.]?answer|(?<![A-Za-z])(?:sig|signature)|(?-i:Signature))"#
             + #"(?:[_\-.]?(?:[0-9]{1,2}|confirm(?:ation)?|verify|verification|check|repeat|again|new|old))? ?=$"#,
         options: [.caseInsensitive]
     )
+
+    /// The marks that close a link in code. In `{"url":"…&pin=4829","email":"…"}` the
+    /// value ends before the quote, and in "<td>…&pin=4829</td>" before the "<". Only
+    /// for marks that are still open in front of the link: "It's" opens nothing, and
+    /// "(staging)" is closed.
+    private struct ClosingMarks {
+        var quotes: Set<Character> = []    // before anything but a letter or digit
+        var brackets: Set<Character> = []  // before another mark
+        var isInTag = false
+
+        func end(_ value: Substring, at index: String.Index) -> Bool {
+            let mark = value[index], behind = value[value.index(after: index)...]
+            if quotes.contains(mark) { return behind.first.map { !$0.isLetter && !$0.isNumber } ?? true }
+            if brackets.contains(mark) { return behind.first.map { ",;:.<>()[]}|\"'`".contains($0) } ?? true }
+            return isInTag && mark == "<" && behind.first == "/" && behind.dropFirst().first?.isLetter == true
+        }
+    }
+
+    private static func closingMarks(behind text: Substring) -> ClosingMarks {
+        let line = Array(text.suffix(300).reversed().prefix { !$0.isNewline }.reversed())
+        var marks = ClosingMarks()
+        for (place, mark) in line.enumerated() {
+            switch mark {
+            case "\"", "'", "`":
+                // `:"https` and `,"https` open. `b",` and `b," he` close. "It's" is a letter.
+                let last = place > 0 ? line[place - 1] : " ", next = place + 1 < line.count ? line[place + 1] : "h"
+                let isBehindAWord = last.isLetter || last.isNumber
+                if isBehindAWord, next.isLetter || next.isNumber { break }
+                if isBehindAWord || ".!?)]}".contains(last) || next.isWhitespace || ",;:)]}.".contains(next) {
+                    marks.quotes.remove(mark)
+                } else {
+                    marks.quotes.insert(mark)
+                    marks.brackets = []   // in "get('https…", only the quote closes the link
+                    marks.isInTag = false
+                }
+            case "“", "„": marks.quotes.formUnion(["”", "“"])
+            case "‘": marks.quotes.insert("’")
+            case "«": marks.quotes.insert("»")
+            case "”": marks.quotes.subtract(["”", "“"])
+            case "’", "»": marks.quotes.remove(mark)
+            case "(": marks.brackets.insert(")")
+            case "[": marks.brackets.insert("]")
+            case ")", "]": marks.brackets.remove(mark)
+            case ">" where place > 0:   // not "->" and "a > b"
+                if line[place - 1].isLetter || line[place - 1].isNumber || "\"'".contains(line[place - 1]) { marks.isInTag = true }
+            case "<" where place + 1 < line.count && (line[place + 1].isLetter || line[place + 1] == "/"): marks.isInTag = false
+            default: break
+            }
+        }
+        return marks
+    }
 
     /// One value of a link ("?password=River22x&next=1") or of a list of settings
     /// ("User Id=amy;Password=River22x;Encrypt=true").
@@ -298,16 +349,9 @@ extension PasswordDetector {
         func place(_ index: String.Index) -> String.Index {
             text.utf8.index(start, offsetBy: rest.utf8.distance(from: rest.startIndex, to: index))
         }
-        // `{"url":"…?password=River22x&pin=4829","email":"…"}`: the value ends before
-        // the quote that closes the link, and `<td>…&pin=4829</td>` before the "<".
-        // Only for a quote or "(" that was opened in front of the name.
-        let quotes = Set(text[..<name].suffix(300).reversed().prefix { !$0.isNewline }.filter { "\"'`(".contains($0) }.map { $0 == "(" ? ")" : $0 })
+        let closing = closingMarks(behind: text[..<name])
         func endOfLink(_ value: Substring) -> String.Index {
-            value.indices.first { index in
-                let next = value.index(after: index)
-                if value[index] == "<" { return next < value.endIndex && value[next] == "/" }
-                return quotes.contains(value[index]) && (next == value.endIndex || ",;:&<>)]}".contains(value[next]))
-            } ?? value.endIndex
+            value.indices.first { closing.end(value, at: $0) } ?? value.endIndex
         }
         var secrets: [RawValue] = []
         for number in names.indices where secretName.firstMatch(in: rest, range: NSRange(names[number], in: rest)) != nil {
@@ -319,14 +363,18 @@ extension PasswordDetector {
                 range = range.lowerBound..<text[range.upperBound...].prefix(300).prefix { !$0.isWhitespace && $0 != (isList ? ";" : "&") }.endIndex
             }
             range = range.lowerBound..<endOfLink(text[range])
+            if codeName.firstMatch(in: rest, range: NSRange(names[number], in: rest)) != nil {
+                // `&pin=4829".format(…)`: a code of digits ends at the first other mark.
+                let digits = text[range].prefix { $0.isASCII && $0.isNumber }
+                if (3...12).contains(digits.count), digits.endIndex == range.upperBound || ".,:;!?)]}>|+\"'`”»\\".contains(text[digits.endIndex]) {
+                    secrets.append(RawValue(range: digits.startIndex..<digits.endIndex, isQuoted: false))
+                    continue
+                }
+                // In "amy:Kot!55&pin=4829@db" it belongs to the password of a link.
+                if text[range].contains("@") { continue }
+            }
             if let range = trimmed(range, in: text) {
                 secrets.append(RawValue(range: range, isQuoted: false))
-                continue
-            }
-            let digits = text[range].prefix { $0.isASCII && $0.isNumber }
-            if (3...5).contains(digits.count), text[digits.endIndex..<range.upperBound].allSatisfy({ ".,:;!?)]}>\"'`".contains($0) }),
-               codeName.firstMatch(in: rest, range: NSRange(names[number], in: rest)) != nil {
-                secrets.append(RawValue(range: digits.startIndex..<digits.endIndex, isQuoted: false))   // "&pin=4829"
             }
         }
         return PartOfAList(value: RawValue(range: start..<endOfLink(text[start..<place(next)]), isQuoted: false), whole: start..<word.endIndex, otherSecrets: secrets)

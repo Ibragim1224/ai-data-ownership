@@ -257,10 +257,72 @@ struct LinkAndCommandPasswordTests {
         #expect(scan("{\"url\":\"\(link)client_secret=Blue'44\"zz\"}") == ["password River22x", "password Blue'44\"zz"])
     }
 
+    /// Other things that can follow the quote, and other marks around a link.
+    @Test func moreLinksInCode() {
+        let key = "q7Wm2kX9" + "pL4vN8rT" + "3bY6Xz1"
+        let link = "https://fake.example/login?password=River22x&"
+        for (name, value) in [("otp", "4829"), ("pin", "482913"), ("client_secret", "Blue!44zz")] {
+            let first = ["password River22x", "password \(value)"], email = first + ["email amy@fake-mail.com"]
+            #expect(scan("requests.get(\"\(link)\(name)=\(value)\".format(token=\"\(key)\"))") == first + ["apiKey \(key)"], "\(name)")
+            #expect(scan("url=\"\(link)\(name)=\(value)\"+token=\"\(key)\"") == first + ["apiKey \(key)"], "\(name)")
+            #expect(scan("get('x','\(link)\(name)=\(value)','\(key)')") == first, "\(name)")
+            #expect(scan("[\(link)\(name)=\(value)](mailto:amy@fake-mail.com)") == email, "\(name)")
+            #expect(scan("“\(link)\(name)=\(value)”,“amy@fake-mail.com”") == email, "\(name)")
+            #expect(scan("‘\(link)\(name)=\(value)’,‘amy@fake-mail.com’") == email, "\(name)")
+            #expect(scan("«\(link)\(name)=\(value)»,«amy@fake-mail.com»") == email, "\(name)")
+        }
+        #expect(scan("|\(link)pin=4829|amy@fake-mail.com|") == ["password River22x", "password 4829", "email amy@fake-mail.com"])
+        #expect(scan("{\\\"url\\\":\\\"\(link)pin=4829\\\"}") == ["password River22x", "password 4829"])
+    }
+
+    /// Marks that do not enclose the link change nothing: these are all in the password.
+    @Test(arguments: [
+        "It's ", "My DB (staging): ", "see [1]: ", "He said \"hi,\" then ", "the users' link ", "use `x` here: ", "“note” ", "«note» ", "‘note’ ", "f(x) -> ", "a > b, ", "(a) \"b\" 'c' ", "{\"a\": 1} ", "<b>x</b", "\"b\"/", "'b'/", "\"a$\",",
+    ])
+    func marksInFrontOfALink(before: String) {
+        for value in ["Xk9',mQ2!v", "Xk9\",mQ2!v", "Xk9`,mQ2!v", "Xk9)]mQ2!v", "Xk9]}mQ2!v", "Xk9</mQ2!v", "Xk9”,mQ2!v", "Xk9’,mQ2!v", "Xk9»,mQ2!v"] {
+            #expect(scan("\(before)Server=db;Password=\(value);Encrypt=True") == ["password \(value)"], "\(before)\(value)")
+            #expect(scan("\(before)https://fake.example/?password=River22x&client_secret=\(value)&page=2") == ["password River22x", "password \(value)"], "\(before)\(value)")
+        }
+    }
+
+    /// In code only the mark that closes the link ends the password.
+    @Test func marksAroundALink() {
+        for value in ["Xk9)]mQ2!v", "Xk9',mQ2!v", "Xk9</mQ2!v", "Xk9],mQ2!v"] {
+            #expect(scan("get(\"https://fake.example/?password=\(value)&page=2\",3)") == ["password \(value)"], "\(value)")
+            #expect(scan("<a href=\"https://fake.example/?password=\(value)&page=2\">x</a>") == ["password \(value)"], "\(value)")
+            #expect(scan("<b>\"https://fake.example/?password=\(value)&page=2\"</b>") == ["password \(value)"], "\(value)")
+        }
+        #expect(scan("(https://fake.example/?password=Xk9)mQ2!v&page=2)") == ["password Xk9)mQ2!v"])
+        #expect(scan("<td>https://fake.example/?password=Xk9</4mQ2!v&page=2</td>") == ["password Xk9</4mQ2!v"])
+        #expect(scan("<td class=\"a\">https://fake.example/?password=River22x&client_secret=Blue!44zz</td><td>amy@fake-mail.com</td>") == ["password River22x", "password Blue!44zz", "email amy@fake-mail.com"])
+    }
+
+    /// A quote or "<" in an earlier value does not close or open anything.
+    @Test func marksInAnEarlierValue() {
+        #expect(scan("get('https://fake.example/?password=O'Neil77&client_secret=Blue!44zz',{'token':'amy@fake-mail.com'})") == ["password O'Neil77", "password Blue!44zz", "email amy@fake-mail.com"])
+        #expect(scan("get('?pwd=O'Neil77&password=River22x&client_secret=Blue!44zz',{'token':'amy@fake-mail.com'})") == ["password O'Neil77", "password River22x", "password Blue!44zz", "email amy@fake-mail.com"])
+        #expect(scan("<td>?pwd=Secret<>1&password=River22x&client_secret=Blue!44zz</td><td>amy@fake-mail.com</td>") == ["password Secret<>1", "password River22x", "password Blue!44zz", "email amy@fake-mail.com"])
+        #expect(scan("<td>?pwd=sunshine&client_secret=Secret<>1&password_verify=River22x</td><td>212-555-0187</td>") == ["password sunshine", "password Secret<>1", "password River22x", "phone 212-555-0187"])
+        #expect(scan("<td>https://fake.example/?a=1>2&b=x<y&client_secret=River22x&password_check=Blue!44zz</td><td>amy@fake-mail.com</td>&b=1").last == "email amy@fake-mail.com")
+    }
+
+    /// A port and an email in the same link: "host:PASSWORD@domain" is a longer
+    /// value, but the one with its own name is exact.
+    @Test func aPortBeforeALaterValue() {
+        #expect(scan("https://fake.example/?password=River22x&redirect_uri=http://localhost:3000&client_secret=Blue!44zz&login_hint=amy@fake-mail.com") == ["password River22x", "password Blue!44zz"])
+        #expect(scan("Server=db;Password=River22x;Endpoint=sb://bus:main;SharedAccessKey=Blue!44zz;Email=amy@fake-mail.com") == ["password River22x", "password Blue!44zz"])
+        #expect(scan("https://fake.example/?password=River22x&next=postgres://amy:Kot!55&client_secret=Blue@44x&page=2") == ["password River22x", "password Blue@44x"])
+    }
+
     /// Two rules find the same text: nothing of the longer value gets lost.
     @Test func aLaterValueInALongerOne() {
         #expect(scan("https://fake.example/?password=River22x&contrasena=Kot!55x&pin=4829") == ["password River22x", "password Kot!55x", "password 4829"])
         #expect(scan("https://fake.example/?password=River22x&next=postgres://amy:Kot!55&pin=4829@db/app") == ["password River22x", "password Kot!55&pin=4829"])
+        #expect(scan("?contrasena=Kot!55x&password=Blue!44zz&page=2") == ["password Kot!55x", "password Blue!44zz"])
+        #expect(scan("Server=db;contrasena=Kot!55x;Password=Blue!44zz;page=2") == ["password Kot!55x", "password Blue!44zz"])
+        #expect(scan("?contrasena=abc&password=Blue!44zz&page=2") == ["password Blue!44zz"])
+        #expect(scan("?password=River22x&palabra_clave=zapatos-rojos&page=2") == ["password River22x"])
     }
 
     /// Brackets are only instructions when they stand around the whole value.

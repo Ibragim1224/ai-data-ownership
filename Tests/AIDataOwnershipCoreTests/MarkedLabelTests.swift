@@ -470,7 +470,7 @@ struct MarkedLabelTests {
     /// But a clear password behind the same label is one.
     @Test(arguments: [
         ("**Password updated**:", "River#22"), ("**Password changed**:", "2024-River"), ("**Password expires**:", "2024-03-155"), ("**Password policy**:", "River#22"), ("**Password file**:", "River#22"), ("**Password file**:", "River/22"),
-        ("**Password managers**:", "LastPass,River22"), ("**Password tool**:", "Blue&Green"), ("**Password file**:", "/River22"), ("**Password standard**:", "River22x"), ("**Password rule**:", "Sunshine2024"), ("**Password policy**:", "ISOlde-27001"),
+        ("**Password managers**:", "LastPass,River22"), ("**Password tool**:", "Blue&Green"), ("**Password file**:", "/River22"), ("**Password standard**:", "River22x"), ("**Password rule**:", "Sunshine2024"), ("**Password rule**:", "ISO2024"), ("**Password (updated)**:", "2024-03-15"), ("**Password (policy)**:", "NIST-800-63B"), ("**Password (file)**:", "/etc/passwd"), ("**Password standard**:", "SP2024"), ("**Password policy**:", "ISOlde-27001"),
         // People write the new password here, and it can be a birthday.
         ("**Password reset**:", "20-05-1990"), ("**Password set**:", "20.05.1990"),
         ("**Password new**:", "2024-03-15"), ("**Password new**:", "NIST-800-63B"), ("**Password new**:", "/River22/a"), ("**Contraseña nueva**:", "15.03.2024"),

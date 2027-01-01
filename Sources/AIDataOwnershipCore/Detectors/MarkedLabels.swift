@@ -311,7 +311,7 @@ struct TextWithPlainLabels {
     /// Before a standard or the place of a file: "**Password policy**:NIST-800-63B",
     /// "**Password file**:/etc/passwd".
     private static let ruleWords: Set<String> = ["policy", "policies", "rule", "rules", "requirement", "requirements", "standard", "standards", "guideline", "guidelines"]
-    private static let standard = try! NSRegularExpression(pattern: #"^(?:NIST|ISO|IEC|SP|PCI|DSS|OWASP|ASVS|CIS|BSI|FIPS|SOC|HIPAA)(?:[ \-/.,0-9][A-Zv0-9\-/.,]*)?$"#)
+    private static let standard = try! NSRegularExpression(pattern: #"^(?:NIST|ISO|IEC|SP|PCI|DSS|OWASP|ASVS|CIS|BSI|FIPS|SOC|HIPAA)(?=[^\-/]*[\-/])[\-/.,0-9][A-Zv0-9\-/.,]*$"#)
     private static let fileWords: Set<String> = ["file", "files", "path", "folder", "location"]
     private static let file = try! NSRegularExpression(pattern: #"^(?:/[^/]+/|~/|\.{1,2}/|[A-Za-z]:[\\/])"#)
 
@@ -323,7 +323,8 @@ struct TextWithPlainLabels {
         let label = word.lowercased().trimmingCharacters(in: .punctuationCharacters)
         // Names of apps have only letters ("LastPass", "KeePassXC", "Bitwarden.com,LastPass").
         if appWords.contains(label) { return !plain.allSatisfy { $0.isLetter || ".,/".contains($0) } }
-        for (words, pattern) in [(dateWords, date), (ruleWords, standard), (fileWords, file)] where words.contains(label) {
+        // Not with brackets: "(updated)**:2024-03-15" would be found as one longer value.
+        for (words, pattern) in [(dateWords, date), (ruleWords, standard), (fileWords, file)] where words.contains(word.lowercased()) {
             return pattern.firstMatch(in: plain, range: NSRange(location: 0, length: (plain as NSString).length)) == nil
         }
         return true
