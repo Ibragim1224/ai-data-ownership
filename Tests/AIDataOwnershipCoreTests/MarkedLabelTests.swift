@@ -45,7 +45,10 @@ struct MarkedLabelTests {
         ("**Password:** help@fake-mail.com", ["email help@fake-mail.com"]),
         ("**Reset password:** +442079460958", ["phone +442079460958"]),
         // Close to a price, a length, a ticket or a name.
-        ("**Password:** $123456", ["password $123456"]), ("**Password:** Blue$15.00", ["password Blue$15.00"]),
+        ("**Password:** $123456", ["password $123456"]), ("**Password:** $2024/summer", ["password $2024/summer"]), ("**Password:** $2024/monday", ["password $2024/monday"]),
+        ("**Password:** €2024/river", ["password €2024/river"]), ("**Password:** $2024-2025", ["password $2024-2025"]), ("**Password:** $15-2024", ["password $15-2024"]), ("**Password:** $2024-15", ["password $2024-15"]),
+        ("**Password:** $1234/abcd", ["password $1234/abcd"]),
+        ("**Password:** Blue$15.00", ["password Blue$15.00"]),
         ("**Password:** 1234-5678", ["password 1234-5678"]), ("**Password:** Rock/Roll!", ["password Rock/Roll!"]),
         ("**Password:** `River/22`: ok", ["password River/22"]),
         ("**Day pass password:** River#22", ["password River#22"]), ("**Last pass:** River#22", ["password River#22"]),
@@ -54,6 +57,133 @@ struct MarkedLabelTests {
     ])
     func otherValues(text: String, expected: [String]) {
         #expect(scan(text) == expected)
+    }
+
+    /// The password stands right behind a label with a second word.
+    @Test(arguments: [
+        ("**Password new**:River#22", "River#22"), ("**Password old**=River#22", "River#22"), ("**Password (old):**:River#22", "River#22"),
+        ("**Password (new)**:River#22", "River#22"), ("**Password [old]**=River#22", "River#22"), ("**Contraseña (nueva)**:River#22", "River#22"), ("**Пароль (новый)**:River#22", "River#22"),
+        ("`Password new`:482913", "482913"), ("***Password reset:***：River#22", "River#22"), ("**Пароль новый**:River#22", "River#22"), ("**Contraseña nueva**:River#22", "River#22"),
+        ("**Password again=**=River#22", "River#22"), ("**Password reset：**：River#22", "River#22"), ("**`password new`**:River#22", "River#22"),
+        ("**Password new**:*River#22*", "*River#22*"), ("**Password new**:c2VjcmV0MTI=", "c2VjcmV0MTI="), ("__password is__=River#22", "River#22"), ("**Password manager**:1Password!7", "1Password!7"),
+        ("**Password new**:passcode=Blue!44", "Blue!44"),
+        // The password is inside the marks.
+        ("**Password: River#22**:keep", "River#22"), ("**password: admin12**:River#22", "admin12"), ("**Password: Sun4River=**:keepit", "Sun4River="),
+        ("**Password c2VjcmV0=**:keepit", "c2VjcmV0="),
+    ])
+    func valueBehindTheMarks(text: String, expected: String) {
+        #expect(scan(text) == ["password " + expected])
+    }
+
+    @Test func otherFindingsBehindTheMarks() {
+        #expect(scan("**Password: River#22**:passcode=Blue!44") == ["password River#22", "password Blue!44"])
+        #expect(scan("**Password: Sun4River=**:passcode=Blue!44") == ["password Sun4River=", "password Blue!44"])
+        #expect(scan("**Password reset**:help@fake-mail.com") == ["email help@fake-mail.com"])
+        #expect(scan("**Пароль новый**:Kot#91,help@fake-mail.com") == ["password Kot#91", "email help@fake-mail.com"])
+        #expect(scan("**Password old=**=River#22,help@fake-mail.com") == ["password River#22", "email help@fake-mail.com"])
+        #expect(scan("**Password new**:Kot#91|help@fake-mail.com") == ["password Kot#91", "email help@fake-mail.com"])
+        #expect(scan("**Password new**:Kot#91/passcode=Blue!44") == ["password Kot#91", "password Blue!44"])
+        #expect(scan("**Password hint**:pet,help@fake-mail.com") == ["email help@fake-mail.com"])
+        // The name of the next finding is no part of the password.
+        for name in ["DB_PASSWORD", "wifi_password", "new-password", "passcode", "contraseña", "пароль", "app.pwd"] {
+            #expect(scan("**Password new**:River#22,\(name)=Blue!44") == ["password River#22", "password Blue!44"], "\(name)")
+            #expect(scan("**Password (new)**:River#22;\(name)=Blue!44") == ["password River#22", "password Blue!44"], "\(name)")
+        }
+        for name in ["email", "e-mail", "mail", "user_email", "email_address", "login", "user", "username", "user_name", "phone", "phone_number", "tel", "mobile", "card", "cardNumber", "ssn", "account",
+                     "account-number", "iban", "passport", "passport.number", "token", "key", "apikey", "api_key", "my_app_api_key", "secret", "clave", "correo", "usuario", "teléfono", "tarjeta", "cuenta",
+                     "почта", "логин", "телефон", "тел", "карта", "счёт", "счет", "паспорт"] {
+            for separator in [",", ";", ":", "=", "|", "/", "&", ",**", ";`"] {
+                #expect(scan("**Password new**:River#22\(separator)\(name):help@fake-mail.com") == ["password River#22", "email help@fake-mail.com"], "\(separator)\(name)")
+            }
+        }
+        for name in ["password", "passwords", "passcode", "passwd", "pwd", "pass", "pw", "contraseña", "contrasena", "пароль", "DB_PASSWORD", "my-app.password"] {
+            for separator in [",", ":", "=", ",`", "/**"] {
+                #expect(scan("**Password new**:River#22\(separator)\(name)=Blue!44") == ["password River#22", "password Blue!44"], "\(separator)\(name)")
+            }
+        }
+        for name in ["password", "pass", "clave", "apikey", "phone_number"] {
+            for marks in ["**", "__", "`", "**`"] {
+                #expect(scan("**Password new**:River#22\(marks)\(name):help@fake-mail.com").first == "password River#22", "\(marks)\(name)")
+            }
+        }
+        // Behind one "_" only a long password word is a name.
+        #expect(scan("**Password (new)**:482913_password=Blue!44") == ["password 482913", "password Blue!44"])
+        #expect(scan("**Password new**:Tiger_mail:help@fake-mail.com") == ["password Tiger_mail", "email help@fake-mail.com"])
+        #expect(scan("**Пароль новый**:Tiger22_token:help@fake-mail.com") == ["password Tiger22_token", "email help@fake-mail.com"])
+        #expect(scan("**Password new**:Summer2024_pass:help@fake-mail.com").first == "password Summer2024_pass")
+        // The whole text is a name.
+        #expect(scan("**Password (new)**:passcode=Blue!44") == ["password Blue!44"])
+        #expect(scan("**Password (new)**:DB_PASSWORD=Blue!44") == ["password Blue!44"])
+        #expect(scan("**Password (new)**:new_wifi_password=Blue!44") == ["password Blue!44"])
+        for first in ["db", "wifi", "wi-fi", "new", "old", "my", "app", "user", "admin", "root", "login", "web", "test"] {
+            #expect(scan("**Password (new)**:\(first)_pass=Blue!44") == ["password Blue!44"], "\(first)")
+        }
+        // Without a separator, or when it is no name, the word belongs to the password.
+        #expect(scan("**Password (new)**:Tiger!river:help@fake-mail.com") == ["password Tiger!river", "email help@fake-mail.com"])
+        #expect(scan("**Password new**:Kot#Fake:help@fake-mail.com") == ["password Kot#Fake", "email help@fake-mail.com"])
+        #expect(scan("**Password new**:Tiger!mail:help@fake-mail.com") == ["password Tiger!mail", "email help@fake-mail.com"])
+        #expect(scan("**Password new**:Tiger!,river:help@fake-mail.com") == ["password Tiger!,river", "email help@fake-mail.com"])
+        #expect(scan("**Password new**:Tiger!mypassword=Blue!44") == ["password Tiger!mypassword=Blue!44"])
+        // Without a separator it is one value.
+        #expect(scan("**Password new**:River#22help@fake-mail.com") == ["password River#22help@fake-mail.com"])
+        #expect(scan("**Password new**:212-555-0187River#22") == ["password 212-555-0187River#22"])
+        #expect(scan("**Password manager**:LastPass,help@fake-mail.com") == ["email help@fake-mail.com"])
+        #expect(scan("*password new=*=River#22!**password:RiverSide**") == ["password River#22!", "password RiverSide"])
+    }
+
+    /// Main finds all of these as one value with the end of the label in it. It is
+    /// only split when nothing gets lost.
+    static let foundValues: [(String, [String])] = [
+        ("help@fake-mail.com/River#22", ["email help@fake-mail.com", "password River#22"]), ("River#22,help@fake-mail.com,Tiger!44", ["password River#22", "email help@fake-mail.com", "password Tiger!44"]),
+        ("River#22,help@fake-mail.com;password=Tiger!44", ["password River#22", "email help@fake-mail.com", "password Tiger!44"]),
+        ("help@fake-mail.com&password=Tiger!44", ["email help@fake-mail.com", "password Tiger!44"]), ("help@fake-mail.com,**River#22**", ["email help@fake-mail.com", "password **River#22**"]),
+        ("help@fake-mail.com,amy@fake-mail.com", ["email help@fake-mail.com", "email amy@fake-mail.com"]),
+        ("c2VjcmV0MTI=:help@fake-mail.com", ["password c2VjcmV0MTI=", "email help@fake-mail.com"]),
+        // One value: the word in it is no clear password, but it could be one.
+        ("River#22,password=sunshine", ["password River#22,password=sunshine"]),
+        ("sunshine,help@fake-mail.com", ["password sunshine,help@fake-mail.com"]), ("help@fake-mail.com/sunshine", ["password help@fake-mail.com/sunshine"]),
+        ("ab1,help@fake-mail.com", ["password ab1,help@fake-mail.com"]), ("River#22,help@fake-mail.com,ab1", ["password River#22,help@fake-mail.com,ab1"]),
+        ("Sun*key:help@fake-mail.com", ["password Sun*key", "email help@fake-mail.com"]), ("Sunny7*key:help@fake-mail.com", ["password Sunny7*key", "email help@fake-mail.com"]),
+        ("River#22help@fake-mail.com", ["password River#22help@fake-mail.com"]), ("River#22&help@fake-mail.com", ["password River#22&help@fake-mail.com"]),
+        ("help@fake-mail.com:River#22", ["password help@fake-mail.com:River#22"]), ("help@fake-mail.com!River#22", ["password help@fake-mail.com!River#22"]),
+    ]
+
+    @Test(arguments: foundValues)
+    func aFoundValueIsNeverLost(value: String, expected: [String]) {
+        for label in ["**Password (new)**:", "**Password [old]**=", "`Password (new)`:"] {
+            #expect(scan(label + value) == expected, "\(label)")
+        }
+    }
+
+    /// The parts do not cover everything.
+    @Test func valuesThatAreNotSplit() {
+        // Main finds only the email addresses here, so what is clear is reported.
+        #expect(scan("**Password new**:sunshine,help@fake-mail.com") == ["email help@fake-mail.com"])
+        #expect(scan("**Password new**:passcode=sunshine") == [])
+        #expect(scan("**Password new**:River#22,password=sunshine") == ["password River#22"])
+        #expect(scan("**Password new**:River#22,help@fake-mail.com,Tiger!44") == ["password River#22", "email help@fake-mail.com", "password Tiger!44"])
+        // Main reports these as one value, so they stay one.
+        #expect(scan("**Пароль новый**:sunshine,212-555-0187") == ["password sunshine,212-555-0187"])
+        #expect(scan("**Password (new)**:passcode=sunshine") == ["password new)**:passcode=sunshine"])
+        #expect(scan("**Password (new)**:$1500,4242424242424242") == ["password new)**:$1500,4242424242424242"])
+        // In brackets the word is read like the one without them.
+        #expect(scan("**Password (manager)**:LastPass") == ["password manager)**:LastPass"])
+        #expect(scan("**Password (manager)**:River#22") == ["password River#22"])
+        // Quotes and marks can stand around the name of the next value.
+        #expect(scan("**Password new**:River#22,\"email\":help@fake-mail.com") == ["password River#22", "email help@fake-mail.com"])
+        #expect(scan("**Password new**:River#22,**email**:help@fake-mail.com") == ["password River#22", "email help@fake-mail.com"])
+        // No ":" behind the marks.
+        #expect(scan("**Password (new)**River#22,help@fake-mail.com") == ["password new)**River#22,help@fake-mail.com"])
+    }
+
+    @Test(arguments: [
+        ("River#22", "*Password: River#22*:keep"), ("River#22", "**Password new**:River#22"), ("River#22", "**Пароль новый**:River#22"), ("River#22", "**Password (new)**:River#22"),
+        // Close to a price, but found without a bold label.
+        ("$2024/summer", "my password is $2024/summer!"), ("$1500/year", "my password is $1500/year!"),
+        ("$1000-$1500", "my password is $1000-$1500!"), ("Can$12.05", "my password is Can$12.05!"),
+    ])
+    func theSamePasswordInATitle(value: String, message: String) {
+        #expect(reportTitle("\(value) login", message: message) == "******** login")
     }
 
     /// Bold labels often stand before a rule or an explanation.
@@ -82,7 +212,8 @@ struct MarkedLabelTests {
         "**Contraseña:** 12-caracteres", "**Пароль:** 8-значный", "**Пароль:** 12-символьный код",
         // a price
         "**Pass:** $15.00", "**Pass:** $1,200", "**Pass:** $1,200.50", "**Pass:** €12,50", "**Pass:** 15,00€", "**Pass:** $120/year",
-        "**Pass:** $9.99/month", "**Pass:** $10-$15", "**Pass:** $15.00–$20.00", "**Pass:** $19.99+", "**Pass:** US$15.00", "**Pass:** CA$15.00", "**Pass:** R$15.00", "**Pass:** S$15.00", "**Pass:** NT$450.00", "**Park pass:** MX$150.00", "**Pass:** USD$15.00", "**Pass:** COL$45.000", "**Pass:** ~$15.00",
+        "**Pass:** $9.99/month", "**Pass:** $10-$15", "**Pass:** $15.00–$20.00", "**Pass:** $19.99+", "**Pass:** US$15.00", "**Pass:** CA$15.00", "**Pass:** R$15.00", "**Pass:** S$15.00", "**Pass:** NT$450.00", "**Park pass:** MX$150.00", "**Pass:** USD$15.00", "**Pass:** COL$45.000", "**Pass:** COP$45.000", "**Pass:** Mex$150.00", "**Pass:** $1500/year", "**Pass:** $1000-$1500", "**Pass:** ~$15.00",
+        "**Pass:** Can$150.00", "**Pass:** T$150.00", "**Pass:** CO$45.000", "**Pass:** $500-$1500/month",
         // a ticket or a step
         "**Day pass:** $15.00", "**Day Pass (adult):** A1-2044", "**Boarding pass:** QF-1234", "**1-day pass**: QF-1234", "__Season pass:__ AB-2027",
         "**First pass:** MergeSort", "**Second pass:** MergeSort", "**2nd pass:** MergeSort", "**Two-pass:** O(n2)", "**Forward pass:** `y=W@x+b`",
@@ -93,9 +224,35 @@ struct MarkedLabelTests {
         "### **Password security**", "**Change your password regularly** and safely", "**Use a password  manager** (like Bitwarden)",
         // no value
         "**Password (old):** none", "**Password strength:** weak",
+        "**Password strength**:weak", "**Password strength**:medium", "__Password again__:sunshine", "**Password length**:12", "**Password length**:12-128",
+        "**Password rotation**:90-days", "**Password hashing**:SHA-256", "**Password Manager**:1Password", "__password is__=medium", "**Password new**:$1500/year",
+        "**Password hint**:pet", "**Password hint**:**pet**", "**Use a password manager**! It helps",
     ])
     func rulesAndExplanationsStayQuiet(text: String) {
         #expect(scan(text) == [])
+    }
+
+    /// The name of an app is no password, also when it has marks.
+    @Test(arguments: ["manager", "managers", "app", "apps", "vault", "tool", "generator", "keeper", "менеджер"])
+    func namesOfApps(word: String) {
+        for name in ["LastPass", "KeePassXC", "**LastPass**", "_NordPass_", "`KeePassXC`", "1Password", "**1Password**", "1Password.com", "Bitwarden.com"] {
+            #expect(scan("**Password \(word)**:\(name)") == [], "\(name)")
+        }
+        #expect(scan("**Password \(word)**:River#22") == ["password River#22"])
+        #expect(scan("**Password \(word)**:**River#22**") == ["password **River#22**"])
+    }
+
+    /// A price has at most six digits before the unit.
+    @Test func prices() {
+        for unit in ["year", "yr", "month", "mo", "week", "day", "person", "user"] {
+            #expect(scan("**Password new**:$1500/\(unit)") == [], "\(unit)")
+        }
+        #expect(scan("**Password new**:$123456/year") == [])
+        for price in ["€1500/year", "£1500/year", "¥1500/year", "₽1500/year", "₴1500/year", "₹1500/year", "$1000–$1500", "$1000-$1500"] {
+            #expect(scan("**Password new**:\(price)") == [], "\(price)")
+        }
+        #expect(scan("**Password new**:$1234567/year") == ["password $1234567/year"])
+        #expect(scan("**Password new**:$1500/summer") == ["password $1500/summer"])
     }
 
     /// Not marks around a label.
