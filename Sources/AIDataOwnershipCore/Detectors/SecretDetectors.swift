@@ -269,13 +269,13 @@ public struct PasswordDetector: Detector {
             let strict = shortWord || !(separator == ":" || separator == "=")
             // In a list the whole text decides, so "Pwd=sunshine;Encrypt=True" counts.
             let whole = part.map { text[$0.whole] } ?? value
-            if strict, !Self.looksLikeASecret(value), !Self.looksLikeASecret(whole) { continue }
+            if strict, !Self.looksLikeASecret(whole) { continue }
             if onlySpaces, Self.isPlainWord(value) || value.contains("://") { continue }
             // Code that reads or passes a password (`password = input(...)`,
             // `password = os.environ["X"]`, `password: Optional[str]`). Only
             // for values without quotes: `password = "River#22"` is real.
             let quoted = text[raw.range].first.map { $0 == "\"" || $0 == "'" } ?? false
-            if !quoted, Self.looksLikeCode(value), Self.looksLikeCode(whole) { continue }
+            if !quoted, Self.looksLikeCode(whole) { continue }
             // "the password is Expired", "the password is SHA256 hashed".
             // The next word only counts when the value is letters only
             // ("the password is Really too short"): a value with a digit or a

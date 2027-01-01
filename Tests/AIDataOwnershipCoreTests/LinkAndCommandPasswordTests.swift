@@ -176,7 +176,7 @@ struct LinkAndCommandPasswordTests {
 
     /// Main reports the value with everything behind it. Only the names and the
     /// ordinary parts may be left out, never a password.
-    @Test(arguments: [
+    static let listsWithSecrets: [(String, [String])] = [
         ("Server=db;Database=shop;Uid=sa;Pwd=sunshine;Encrypt=True", ["sunshine"]),
         ("DRIVER={ODBC Driver 17 for SQL Server};SERVER=db;UID=sa;PWD=dragonfly;Encrypt=yes", ["dragonfly"]),
         ("https://fake.example/login?user=amy&pass=sunshine&submit=1", ["sunshine"]),
@@ -185,10 +185,94 @@ struct LinkAndCommandPasswordTests {
         ("https://fake.example/reset?password=River22x&password2=Blue!44zz", ["River22x", "Blue!44zz"]),
         ("https://fake.example/reset?password=River22x&password_confirmation=sunshine", ["River22x", "sunshine"]),
         ("Server=db;Password=River22x;SslPassword=Blue!44zz", ["River22x", "Blue!44zz"]),
+        ("https://fake.example/login?user=amy&amp;password=River22x&amp;newPassword=Blue!44", ["River22x", "Blue!44"]),
+        ("Server = db; Uid = sa; Pwd = sunshine;Encrypt=True", ["sunshine"]),
+        // The first value is too short or no password, the next one counts.
+        ("https://fake.example/login?password=reset&newPassword=Blue!44", ["Blue!44"]),
+        ("Server=db;Password=getpass();SslPassword=Blue!44zz", ["Blue!44zz"]),
         ("grant_type=password&username=amy&password=River22x&client_secret=Tiger2024fake&token_type=bearer", ["River22x", "Tiger2024fake"]),
-    ])
+        ("Server=db;Password=River22x;User ID=amy;SslPassword=Blue!44zz please", ["River22x", "Blue!44zz"]),
+        // As on main, where the whole text is no code.
+        ("Server=db;Password=data.River;Encrypt=True", ["data.River"]),
+        // Nothing before the name.
+        ("password=River22x&next=1", ["River22x&next=1"]), ("pwd=River22x;Encrypt=True", ["River22x;Encrypt=True"]),
+    ]
+
+    @Test(arguments: listsWithSecrets)
     func noSecretIsLostBehindTheCut(text: String, expected: [String]) {
         #expect(scan(text) == expected.map { "password " + $0 })
+    }
+
+    @Test func namesOfLaterSecrets() {
+        for name in ["newPass", "newPassword", "oldPasswd", "myPasscode", "keyPassphrase", "newPwd", "myPw", "SslPassword", "clientSecret", "resetToken", "accountKey",
+                     "password2", "newPass_12", "myPasswordConfirm", "my_password_confirmation", "newPasswordRepeat", "newPasswordAgain", "myPasswordNew", "myPassword.old"] {
+            #expect(scan("https://fake.example/reset?password=River22x&\(name)=Blue!44zz&page=2") == ["password River22x", "password Blue!44zz"], "\(name)")
+            #expect(scan("Server=db;Password=River22x;\(name)=Blue!44zz;Encrypt=True") == ["password River22x", "password Blue!44zz"], "\(name)")
+        }
+        for name in ["token_type", "keyword", "passport", "tokenTypes", "user", "passwordLength"] {
+            #expect(scan("https://fake.example/reset?password=River22x&\(name)=holiday&page=2") == ["password River22x"], "\(name)")
+        }
+    }
+
+    /// Every word of instructions: "my_password", "your_senha_here".
+    @Test(arguments: ["your", "you", "my", "the", "db", "user", "admin", "root", "some", "client", "access", "api", "app", "new", "real", "super", "top", "url", "encoded", "escaped", "personal", "auth", "secret"])
+    func wordsBeforePassword(word: String) {
+        for value in ["\(word)_password", "\(word.uppercased())-PASSWORD", "\(word)password"] {
+            #expect(scan("postgres://amy:\(value)@db/app") == [] && scan("curl -u amy:\(value) https://fake.example") == [] && scan("sshpass -p \(value) ssh amy@h") == [], "\(value)")
+        }
+        #expect(scan("postgres://amy:\(word)_river@db/app") == ["password \(word)_river"])
+    }
+
+    @Test(arguments: ["password", "passwd", "passphrase", "passcode", "passwords", "pass", "pwd", "pw", "secret", "token", "key", "credential", "credentials", "value", "x-oauth-basic", "passwort", "kennwort", "senha", "contraseña", "contrasena", "clave", "mot-de-passe", "motdepasse", "пароль"])
+    func wordsForPassword(word: String) {
+        for value in ["your_\(word)", "<your_\(word)>", "my-\(word)-here", "your-\(word)-goes-here", "your_redis_\(word)", "your_ab_\(word)", "your_twelveletter_\(word)", "your_old_redis_\(word)"] {
+            #expect(scan("postgres://amy:\(value)@db/app") == [], "\(value)")
+        }
+        #expect(scan("postgres://amy:your_\(word)22@db/app") == ["password your_\(word)22"])
+    }
+
+    /// The password is not here: it is a variable, a port, a folder or a link.
+    @Test(arguments: [
+        "$DB_PASS", "${DB_PASS}", "${DB-River#22}", "$(cat/pass2.txt)", "$env:DB_PASS2", "%DB_PASS2%", "{{db_pass#2}}", "$HOME/data#2",
+        "3306:3306", "80:80", "65535:65535", "3306:3306/tcp", "1.1.1.1:80:80", "255.255.255.255:3306:3306", "8000-8010:8000-8010", "$PORT:3306", "1.1.1.1:$PORT:80", "255.255.255.255:$PORT:3306", "65535:$PORT", "80:$PORT", "${PORT}:3306/tcp", "$A:$B:80",
+        "/data/db1", "~/data/db1", "./data/db1", "../data/db1", "C:\\data\\db1", "https://fake.example/a?b=1",
+    ])
+    func notAPassword(value: String) {
+        for command in ["mysql -u root -p \(value)", "mysql -u root -p\(value)", "sshpass -p \(value) ssh amy@h", "sshpass -p \"\(value)\" ssh amy@h", "docker login -u amy -p \"\(value)\"", "redis-cli -a \(value) ping"] {
+            #expect(scan(command) == [], "\(command)")
+        }
+        if "$%{".contains(value.first!), !value.contains("/") { #expect(scan("postgres://amy:\(value)@db/app") == [], "\(value)") }
+    }
+
+    /// Almost a port: one digit, six digits, no address.
+    @Test(arguments: ["1:33066", "33066:1", "482913:3306", "3306:482913", "1.1.11:3306:80x", "1.1.1:$PORT:3306!", "3306:3306/tcpx", "$PORT:3306/tcpx", "$PORT:3306/tx"])
+    func almostAPort(value: String) {
+        #expect(scan("sshpass -p \(value) ssh amy@h") == ["password \(value)"])
+    }
+
+    /// The longest names of the next part.
+    @Test func longNames() {
+        let name = String(repeating: "a", count: 41)
+        #expect(scan("https://fake.example/?password=River#22&\(name)=1") == ["password River#22"])
+        #expect(scan("Server=db;Password=River#22;\(name)=1") == ["password River#22"])
+        #expect(scan("Server=db;Password=River#22;a \(name) b \(name)=1") == ["password River#22"])
+    }
+
+    /// Each command alone in a text.
+    @Test func everyCommandAlone() {
+        for start in ["mysql -u root -p", "mariadb -u root -p", "mongosh -u amy -p ", "sshpass -p ", "docker login -u amy -p ", "podman login -u amy -p ", "redis-cli -a ", "sqlcmd -S db -P ", "net use Z: \\\\nas\\share ", "curl -u amy:",
+                      "htpasswd -b file amy ", "PGPASSWORD=", "SSHPASS=", "REDISCLI_AUTH="] {
+            #expect(scan(start + "River#22x /user:amy") == ["password River#22x"], "\(start)")
+        }
+        #expect(scan("net user amy River#22x /add") == ["password River#22x"])
+        #expect(scan("echo River#22x | sudo -S ls") == ["password River#22x"])
+    }
+
+    @Test func portsInLinks() {
+        #expect(scan("postgres://amy:3)River#22@db/app") == ["password 3)River#22"], "not a port: one digit")
+        #expect(scan("postgres://amy:482913)River@db/app") == ["password 482913)River"], "not a port: six digits")
+        for link in ["http://localhost:80](mailto:amy@db)", "http://localhost:65535](mailto:amy@db)", "docker://ubuntu:22.04.3-slim@prod"] { #expect(scan(link).contains { $0.hasPrefix("password") } == false, "\(link)") }
+        #expect(scan("postgres://amy:22.River@db/app") == ["password 22.River"])
     }
 
     @Test(arguments: [
@@ -196,10 +280,17 @@ struct LinkAndCommandPasswordTests {
         "sshpass -p 'your_secret' ssh a@b", "sshpass -p MyPassword ssh a@b",
         "docker run --name mysql -p 3306:$DB_PORT mysql", "docker run --name mysql -p $MYSQL_PORT:$MYSQL_PORT mysql",
         "docker run --name mysql -p 127.0.0.1:$PORT:3306 mysql", "docker run --name mysql -p ${PORT}:3306/tcp mysql",
-        "redis://default:your_redis_password@h:6379", "postgres://postgres:your_postgres_password@db/x",
+        "docker run --name mysql -p 3306:${DB_PORT} mysql",
+        "redis://default:your_redis_password@h:6379", "redis://default:your_redis_server_password@h:6379", "postgres://postgres:your_postgres_password@db/x",
     ])
     func instructionsAndPortsStayQuiet(text: String) {
         #expect(scan(text) == [])
+    }
+
+    /// With a symbol or a digit it can be a real one.
+    @Test(arguments: ["MyPassword!", "Secret22"])
+    func weakPasswordsInACommand(value: String) {
+        #expect(scan("sshpass -p \(value) ssh a@b") == ["password \(value)"])
     }
 
     @Test(arguments: ["postgres://admin:River22x@db/app", "mysql -u root -pRiver22x shop"])
