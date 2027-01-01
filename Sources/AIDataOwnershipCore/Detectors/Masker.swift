@@ -13,9 +13,11 @@ public enum Masker {
             // **** **** **** 4242
             return "**** **** **** " + lastDigits(value, count: 4)
         case .apiKey:
-            // sk-...a1b2 (the prefix only tells you which service the key is for)
+            // sk-...a1b2 (the prefix only tells you which service the key is for),
+            // or ****a1b2 for a key without such a prefix.
             let chars = Array(value)
             guard chars.count >= 12 else { return fullyHidden }
+            guard APIKeyDetector.hasPublicPrefix(value) else { return "****" + String(chars.suffix(4)) }
             return String(chars.prefix(3)) + "..." + String(chars.suffix(4))
         case .password, .privateKey:
             // Even part of a password or key is too much. Fixed length so the

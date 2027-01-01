@@ -26,6 +26,7 @@ public enum AIDataOwnershipCore {
             RoutingNumberDetector(),  // #7 (reported as bankAccount)
             BankAccountDetector(),    // #7
             PassportDetector(),       // #7
+            NamedAPIKeyDetector(),    // the last one: the same value stays a password
         ]
     }
 

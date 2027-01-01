@@ -129,11 +129,25 @@ struct TextWithPlainLabels {
 
         var label = 0
         var first = 0   // the first plain finding that can still overlap
+        var passwordEnd = 0
         for (match, range) in zip(original, before) {
             while label < labels.count, labels[label].closing.upperBound <= range.lowerBound { label += 1 }
             while first < after.count, after[first].upperBound <= range.lowerBound { first += 1 }
             let overlapping = (first..<after.count).prefix { after[$0].lowerBound < range.upperBound }
             overlapping.forEach { isTaken[$0] = true }
+
+            // "**contraseña del token:** q7Wm2…": with the marks only "token" is
+            // read as a name. A password is hidden completely, so it wins.
+            if range.lowerBound < passwordEnd { continue }
+            if match.kind == .apiKey, let password = overlapping.first(where: {
+                plain[$0].kind == .password && after[$0].lowerBound <= range.lowerBound && after[$0].upperBound >= range.upperBound
+            }) {
+                // It can also cover an email address in front of the key.
+                while let last = result.last, last.bytes.upperBound > after[password].lowerBound { result.removeLast() }
+                result.append((.password, after[password]))
+                passwordEnd = after[password].upperBound
+                continue
+            }
 
             if match.kind == .password, label < labels.count {
                 let (opening, closing) = labels[label]
