@@ -92,6 +92,36 @@ struct ValuesFromAnswersScannerTests {
         #expect(values(findings, in: both) == [example.value])
     }
 
+    /// A key behind a name ends at "!". When the answer calls the whole value a
+    /// password, it is that password, also in the title.
+    @Test func passwordThatStartsLikeAKey() throws {
+        let key = "q7Wm2kX9" + "pL4vN8rT" + "3bY6Xz1"
+        let password = key + "!x"
+        for text in ["my secret: \(password)", "card 4111 1111 1111 1111, my secret: \(password), amy@fake-mail.com", "my secret: \(password) and my secret: \(password)"] {
+            let chat = chat(user(text), user("my secret: \(password)", id: "u2"), answer("Your password \(password) is strong."), title: "\(password) login")
+            let findings = scan(chat)
+            #expect(values(findings, in: chat).filter { $0.hasPrefix(key) } == [password], "\(text)")
+            #expect(findings.filter { $0.kind == .apiKey }.isEmpty)
+            #expect(findings.contains { $0.kind == .creditCard } == text.contains("4111"))
+            #expect(ScanReport(conversations: [chat], findings: findings).findings.first?.conversationTitle == "******** login")
+        }
+    }
+
+    /// The key stays when the answer names only the key, another password, or a
+    /// password that also covers something else.
+    @Test func keyThatIsNoPartOfAPassword() {
+        let key = "q7Wm2kX9" + "pL4vN8rT" + "3bY6Xz1"
+        for named in [key, "River#22", key + "!y"] {
+            let chat = chat(user("my secret: \(key)!x"), answer("Your password \(named) is strong."))
+            #expect(scan(chat).first.map { [$0.kind] } == [.apiKey] && values(scan(chat), in: chat) == [key], "\(named)")
+        }
+        let both = chat(user("my secret: \(key)#amy@fake-mail.com"), answer("Your password \(key)#amy@fake-mail.com is strong."))
+        #expect(scan(both).contains { $0.kind == .apiKey })
+        // The password is already found in another message.
+        let found = chat(user("my secret: \(key)!x"), user("my password: \(key)!x", id: "u2"), answer("Your password \(key)!x is strong."))
+        #expect(values(scan(found), in: found) == [key + "!x"])
+    }
+
     @Test func apiKeyIsMatchedWithTheSameCapitals() {
         // The guard of the key detector does not accept "_" in front of a key.
         let key = "ghp_" + String(repeating: "aB3d", count: 9)

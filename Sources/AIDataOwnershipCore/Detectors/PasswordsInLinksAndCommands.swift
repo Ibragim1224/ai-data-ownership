@@ -30,7 +30,9 @@ extension PasswordDetector {
                 let user = command.rule == .afterUser ? Range(match.range(at: 1), in: text) : nil
                 guard let (range, isLiteral) = shellValue(at: start, inQuotesWith: user, in: text) else { continue }
                 let value = text[range]
-                if isPortOrFolder(value) || (!isLiteral && isVariable(value)) { continue }
+                // "[mysql -p${PASS}]": the bracket stands around the command.
+                let name = value.last == "]" ? value.dropLast() : value
+                if isPortOrFolder(value) || (!isLiteral && (isVariable(name) || isPlaceholder(name))) { continue }
                 let isPassword = switch command.rule {
                 case .clear: isClearAfterMarkedLabel(value) && !isInstruction(value)
                 case .veryClear: isClearAfterMarkedLabel(value) && isMixed(value)
@@ -137,12 +139,9 @@ extension PasswordDetector {
                 return (range, quote == "'")
             }
         }
-        if text[start] == "\"" || text[start] == "'" {
-            let raw = rawValue(at: start, in: text)
-            if raw.isQuoted {
-                guard let range = trimmed(raw.range, in: text) else { return nil }
-                return (range, text[start] == "'")
-            }
+        if let raw = quotedValue(at: start, in: text) {
+            guard let range = trimmed(raw.range, in: text) else { return nil }
+            return (range, text[start] == "'")
         }
 
         // A password is never longer than this, and a line of thousands of
@@ -216,10 +215,10 @@ extension PasswordDetector {
         return templateWord.firstMatch(in: string, range: NSRange(location: 0, length: (string as NSString).length)) != nil
     }
 
-    /// "docker login -p YOUR_TOKEN", "sshpass -p MyPassword". With a digit or
-    /// another symbol it can be a real password: "MyPassword!".
+    /// "docker login -p YOUR_TOKEN", "-p [YOUR_TOKEN]", "sshpass -p MyPassword".
+    /// With a digit or another symbol it can be a real password: "MyPassword!".
     private static func isInstruction(_ value: Substring) -> Bool {
-        value.allSatisfy { $0.isLetter || "_-".contains($0) } && isTemplateWord(value)
+        value.allSatisfy { $0.isLetter || "_-[]{}()<>".contains($0) } && isTemplateWord(value)
     }
 
     // MARK: The next part of a link
@@ -230,11 +229,19 @@ extension PasswordDetector {
     private static let nextPart = try! NSRegularExpression(
         pattern: #"&(?:amp;)?[A-Za-z_][A-Za-z0-9_.\-]{0,40}=|;[A-Za-z_][A-Za-z0-9_.\-]{0,40}(?: [A-Za-z][A-Za-z0-9_.\-]{0,40}){0,3} ?="#)
 
+    /// "&pin=", "&userPin=", but not "&spin=" or "&SHIPPIN=".
+    private static let code = #"(?<![A-Za-z])(?:pin|otp|cvv|cvc)|(?-i:Pin|Otp|(?<=[a-z])(?:PIN|OTP))"#
+    /// These codes can have only 3 to 5 digits: "&pin=4829". Other values are at
+    /// least 6 characters long.
+    private static let codeName = try! NSRegularExpression(pattern: "(?:" + code + ")[0-9]{0,2} ?=$", options: [.caseInsensitive])
+
     /// The name of a part with a secret: "&newPassword=", "&password2=",
-    /// "&password_confirmation=", ";SslPassword=", "&client_secret=". But not
-    /// "&token_type=" or "&keyword=".
+    /// "&password_confirmation=", ";SslPassword=", "&client_secret=", "&pin=".
+    /// But not "&token_type=", "&keyword=", "&shipping=" or "&sort_key=".
     private static let secretName = try! NSRegularExpression(
-        pattern: #"(?:pass(?:word|wd|phrase|code)?|pwd|pw|secret|token|key)(?:[_\-.]?(?:[0-9]{1,2}|confirm(?:ation)?|repeat|again|new|old))? ?=$"#,
+        pattern: #"(?:pass(?:word|wd|phrase|code)?|pwd|pw|secret|token|(?<!(?:sort|order|group|partition|foreign|primary|object|cache|public)[_\-.]?)key"#
+            + "|" + code + #"|(?<![A-Za-z])(?:sig|signature|answer)|(?-i:Signature|Answer))"#
+            + #"(?:[_\-.]?(?:[0-9]{1,2}|confirm(?:ation)?|verify|verification|check|repeat|again|new|old))? ?=$"#,
         options: [.caseInsensitive]
     )
 
@@ -280,12 +287,20 @@ extension PasswordDetector {
         func place(_ index: String.Index) -> String.Index {
             text.utf8.index(start, offsetBy: rest.utf8.distance(from: rest.startIndex, to: index))
         }
-        let secrets = names.indices.compactMap { number -> RawValue? in
-            let name = NSRange(names[number], in: rest)
-            guard secretName.firstMatch(in: rest, range: name) != nil else { return nil }
-            let end = number + 1 < names.count ? names[number + 1].lowerBound : rest.endIndex
-            let value = rest[names[number].upperBound..<end].prefix { !$0.isWhitespace }
-            return trimmed(place(value.startIndex)..<place(value.endIndex), in: text).map { RawValue(range: $0, isQuoted: false) }
+        var secrets: [RawValue] = []
+        for number in names.indices where secretName.firstMatch(in: rest, range: NSRange(names[number], in: rest)) != nil {
+            let last = number + 1 < names.count ? names[number + 1].lowerBound : rest.endIndex
+            let value = rest[names[number].upperBound..<last].prefix { !$0.isWhitespace }
+            var range = place(value.startIndex)..<place(value.endIndex)
+            if value.endIndex == rest.endIndex {
+                // The 300 characters can end in the middle of this value.
+                range = range.lowerBound..<text[range.upperBound...].prefix(300).prefix { !$0.isWhitespace && $0 != (isList ? ";" : "&") }.endIndex
+            }
+            if let range = trimmed(range, in: text) {
+                secrets.append(RawValue(range: range, isQuoted: false))
+            } else if (3...5).contains(value.count), value.allSatisfy(\.isNumber), codeName.firstMatch(in: rest, range: NSRange(names[number], in: rest)) != nil {
+                secrets.append(RawValue(range: range, isQuoted: false))   // "&pin=4829"
+            }
         }
         return PartOfAList(value: RawValue(range: start..<place(next), isQuoted: false), whole: start..<word.endIndex, otherSecrets: secrets)
     }

@@ -20,8 +20,15 @@ extension PasswordDetector {
     /// Reads the value that starts at `start`: the text in quotes, or else
     /// everything up to the next space.
     static func rawValue(at start: String.Index, in text: String) -> RawValue {
+        quotedValue(at: start, in: text) ?? word(at: start, in: text.unicodeScalars)
+    }
+
+    /// The text in quotes, or `nil` when `start` is no quote or the quote is
+    /// never closed. It reads only a short piece of the text. `word` can read up
+    /// to the end, so a caller that looks at the same text many times uses this.
+    static func quotedValue(at start: String.Index, in text: String) -> RawValue? {
         let scalars = text.unicodeScalars
-        guard scalars[start] == "\"" || scalars[start] == "'" else { return word(at: start, in: scalars) }
+        guard scalars[start] == "\"" || scalars[start] == "'" else { return nil }
 
         // First read `\"` as a part of the value. If that ends at a quote that
         // opens the next value, the "\" was the last character of this one:
@@ -30,7 +37,7 @@ extension PasswordDetector {
         if close == nil || opensNextValue(close!, after: start, in: text) {
             close = closingQuote(from: start, in: scalars, skippingEscapes: false)
         }
-        guard let close else { return word(at: start, in: scalars) }
+        guard let close else { return nil }
 
         if opensNextValue(close, after: start, in: text) {
             return RawValue(range: start..<endOfUnclosedValue(from: start, to: close, in: text), isQuoted: true)
@@ -213,7 +220,7 @@ extension PasswordDetector {
         let sorted = values.sorted { $0.range.lowerBound < $1.range.lowerBound }
         return sorted.indices.filter { index in
             let value = sorted[index]
-            // The next value that starts later. At most three forms find the same start.
+            // The next value that starts later. Only a few forms find the same start.
             guard !value.isQuoted,
                   let inner = sorted[(index + 1)...].first(where: { $0.range.lowerBound > value.range.lowerBound }),
                   let innerStart = valueStart(afterKeyAt: value.range.lowerBound, in: text, anyCase: true)

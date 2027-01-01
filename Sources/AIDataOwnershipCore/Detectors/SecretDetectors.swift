@@ -207,6 +207,7 @@ public struct PasswordDetector: Detector {
     public func detect(in text: String) -> [DetectedMatch] {
         let nsText = text as NSString
         var found: [RawValue] = []
+        var laterInAList: [RawValue] = []   // "Blue!44" in "?password=River22x&password2=Blue!44"
 
         // Forms 1 and 2. A password word inside a value that was already read
         // is not a new start, unless the value begins with it: "DB_PASSWORD=x"
@@ -232,7 +233,7 @@ public struct PasswordDetector: Detector {
             // "River22x" in "?password=River22x&next=1", a part of a link.
             let part = Self.partOfAList(at: result.range.upperBound, ofNameAt: result.range.lowerBound, in: text)
             let raw = part?.value ?? Self.rawValue(at: result.range.upperBound, in: text)
-            found += part?.otherSecrets ?? []
+            laterInAList += part?.otherSecrets ?? []
 
             // In "password: pw: Password is FakePass1" each word is the value of
             // the word before it. The last one stands before the real value.
@@ -318,7 +319,7 @@ public struct PasswordDetector: Detector {
         // Spanish and Russian words (PasswordSpanishRussian.swift). They only
         // add values: in "contraseña: DB_PASSWORD=River#22" the English form
         // already found the exact value, so it stays as it is.
-        let known = Self.withoutOverlaps(Self.withoutKeyNames(found, in: text))
+        let known = Self.withoutOverlaps(Self.withoutKeyNames(found + laterInAList, in: text))
         let added = Self.withoutKnown(
             Self.spanishAndRussianValues(in: text) + Self.linkAndCommandValues(in: text), known: known)
 

@@ -194,6 +194,19 @@ struct LinkAndCommandPasswordTests {
         ("Server=db;Password=River22x;User ID=amy;SslPassword=Blue!44zz please", ["River22x", "Blue!44zz"]),
         // As on main, where the whole text is no code.
         ("Server=db;Password=data.River;Encrypt=True", ["data.River"]),
+        // Two password words before the first value.
+        ("Server=db; password pw = River22x;SslPassword=Blue!44", ["River22x", "Blue!44"]),
+        ("Server=db;password passcode=River22x;SslPassword=Blue!44", ["River22x", "Blue!44"]),
+        // The last value goes on behind the 300 characters that are read.
+        ("https://fake.example/?password=River22x&next=\(String(repeating: "a", count: 270))&client_secret=Blue!44Tiger!99Kot#55Fake", ["River22x", "Blue!44Tiger!99Kot#55Fake"]),
+        ("https://fake.example/?password=River22x&next=\(String(repeating: "a", count: 270))&client_secret=Blue!44Tiger!99Kot#55Fake&page=2", ["River22x", "Blue!44Tiger!99Kot#55Fake"]),
+        ("Server=db;Password=River22x;Name=\(String(repeating: "a", count: 270));SslPassword=Blue!44Tiger!99Kot#55Fake;Encrypt=True", ["River22x", "Blue!44Tiger!99Kot#55Fake"]),
+        // A PIN is short. Other short values are not reported.
+        ("https://fake.example/login?password=River22x&pin=4829", ["River22x", "4829"]),
+        ("https://fake.example/login?password=River22x&next=1&userPin=48291&client_secret=Blue!44", ["River22x", "48291", "Blue!44"]),
+        ("https://fake.example/login?password=getpass()&cvv=123&password2=Blue!44", ["123", "Blue!44"]),
+        ("Server=db;Password=River22x;otp=4829;Pwd = Blue!44", ["River22x", "4829", "Blue!44"]),
+        ("https://fake.example/login?password=River22x&pin=48&otp=&pin2=abcd&spin=4829&key=4829&token=ab1", ["River22x"]),
         // Nothing before the name.
         ("password=River22x&next=1", ["River22x&next=1"]), ("pwd=River22x;Encrypt=True", ["River22x;Encrypt=True"]),
     ]
@@ -205,12 +218,27 @@ struct LinkAndCommandPasswordTests {
 
     @Test func namesOfLaterSecrets() {
         for name in ["newPass", "newPassword", "oldPasswd", "myPasscode", "keyPassphrase", "newPwd", "myPw", "SslPassword", "clientSecret", "resetToken", "accountKey",
-                     "password2", "newPass_12", "myPasswordConfirm", "my_password_confirmation", "newPasswordRepeat", "newPasswordAgain", "myPasswordNew", "myPassword.old"] {
+                     "password2", "newPass_12", "myPasswordConfirm", "my_password_confirmation", "newPasswordRepeat", "newPasswordAgain", "myPasswordNew", "myPassword.old",
+                     "password_verify", "newPasswordVerification", "password_check", "pin", "user_pin", "userPin", "cardPIN", "otp", "smsOtp", "smsOTP", "cvv", "cvc", "sig", "signature", "urlSignature", "answer", "secret_answer", "secretAnswer"] {
             #expect(scan("https://fake.example/reset?password=River22x&\(name)=Blue!44zz&page=2") == ["password River22x", "password Blue!44zz"], "\(name)")
             #expect(scan("Server=db;Password=River22x;\(name)=Blue!44zz;Encrypt=True") == ["password River22x", "password Blue!44zz"], "\(name)")
         }
-        for name in ["token_type", "keyword", "passport", "tokenTypes", "user", "passwordLength"] {
+        for name in ["token_type", "keyword", "passport", "tokenTypes", "user", "passwordLength", "shipping", "spin", "SPIN", "SHIPPIN", "design", "sigma", "unsig", "answers",
+                     "sort_key", "sortKey", "sort-key", "sort.key", "order_key", "group_key", "partition_key", "foreign_key", "primaryKey", "object_key", "cacheKey", "publicKey"] {
             #expect(scan("https://fake.example/reset?password=River22x&\(name)=holiday&page=2") == ["password River22x"], "\(name)")
+        }
+    }
+
+    /// Codes can be short.
+    @Test func shortCodes() {
+        for name in ["pin", "PIN", "card_pin", "otp", "cvv", "cvc", "userPin", "userPIN", "smsOtp", "smsOTP", "pin2", "pin12"] {
+            for value in ["123", "4829", "48291", "482913"] {
+                #expect(scan("https://fake.example/login?password=River22x&\(name)=\(value)&page=2") == ["password River22x", "password \(value)"], "\(name) \(value)")
+            }
+            for value in ["48", "ab1", "4b29", ""] { #expect(scan("https://fake.example/login?password=River22x&\(name)=\(value)&page=2") == ["password River22x"], "\(name) \(value)") }
+        }
+        for name in ["spin", "SHIPPIN", "laptop", "TOTP", "pinned", "page", "key", "password2", "pin123"] {
+            #expect(scan("https://fake.example/login?password=River22x&\(name)=4829&page=2") == ["password River22x"], "\(name)")
         }
     }
 
@@ -229,6 +257,10 @@ struct LinkAndCommandPasswordTests {
             #expect(scan("postgres://amy:\(value)@db/app") == [], "\(value)")
         }
         #expect(scan("postgres://amy:your_\(word)22@db/app") == ["password your_\(word)22"])
+        // At most two words of 2 to 12 letters between "your" and "password".
+        for value in ["your_thirteenwords_\(word)", "your_x_\(word)", "your_old_redis_server_\(word)"] {
+            #expect(scan("postgres://amy:\(value)@db/app") == ["password \(value)"], "\(value)")
+        }
     }
 
     /// The password is not here: it is a variable, a port, a folder or a link.
@@ -281,6 +313,9 @@ struct LinkAndCommandPasswordTests {
         "docker run --name mysql -p 3306:$DB_PORT mysql", "docker run --name mysql -p $MYSQL_PORT:$MYSQL_PORT mysql",
         "docker run --name mysql -p 127.0.0.1:$PORT:3306 mysql", "docker run --name mysql -p ${PORT}:3306/tcp mysql",
         "docker run --name mysql -p 3306:${DB_PORT} mysql",
+        // In brackets, or the brackets stand around the command.
+        "docker login -u amy -p [YOUR_TOKEN]", "docker login -u amy -p {your-token}", "sshpass -p \"(your_secret)\" ssh a@b", "docker login -u amy -p \"<my>-<secret>\"",
+        "[mysql -p${DB_SECRET}]", "[mysql -u root -p$DB_SECRET]", "[sshpass -p \"${SSH_SECRET}\"]", "[PGPASSWORD=$DB_SECRET]",
         "redis://default:your_redis_password@h:6379", "redis://default:your_redis_server_password@h:6379", "postgres://postgres:your_postgres_password@db/x",
     ])
     func instructionsAndPortsStayQuiet(text: String) {
@@ -288,7 +323,7 @@ struct LinkAndCommandPasswordTests {
     }
 
     /// With a symbol or a digit it can be a real one.
-    @Test(arguments: ["MyPassword!", "Secret22"])
+    @Test(arguments: ["MyPassword!", "Secret22", "[River#22]", "[Secret22]", "$River#22]", "River22x]"])
     func weakPasswordsInACommand(value: String) {
         #expect(scan("sshpass -p \(value) ssh a@b") == ["password \(value)"])
     }
@@ -308,6 +343,9 @@ struct LinkAndCommandPasswordTests {
         "a://", "a://b:", "a://b:cccccc@", "a-", "x:y@", "mysql ", "mysql -p", "mysql -p ", "mysql \\\n", "curl -u a:", "curl -u \"a:", "sudo echo a ", "sudo echo a | ", "PGPASSWORD=a;", "PGPASSWORD=\"a;", "SSHPASS=a&&",
         "curl \"a;b\" ", "curl 'a ", "mysql \"a\"", "mysql -pa**", ";password=a;b c", "redis://:River22x@\"",
         "echo a | sudo ", "net use ", "net use \\\\a ", "htpasswd -b ", "htpasswd -b a b ", "sshpass -p ", "docker login ", "?password=a&", ";password=River22x;b=",
+        // A quote that is never closed, and no space: the value does not end.
+        ";PGPASSWORD=\"" + String(repeating: "aB3", count: 70), " mysql -p\"" + String(repeating: "aB3", count: 70), " sshpass -p'" + String(repeating: "aB3", count: 70),
+        "&password=River22x&pin=4829", "&password=River22x&client_secret=" + String(repeating: "aB3", count: 90),
     ])
     func manyPartsScanInLinearTime(piece: String) {
         func bestTime(_ bytes: Int) -> Double {
