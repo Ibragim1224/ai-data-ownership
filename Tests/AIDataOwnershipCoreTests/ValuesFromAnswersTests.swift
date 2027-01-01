@@ -100,7 +100,8 @@ struct ValuesFromAnswersScannerTests {
         for text in ["my secret: \(password)", "card 4111 1111 1111 1111, my secret: \(password), amy@fake-mail.com", "my secret: \(password) and my secret: \(password)"] {
             let chat = chat(user(text), user("my secret: \(password)", id: "u2"), answer("Your password \(password) is strong."), title: "\(password) login")
             let findings = scan(chat)
-            #expect(values(findings, in: chat).filter { $0.hasPrefix(key) } == [password], "\(text)")
+            // Every place, as for other findings.
+            #expect(values(findings, in: chat).filter { $0.hasPrefix(key) } == [String](repeating: password, count: text.components(separatedBy: key).count), "\(text)")
             #expect(findings.filter { $0.kind == .apiKey }.isEmpty)
             #expect(findings.contains { $0.kind == .creditCard } == text.contains("4111"))
             #expect(ScanReport(conversations: [chat], findings: findings).findings.first?.conversationTitle == "******** login")
@@ -119,7 +120,23 @@ struct ValuesFromAnswersScannerTests {
         #expect(scan(both).contains { $0.kind == .apiKey })
         // The password is already found in another message.
         let found = chat(user("my secret: \(key)!x"), user("my password: \(key)!x", id: "u2"), answer("Your password \(key)!x is strong."))
-        #expect(values(scan(found), in: found) == [key + "!x"])
+        #expect(values(scan(found), in: found) == [key + "!x", key + "!x"])
+        // Another password covers a part of this one: both are still hidden.
+        let sentence = "Blue river and the long way home 2024"
+        let two = chat(user("my secret: \(key)!\(sentence)"), answer("Your password \(key)!Blue is strong. Your password is \"\(sentence)\"."))
+        #expect(scan(two).contains { $0.kind == .apiKey })
+    }
+
+    /// The visible message keeps its finding when an earlier version has the
+    /// same password. Two keys in one password are one finding.
+    @Test func aKeyIsNeverOnlyRemoved() {
+        let key = "q7Wm2kX9" + "pL4vN8rT" + "3bY6Xz1"
+        let edited = chat(user("my secret: \(key)!x"), answer("Your password \(key)!x is strong."), earlier: [user("my password: \(key)!x", id: "e")])
+        #expect(scan(edited).map(\.fromEarlierVersion) == [false] && scan(edited).map(\.kind) == [.password])
+        #expect(values(scan(edited), in: edited) == [key + "!x"])
+        let double = "token=\(key)!token=\(key)a"
+        let both = chat(user("see \(double) ok"), answer("Your password \(double) is strong."))
+        #expect(values(scan(both), in: both) == [double] && scan(both).map(\.kind) == [.password])
     }
 
     @Test func apiKeyIsMatchedWithTheSameCapitals() {

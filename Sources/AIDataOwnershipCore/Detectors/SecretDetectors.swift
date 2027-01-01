@@ -319,11 +319,16 @@ public struct PasswordDetector: Detector {
         // Spanish and Russian words (PasswordSpanishRussian.swift). They only
         // add values: in "contraseña: DB_PASSWORD=River#22" the English form
         // already found the exact value, so it stays as it is.
-        let known = Self.withoutOverlaps(Self.withoutKeyNames(found + laterInAList, in: text))
-        let added = Self.withoutKnown(
-            Self.spanishAndRussianValues(in: text) + Self.linkAndCommandValues(in: text), known: known)
+        // A later value in a link can be a part of the password of a link in it
+        // ("&next=postgres://amy:Kot!55&pin=4829@db"), so it does not stop that one.
+        let all = Self.withoutKeyNames(found + laterInAList, in: text)
+        let later = Set(laterInAList.map(\.range)).subtracting(found.map(\.range))
+        let known = Self.withoutOverlaps(all.filter { !later.contains($0) })
+        let inLinks = Self.withoutKnown(Self.linkAndCommandValues(in: text), known: known)
+        let exact = Self.withoutOverlaps(known + inLinks + all.filter(later.contains))
+        let added = Self.withoutKnown(Self.spanishAndRussianValues(in: text), known: exact)
 
-        return Self.withoutOverlaps(known + added).map { DetectedMatch(kind: .password, range: $0) }
+        return Self.withoutOverlaps(exact + added).map { DetectedMatch(kind: .password, range: $0) }
     }
 
     /// The ranges that share no text with `known` (sorted, no overlaps). Both

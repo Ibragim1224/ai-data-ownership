@@ -31,7 +31,7 @@ extension PasswordDetector {
                 guard let (range, isLiteral) = shellValue(at: start, inQuotesWith: user, in: text) else { continue }
                 let value = text[range]
                 // "[mysql -p${PASS}]": the bracket stands around the command.
-                let name = value.last == "]" ? value.dropLast() : value
+                let name = value.last == "]" && isInBracket(start, in: text) ? value.dropLast() : value
                 if isPortOrFolder(value) || (!isLiteral && (isVariable(name) || isPlaceholder(name))) { continue }
                 let isPassword = switch command.rule {
                 case .clear: isClearAfterMarkedLabel(value) && !isInstruction(value)
@@ -218,7 +218,18 @@ extension PasswordDetector {
     /// "docker login -p YOUR_TOKEN", "-p [YOUR_TOKEN]", "sshpass -p MyPassword".
     /// With a digit or another symbol it can be a real password: "MyPassword!".
     private static func isInstruction(_ value: Substring) -> Bool {
-        value.allSatisfy { $0.isLetter || "_-[]{}()<>".contains($0) } && isTemplateWord(value)
+        let words: Substring
+        switch (value.first, value.last) {
+        case ("[", "]"), ("{", "}"), ("<", ">"): words = value.dropFirst().dropLast()
+        default: words = value
+        }
+        return words.allSatisfy { $0.isLetter || "_-".contains($0) } && isTemplateWord(value)
+    }
+
+    /// Is there a "[" before the command in the same line?
+    private static func isInBracket(_ start: String.Index, in text: String) -> Bool {
+        let inFront = text[..<start].suffix(200)
+        return inFront.lastIndex(of: "[").map { !inFront[$0...].contains { $0.isNewline || $0 == "]" } } ?? false
     }
 
     // MARK: The next part of a link
@@ -239,8 +250,8 @@ extension PasswordDetector {
     /// "&password_confirmation=", ";SslPassword=", "&client_secret=", "&pin=".
     /// But not "&token_type=", "&keyword=", "&shipping=" or "&sort_key=".
     private static let secretName = try! NSRegularExpression(
-        pattern: #"(?:pass(?:word|wd|phrase|code)?|pwd|pw|secret|token|(?<!(?:sort|order|group|partition|foreign|primary|object|cache|public)[_\-.]?)key"#
-            + "|" + code + #"|(?<![A-Za-z])(?:sig|signature|answer)|(?-i:Signature|Answer))"#
+        pattern: #"(?:pass(?:word|wd|phrase|code)?|pwd|pw|contrasena|clave|senha|secret|token|(?<!(?<![A-Za-z])(?:sort|order|group|partition|foreign|object|cache|public)[_\-.]?)key"#
+            + "|" + code + #"|(?:secret|security)[_\-.]?answer|(?<![A-Za-z])(?:sig|signature)|(?-i:Signature))"#
             + #"(?:[_\-.]?(?:[0-9]{1,2}|confirm(?:ation)?|verify|verification|check|repeat|again|new|old))? ?=$"#,
         options: [.caseInsensitive]
     )
@@ -287,6 +298,17 @@ extension PasswordDetector {
         func place(_ index: String.Index) -> String.Index {
             text.utf8.index(start, offsetBy: rest.utf8.distance(from: rest.startIndex, to: index))
         }
+        // `{"url":"…?password=River22x&pin=4829","email":"…"}`: the value ends before
+        // the quote that closes the link, and `<td>…&pin=4829</td>` before the "<".
+        // Only for a quote or "(" that was opened in front of the name.
+        let quotes = Set(text[..<name].suffix(300).reversed().prefix { !$0.isNewline }.filter { "\"'`(".contains($0) }.map { $0 == "(" ? ")" : $0 })
+        func endOfLink(_ value: Substring) -> String.Index {
+            value.indices.first { index in
+                let next = value.index(after: index)
+                if value[index] == "<" { return next < value.endIndex && value[next] == "/" }
+                return quotes.contains(value[index]) && (next == value.endIndex || ",;:&<>)]}".contains(value[next]))
+            } ?? value.endIndex
+        }
         var secrets: [RawValue] = []
         for number in names.indices where secretName.firstMatch(in: rest, range: NSRange(names[number], in: rest)) != nil {
             let last = number + 1 < names.count ? names[number + 1].lowerBound : rest.endIndex
@@ -296,12 +318,17 @@ extension PasswordDetector {
                 // The 300 characters can end in the middle of this value.
                 range = range.lowerBound..<text[range.upperBound...].prefix(300).prefix { !$0.isWhitespace && $0 != (isList ? ";" : "&") }.endIndex
             }
+            range = range.lowerBound..<endOfLink(text[range])
             if let range = trimmed(range, in: text) {
                 secrets.append(RawValue(range: range, isQuoted: false))
-            } else if (3...5).contains(value.count), value.allSatisfy(\.isNumber), codeName.firstMatch(in: rest, range: NSRange(names[number], in: rest)) != nil {
-                secrets.append(RawValue(range: range, isQuoted: false))   // "&pin=4829"
+                continue
+            }
+            let digits = text[range].prefix { $0.isASCII && $0.isNumber }
+            if (3...5).contains(digits.count), text[digits.endIndex..<range.upperBound].allSatisfy({ ".,:;!?)]}>\"'`".contains($0) }),
+               codeName.firstMatch(in: rest, range: NSRange(names[number], in: rest)) != nil {
+                secrets.append(RawValue(range: digits.startIndex..<digits.endIndex, isQuoted: false))   // "&pin=4829"
             }
         }
-        return PartOfAList(value: RawValue(range: start..<place(next), isQuoted: false), whole: start..<word.endIndex, otherSecrets: secrets)
+        return PartOfAList(value: RawValue(range: start..<endOfLink(text[start..<place(next)]), isQuoted: false), whole: start..<word.endIndex, otherSecrets: secrets)
     }
 }

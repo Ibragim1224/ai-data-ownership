@@ -219,13 +219,55 @@ struct LinkAndCommandPasswordTests {
     @Test func namesOfLaterSecrets() {
         for name in ["newPass", "newPassword", "oldPasswd", "myPasscode", "keyPassphrase", "newPwd", "myPw", "SslPassword", "clientSecret", "resetToken", "accountKey",
                      "password2", "newPass_12", "myPasswordConfirm", "my_password_confirmation", "newPasswordRepeat", "newPasswordAgain", "myPasswordNew", "myPassword.old",
-                     "password_verify", "newPasswordVerification", "password_check", "pin", "user_pin", "userPin", "cardPIN", "otp", "smsOtp", "smsOTP", "cvv", "cvc", "sig", "signature", "urlSignature", "answer", "secret_answer", "secretAnswer"] {
+                     "password_verify", "newPasswordVerification", "password_check", "pin", "user_pin", "userPin", "cardPIN", "otp", "smsOtp", "smsOTP", "cvv", "cvc", "sig", "signature", "urlSignature", "secret_answer", "secretAnswer", "security_answer", "contrasena", "clave", "senha", "primaryKey", "primary_key", "recorder_key", "reorderKey"] {
             #expect(scan("https://fake.example/reset?password=River22x&\(name)=Blue!44zz&page=2") == ["password River22x", "password Blue!44zz"], "\(name)")
             #expect(scan("Server=db;Password=River22x;\(name)=Blue!44zz;Encrypt=True") == ["password River22x", "password Blue!44zz"], "\(name)")
         }
-        for name in ["token_type", "keyword", "passport", "tokenTypes", "user", "passwordLength", "shipping", "spin", "SPIN", "SHIPPIN", "design", "sigma", "unsig", "answers",
-                     "sort_key", "sortKey", "sort-key", "sort.key", "order_key", "group_key", "partition_key", "foreign_key", "primaryKey", "object_key", "cacheKey", "publicKey"] {
+        for name in ["token_type", "keyword", "passport", "tokenTypes", "user", "passwordLength", "shipping", "spin", "SPIN", "SHIPPIN", "design", "sigma", "unsig", "answer", "answers",
+                     "sort_key", "sortKey", "sort-key", "sort.key", "order_key", "group_key", "partition_key", "foreign_key", "object_key", "cacheKey", "publicKey"] {
             #expect(scan("https://fake.example/reset?password=River22x&\(name)=holiday&page=2") == ["password River22x"], "\(name)")
+        }
+    }
+
+    /// A link or list in code ends at the quote, the ")" or the tag behind it. What
+    /// comes next is found on its own.
+    @Test func linksInCode() {
+        let key = "q7Wm2kX9" + "pL4vN8rT" + "3bY6Xz1"
+        let link = "https://fake.example/login?password=River22x&"
+        for (name, value) in [("pin", "4829"), ("sig", "Blue!44zz"), ("client_secret", "Blue!44zz")] {
+            let first = ["password River22x", "password \(value)"]
+            #expect(scan("{\"url\":\"\(link)\(name)=\(value)\",\"token\":\"\(key)\"}") == first + ["apiKey \(key)"])
+            #expect(scan("{\"url\":\"\(link)\(name)=\(value)\",\"email\":\"amy@fake-mail.com\"}") == first + ["email amy@fake-mail.com"])
+            #expect(scan("{'url':'\(link)\(name)=\(value)','card':'4111111111111111'}") == first + ["creditCard 4111111111111111"])
+            #expect(scan("<a href=\"\(link)\(name)=\(value)\">amy@fake-mail.com</a>") == first + ["email amy@fake-mail.com"])
+            #expect(scan("<td>\(link)\(name)=\(value)</td><td>amy@fake-mail.com</td>") == first + ["email amy@fake-mail.com"])
+            #expect(scan("requests.get(\"\(link)\(name)=\(value)\",headers={\"api_key\":\"\(key)\"})") == first + ["apiKey \(key)"])
+            #expect(scan("\"Server=db;Password=River22x;\(name)=\(value)\",\"email\":\"amy@fake-mail.com\"") == first + ["email amy@fake-mail.com"])
+            #expect(scan("[x](\(link)\(name)=\(value)),\(key)x") == first)
+            for end in ["\"", "'", "`", ")", ".", ",", ").", "\")"] {
+                #expect(scan("(\"'`\(link)\(name)=\(value)\(end)") == first, "\(name) \(end)")
+            }
+        }
+        // The first value too, when another link stands in the same text.
+        #expect(scan("{\"a\":\"https://a.example/?password=River22x\",\"b\":\"https://b.example/?x=1&y=2\"}") == ["password River22x"])
+        // A quote or "<" in a password, and a quote that was not opened before the name.
+        for value in ["Blue'44zz", "Blue\"44zz", "Blue)44zz", "Blue<44zz", "Blue',44zz", "Blue),44zz"] {
+            #expect(scan("\(link)client_secret=\(value)") == ["password River22x", "password \(value)"], "\(value)")
+        }
+        #expect(scan("{\"url\":\"\(link)client_secret=Blue'44\"zz\"}") == ["password River22x", "password Blue'44\"zz"])
+    }
+
+    /// Two rules find the same text: nothing of the longer value gets lost.
+    @Test func aLaterValueInALongerOne() {
+        #expect(scan("https://fake.example/?password=River22x&contrasena=Kot!55x&pin=4829") == ["password River22x", "password Kot!55x", "password 4829"])
+        #expect(scan("https://fake.example/?password=River22x&next=postgres://amy:Kot!55&pin=4829@db/app") == ["password River22x", "password Kot!55&pin=4829"])
+    }
+
+    /// Brackets are only instructions when they stand around the whole value.
+    @Test func bracketsInACommand() {
+        for (text, value) in [("mysql -p'Secret<>' db", "Secret<>"), ("sshpass -p {RiverSide}] ssh a@b", "{RiverSide}]"), ("PGPASSWORD=$Kot22] psql", "$Kot22]"),
+                              ("[x] PGPASSWORD=$Kot22] psql", "$Kot22]"), ("[x\nPGPASSWORD=$Kot22] psql", "$Kot22]"), ("curl -u amy:$River22] https://fake.example", "$River22]")] {
+            #expect(scan(text) == ["password \(value)"], "\(text)")
         }
     }
 
@@ -237,7 +279,7 @@ struct LinkAndCommandPasswordTests {
             }
             for value in ["48", "ab1", "4b29", ""] { #expect(scan("https://fake.example/login?password=River22x&\(name)=\(value)&page=2") == ["password River22x"], "\(name) \(value)") }
         }
-        for name in ["spin", "SHIPPIN", "laptop", "TOTP", "pinned", "page", "key", "password2", "pin123"] {
+        for name in ["spin", "SHIPPIN", "laptop", "TOTP", "pinned", "page", "key", "password2", "pin123", "answer"] {
             #expect(scan("https://fake.example/login?password=River22x&\(name)=4829&page=2") == ["password River22x"], "\(name)")
         }
     }
@@ -314,7 +356,7 @@ struct LinkAndCommandPasswordTests {
         "docker run --name mysql -p 127.0.0.1:$PORT:3306 mysql", "docker run --name mysql -p ${PORT}:3306/tcp mysql",
         "docker run --name mysql -p 3306:${DB_PORT} mysql",
         // In brackets, or the brackets stand around the command.
-        "docker login -u amy -p [YOUR_TOKEN]", "docker login -u amy -p {your-token}", "sshpass -p \"(your_secret)\" ssh a@b", "docker login -u amy -p \"<my>-<secret>\"",
+        "docker login -u amy -p [YOUR_TOKEN]", "docker login -u amy -p {your-token}", "sshpass -p \"(your_secret)\" ssh a@b", "docker login -u amy -p \"<my-secret>\"",
         "[mysql -p${DB_SECRET}]", "[mysql -u root -p$DB_SECRET]", "[sshpass -p \"${SSH_SECRET}\"]", "[PGPASSWORD=$DB_SECRET]",
         "redis://default:your_redis_password@h:6379", "redis://default:your_redis_server_password@h:6379", "postgres://postgres:your_postgres_password@db/x",
     ])

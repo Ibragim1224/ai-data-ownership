@@ -233,11 +233,13 @@ extension APIKeyDetector {
     }()
 
     /// Marks and quotes around the name, one separator, marks and quotes before
-    /// the value: "**API key:** `888c…`", "API key: “888c…”", "API key for my shop: 888c…". Behind a ":"
+    /// the value: "**API key:** `888c…`", "API key for my shop: 888c…". Curly quotes and
+    /// "<" only count behind a separator: "API key: “888c…”", but not "Token<Sha256…>". Behind a ":"
     /// the value can stand two lines below, also in a block of code. Every part has a limit, so a long
-    /// text of names stays fast.
+    /// text of names stays fast. The value is only looked at (`(?=…)`), because it can be the
+    /// next name: "API key: OPENWEATHER_API_KEY=888c…".
     private static let named = try! NSRegularExpression(
-        pattern: names + #"(?![_\-]{0,4}[\p{L}0-9])["'`*_\])”’»]{0,4}(?:[ \t]\([^()\r\n]{1,20}\)["'`*_]{0,4}|[ \t](?:for|para|de|для|от)(?:[ \t][\p{L}0-9.]{1,20}){1,3}["'`*_]{0,4}(?=[ \t]{0,8}(?:[:=：]|(?:is|es|это)\b)))?[ \t\u00A0]{0,8}(?:[:：]["'`*_]{0,4}[ \t\u00A0]{0,8}(?:\r?\n[ \t]{0,8}){1,2}(?:```[A-Za-z]{0,10}\r?\n[ \t]{0,8})?|(?:(?:[:=：]|:=|=>|->|\bis:?|\bes:?|\bэто:?|[-–—])["'`*_]{0,4}[ \t\u00A0]{0,8})?(?:\r?\n[ \t]{0,8})?)["'`*_(\[<“”„‘’«]{0,4}([A-Za-z0-9][A-Za-z0-9_\-.+/~]{14,300}[A-Za-z0-9]={0,2})(?![A-Za-z0-9_\-+/~(])"#,
+        pattern: names + #"(?![_\-]{0,4}[\p{L}0-9])["'`*_\])”’»]{0,4}(?:[ \t]\([^()\r\n]{1,20}\)["'`*_]{0,4}|[ \t](?:for|para|de|для|от)(?:[ \t][\p{L}0-9.]{1,20}){1,3}["'`*_]{0,4}(?=[ \t]{0,8}(?:[:=：]|(?:is|es|это)\b)))?[ \t\u00A0]{0,8}(?:[:：]["'`*_]{0,4}[ \t\u00A0]{0,8}(?:\r?\n[ \t]{0,8}){1,2}(?:```[A-Za-z]{0,10}\r?\n[ \t]{0,8})?|(?:(?:[:=：]|:=|=>|->|\bis:?|\bes:?|\bэто:?|[-–—])["'`*_]{0,4}[ \t\u00A0]{0,8})?(?:\r?\n[ \t]{0,8})?)(?:["'`*_(\[]{0,4}|(?<=(?:[:=：>\-–—]|\bis|\bes|\bэто)[ \t\u00A0\r\n]{0,10})["'`*_(\[]{0,2}[<“”„‘’«]["'`*_(\[]{0,2})(?=([A-Za-z0-9][A-Za-z0-9_\-.+/~]{14,300}[A-Za-z0-9]={0,2})(?![A-Za-z0-9_\-+/~(]))"#,
         options: [.caseInsensitive]
     )
 

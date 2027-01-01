@@ -281,17 +281,14 @@ struct TextWithPlainLabels {
     /// "email" in "River#22:email:help@…". It stands behind a separator, "**", "__" or
     /// "`", or it is the whole text. "river" in "Tiger!river:help@…" belongs to the password.
     /// Behind one "_" only a long word is a name: "482913_password=" has a password
-    /// before it, but "Tiger_mail:help@…" is one. And at the start "my_pass" is a
-    /// name, but "my-secret:help@…" can be a password.
+    /// before it, but "Tiger_mail:help@…" is one.
     private static let nextName: NSRegularExpression = {
         let password = "password|passcode|passwd|pwd|contrase[nñ]a|пароль"
-        let passwords = password + "|passwords|pass|pw|clave"
-        let name = "(?:" + passwords + #"|api[_\-]?key|(?:e-?mail|mail|login|user|phone|tel|mobile|card|ssn|account|iban|passport|token|key|secret"#
+        let name = "(?:" + password + #"|passwords|pass|pw|clave|api[_\-]?key|(?:e-?mail|mail|login|user|phone|tel|mobile|card|ssn|account|iban|passport|token|key|secret"#
             + #"|correo|usuario|tel[eé]fono|tarjeta|cuenta|почта|логин|телефон|тел|карта|сч[её]т|паспорт)(?:[_\-.]?(?:name|number|address))?)"#
         return try! NSRegularExpression(
-            pattern: #"(?:(?:[,;|/&:：=\s][*_`"']*(?:[\p{L}0-9]{1,20}[_\-.]){0,3}|(?:\*\*|__|`)[*_`]*|^)"# + name
-                + #"|^(?:(?:db|wi-?fi|new|old|my|app|user|admin|root|login|web|test)[_\-.]){1,2}(?:"# + passwords + ")"
-                + "|_(?:" + password + #"))[*_`"']*$"#,
+            pattern: #"(?:(?:[,;|/&:：=\s][*_`"']*(?:[\p{L}0-9]{1,20}[_\-.]){0,3}|(?:\*\*|__|`)[*_`]*|^(?:(?:db|wi-?fi|new|old|my|app|user|admin|root|login|web|test)[_\-.]){0,2})"#
+                + name + "|_(?:" + password + #"))[*_`"']*$"#,
             options: [.caseInsensitive]
         )
     }()
@@ -305,15 +302,18 @@ struct TextWithPlainLabels {
 
     /// Second words of a label before the name of an app: "**Password manager**:LastPass".
     private static let appWords: Set<String> = ["manager", "managers", "app", "apps", "vault", "tool", "generator", "keeper", "менеджер"]
-    /// Before a date: "**Password updated**:2024-03-15".
+    /// Before a date: "**Password updated**:2024-03-15". Not "set" and "reset":
+    /// behind "**Password reset**:" people write the new password, and it can be a birthday.
     private static let dateWords: Set<String> = [
-        "updated", "changed", "expires", "expired", "expiry", "expiration", "created", "modified", "rotated", "reset", "issued", "set",
+        "updated", "changed", "expires", "expired", "expiry", "expiration", "created", "modified", "rotated", "issued",
     ]
     private static let date = try! NSRegularExpression(pattern: #"^(?:[0-9]{4}[-./][0-9]{1,2}[-./][0-9]{1,2}|[0-9]{1,2}[-./][0-9]{1,2}[-./](?:[0-9]{2}){1,2})(?:T[0-9:.]{4,12}Z?)?$"#)
     /// Before a standard or the place of a file: "**Password policy**:NIST-800-63B",
     /// "**Password file**:/etc/passwd".
     private static let ruleWords: Set<String> = ["policy", "policies", "rule", "rules", "requirement", "requirements", "standard", "standards", "guideline", "guidelines"]
+    private static let standard = try! NSRegularExpression(pattern: #"^(?:NIST|ISO|IEC|SP|PCI|DSS|OWASP|ASVS|CIS|BSI|FIPS|SOC|HIPAA)(?:[ \-/.,0-9][A-Zv0-9\-/.,]*)?$"#)
     private static let fileWords: Set<String> = ["file", "files", "path", "folder", "location"]
+    private static let file = try! NSRegularExpression(pattern: #"^(?:/[^/]+/|~/|\.{1,2}/|[A-Za-z]:[\\/])"#)
 
     /// Is `value` behind a label a password? `word` is the last word of the label.
     private static func isValue(_ value: Substring, after word: Substring) -> Bool {
@@ -322,10 +322,10 @@ struct TextWithPlainLabels {
         guard PasswordDetector.isValueAfterMarkedLabel(value), !["1password", "1password.com"].contains(plain.lowercased()) else { return false }
         let label = word.lowercased().trimmingCharacters(in: .punctuationCharacters)
         // Names of apps have only letters ("LastPass", "KeePassXC", "Bitwarden.com,LastPass").
-        if appWords.contains(label) { return !plain.allSatisfy { $0.isLetter || ".,/&".contains($0) } }
-        if dateWords.contains(label) { return date.firstMatch(in: plain, range: NSRange(location: 0, length: (plain as NSString).length)) == nil }
-        if ruleWords.contains(label) { return !plain.allSatisfy { $0.isLetter || $0.isNumber || "-.,/".contains($0) } }
-        if fileWords.contains(label) { return !["/", "~/", "./", "../", "C:"].contains { plain.hasPrefix($0) } }
+        if appWords.contains(label) { return !plain.allSatisfy { $0.isLetter || ".,/".contains($0) } }
+        for (words, pattern) in [(dateWords, date), (ruleWords, standard), (fileWords, file)] where words.contains(label) {
+            return pattern.firstMatch(in: plain, range: NSRange(location: 0, length: (plain as NSString).length)) == nil
+        }
         return true
     }
 
