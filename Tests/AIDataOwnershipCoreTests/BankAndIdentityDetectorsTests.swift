@@ -237,7 +237,7 @@ struct PassportDetectorTests {
         "passport photo PASSPORTS",          // letters only
         "passport 12345678",                 // 8 characters
         "passport 1234567890",               // 10 characters
-        "passport a12345678",                // lowercase
+        "passport aBc345678",                // mixed letters
         "passport ref ABC-12345678",         // glued to other characters
     ])
     func ignoresNonPassport(text: String) {

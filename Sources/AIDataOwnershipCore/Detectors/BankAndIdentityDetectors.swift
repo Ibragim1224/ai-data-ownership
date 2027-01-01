@@ -377,7 +377,8 @@ public struct BankAccountDetector: Detector {
 /// is within 40 characters.
 ///
 /// Also with Spanish and Russian words, and in the Russian printed forms: see
-/// `spanishAndRussianPassports`.
+/// `spanishAndRussianPassports`. Numbers like `K1234567`, `AB 1234567` and
+/// `k1234567`: see `passportsInLetterForms`.
 public struct PassportDetector: Detector {
     public let contextWindow: Int
     public init(contextWindow: Int = 40) { self.contextWindow = contextWindow }
@@ -413,6 +414,12 @@ public struct PassportDetector: Detector {
     }
 
     public func detect(in text: String) -> [DetectedMatch] {
+        passportsWithoutLetterForms(in: text) + passportsInLetterForms(in: text)
+    }
+
+    /// Everything except the forms that only count when no other detector
+    /// reports the number. `BankAccountDetector` uses this to compare.
+    func passportsWithoutLetterForms(in text: String) -> [DetectedMatch] {
         let english = englishPassports(in: text)
         return english + spanishAndRussianPassports(in: text, foundAlready: english)
     }

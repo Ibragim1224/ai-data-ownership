@@ -51,7 +51,8 @@ extension PassportDetector {
             + "|паспортны(?:е|х|ми|м)\(Piece.space)данны(?:е|х|ми|м)\(Piece.end)"
     }()
 
-    fileprivate static let anyWord = Piece.pattern([englishWord, spanishWord, russianWord])
+    /// Not private: PassportLetterForms.swift uses it too.
+    static let anyWord = Piece.pattern([englishWord, spanishWord, russianWord])
     private static let spanishOrRussianWord = Piece.pattern([spanishWord, russianWord])
     private static let onlyRussianWord = Piece.pattern([russianWord])
 }
@@ -219,7 +220,9 @@ extension BankAccountDetector {
         lazy var englishPassports = TextPositions(
             PassportDetector(contextWindow: contextWindow).englishPassports(in: text), in: text
         )
-        lazy var passports = TextPositions(PassportDetector(contextWindow: contextWindow).detect(in: text), in: text)
+        lazy var passports = TextPositions(
+            PassportDetector(contextWindow: contextWindow).passportsWithoutLetterForms(in: text), in: text
+        )
         lazy var passportWords = TextPositions(matchRanges(PassportDetector.anyWord, in: text))
 
         return matchRanges(Self.pattern, in: text).compactMap { match in
