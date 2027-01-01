@@ -300,7 +300,7 @@ extension PasswordDetector {
             case "”": marks.quotes.subtract(["”", "“"])
             case "’", "»": marks.quotes.remove(mark)
             case "(", "[":   // not the one in "it fails :( "
-                if place + 1 < line.count, line[place + 1].isWhitespace { break }
+                if place > 0, ":-=".contains(line[place - 1]), place + 1 < line.count, line[place + 1].isWhitespace { break }
                 marks.brackets.insert(mark == "(" ? ")" : "]")
             case ")", "]": marks.brackets.remove(mark)
             case ">" where place > 0:   // not "->" and "a > b"
@@ -376,16 +376,18 @@ extension PasswordDetector {
                     continue
                 }
                 // In "amy:Kot!55&pin=4829@db" it belongs to the password of a link,
-                // and "&otp=enabled" is a setting.
-                if text[range].contains("@") || !text[range].contains(where: \.isNumber) { continue }
+                // and "&otp=enabled" is a setting, but "&otp=KXQZPLMB" is a code.
+                let isWord = text[range].allSatisfy(\.isLetter) && text[range].contains(where: \.isLowercase)
+                if text[range].contains("@") || isWord { continue }
             }
             if let range = trimmed(range, in: text) {
                 secrets.append(RawValue(range: range, isQuoted: false))
             }
         }
-        // "Xk9" alone is too short for a password, so in "Xk9).mQ2v" the mark is a part of it.
+        // The link goes on behind this value, so in "(Server=db;Password=Xk9).mQ2v;Encrypt=True)"
+        // the ")" is a part of the password. In "[a](…?password=River22x),[b](…" a new one opens.
         var end = endOfLink(text[start..<place(next)])
-        if text[start..<end].count < minimumLength { end = place(next) }
+        if end < place(next), ")]".contains(text[end]), !text[end..<place(next)].contains(where: { "([{<\"'`“‘«".contains($0) }) { end = place(next) }
         return PartOfAList(value: RawValue(range: start..<end, isQuoted: false), whole: start..<word.endIndex, otherSecrets: secrets)
     }
 }

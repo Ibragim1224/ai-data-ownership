@@ -298,17 +298,24 @@ struct LinkAndCommandPasswordTests {
         #expect(scan("<td class=\"a\">https://fake.example/?password=River22x&client_secret=Blue!44zz</td><td>amy@fake-mail.com</td>") == ["password River22x", "password Blue!44zz", "email amy@fake-mail.com"])
     }
 
-    /// Two quotes stand for one in the password, "(" before a space opens nothing, and
-    /// "Xk9" alone is too short for a password.
+    /// Two quotes stand for one in the password, and ":( " opens nothing. A ")" ends the
+    /// first value only when something new opens before the next part.
     @Test func marksThatBelongToThePassword() {
         for (open, value) in [("'", "Pa''ssw0rd9"), ("\"", "Pa\"\"ssw0rd9"), ("'", "Summer2024''x"), ("\"", "Summer2024\"\"x"), ("it fails :( ", "Xk9).mQ2v"), ("it fails :( ", "Summer2024).x"),
-                              ("see [ ", "Summer2024].x"), ("(", "Xk9).mQ2v")] {
+                              ("it works =[ ", "Summer2024].x"), ("(", "Xk9).mQ2v"), ("(", "Summer2024).x")] {
             let end = open.count == 1 && open != "(" ? open : ""
             #expect(scan("\(open)Server=db;Password=\(value);Encrypt=True\(end)") == ["password \(value)"], "\(open)\(value)")
         }
         #expect(scan("\"Server=db;Password=River22x;SslPassword=Summer2024\"\"x\"") == ["password River22x", "password Summer2024\"\"x"])
         #expect(scan("{\"a\":\"https://fake.example/?password=River22x&client_secret=Blue!44zz\"\",\"b\":\"amy@fake-mail.com\"}") == ["password River22x", "password Blue!44zz", "email amy@fake-mail.com"])
-        #expect(scan("https://fake.example/?password=River22x&otp=enabled&pin=required&page=2") == ["password River22x"])
+        #expect(scan("sad :( https://fake.example/?password=River22x&client_secret=Summer2024).x&page=2") == ["password River22x", "password Summer2024).x"])
+        #expect(scan("foo( https://fake.example/?password=River22x&client_secret=Blue!44zz);x='amy@fake-mail.com'") == ["password River22x", "password Blue!44zz", "email amy@fake-mail.com"])
+        #expect(scan("[a](https://fake.example/?password=River22x),[b](https://fake.example/?x=1&y=2)") == ["password River22x"])
+        // A short password for tests does not hide the real one in the same line.
+        #expect(scan("[\"https://fake.example/?password=12345\",\"https://fake.example/?password=River22x&b=2\"]") == ["password River22x"])
+        #expect(scan("{\"dev\":\"Server=a;User=sa;Password=root\",\"mail\":\"amy@fake-mail.com\",\"prod\":\"Server=b;User=sa;Password=River22x;Encrypt=True\"}") == ["email amy@fake-mail.com", "password River22x"])
+        #expect(scan("https://fake.example/?password=River22x&otp=enabled&pin=Required&page=2") == ["password River22x"])
+        #expect(scan("https://fake.example/?password=River22x&otp=KXQZPLMB&pin=rex!dog&page=2") == ["password River22x", "password KXQZPLMB", "password rex!dog"])
     }
 
     /// A quote or "<" in an earlier value does not close or open anything.

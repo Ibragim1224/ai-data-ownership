@@ -125,18 +125,23 @@ struct KnownValue {
         }
     }
 
-    /// The long pieces inside a password or a key that look like a key: "q7Wm2…" in
-    /// "q7Wm2…!x" and in "q7Wm2….2FA". Only for chat titles: there the piece can
-    /// stand alone, and hiding too much is better than showing a private value.
+    /// The pieces inside a password or a key that are a key on their own: "q7Wm2…" in
+    /// "q7Wm2…!x" and in "q7Wm2….2FA". Only for chat titles, where the piece can stand
+    /// alone. The same test as for a key behind a name, so "imap.fake-mail.com" and
+    /// other names stay readable. A secret key of AWS always has 40 characters.
     var keysInside: [KnownValue] {
         guard kind == .password || kind == .apiKey else { return [] }
         var pieces: [Substring] = []
         for symbols in ["_-+/.~", "_-+/", "+/"] {
-            pieces += text.split { !($0.isASCII && ($0.isLetter || $0.isNumber)) && !symbols.contains($0) }
+            for piece in text.split(whereSeparator: { !($0.isASCII && ($0.isLetter || $0.isNumber)) && !symbols.contains($0) }) {
+                let isSymbol = { (c: Character) in symbols.contains(c) }
+                let inside = piece.drop(while: isSymbol)
+                let key = inside[..<(inside.lastIndex { !isSymbol($0) }.map(inside.index(after:)) ?? inside.startIndex)]
+                if key.utf8.count >= Self.minKeyLength, APIKeyDetector.looksRandom(key) { pieces.append(key) }
+                if symbols == "+/", piece.utf8.count == 40, piece.contains(where: \.isNumber), piece.contains(where: \.isUppercase) { pieces.append(piece) }
+            }
         }
-        return pieces
-            .filter { $0.utf8.count >= Self.minKeyLength && $0 != text && $0.contains(where: \.isNumber) && $0.contains(where: \.isLetter) }
-            .map { KnownValue(kind: .password, text: String($0), form: .exact, searchTexts: [String($0)]) }
+        return pieces.filter { $0 != text }.map { KnownValue(kind: kind, text: String($0), form: .exact, searchTexts: [String($0)]) }
     }
 
     // MARK: Is it the same value?

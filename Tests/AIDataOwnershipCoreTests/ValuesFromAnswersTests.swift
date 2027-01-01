@@ -412,14 +412,21 @@ struct ValuesFromAnswersReportTests {
         #expect(title("Is \(key) safe?", user("my password: \(key)!x")) == "Is ******** safe?")
         let double = "token=\(key)!token=\(key)a"
         #expect(title("\(key) or \(key)a", user("see \(double) ok"), answer("Your password \(double) is strong.")) == "******** or ********")
-        #expect(title("Is \(awsKey) safe?", user("SECRET_KEY=\(awsKey).2FA is on")) == "Is ******** safe?")
+        // A piece of a key shows its last 4 characters, like a key. And a whole key keeps its start.
+        #expect(title("Is \(awsKey) safe?", user("SECRET_KEY=\(awsKey).2FA is on")) == "Is ****h4Np safe?")
+        #expect(title("New key sk-proj-\(key)", user("my key is sk-proj-\(key)")) == "New key sk-...6Xz1")
+        // Without a long random piece, but 40 characters: a key of AWS can look like this.
+        let slashes = "q7Wm2kX9/pL4vN8rT+3bY6Xz1/Hc5Jd0Kf/9Lg2M"
+        #expect(title("Is \(slashes) safe?", user("SECRET_KEY=\(slashes).2FA is on")) == "Is ****Lg2M safe?")
         // 16 characters, and pieces with "-", "." and "_" in them or next to them.
-        for (inside, whole) in [("q7Wm2kX9pL4vN8rT", "q7Wm2kX9pL4vN8rT!x"), ("q7Wm-kX9p.L4vN-8rT3", "q7Wm-kX9p.L4vN-8rT3!x"),
-                                ("q7Wm-kX9p_L4vN-8rT3", "q7Wm-kX9p_L4vN-8rT3.River"), ("q7Wm/kX9p+L4vN/8rT3", "q7Wm/kX9p+L4vN/8rT3_River")] {
+        for (inside, whole) in [("q7Wm2kX9pL4vN8rT", "q7Wm2kX9pL4vN8rT!x"), ("q7Wm2kX9pL4v.N8-rT", "q7Wm2kX9pL4v.N8-rT!x"), ("q7Wm2kX9pL4v~N8-rT", "q7Wm2kX9pL4v~N8-rT!x"),
+                                ("q7Wm2kX9pL4v-N8_rT", "q7Wm2kX9pL4v-N8_rT.River"), ("q7Wm2kX9pL4v/N8+rT", "q7Wm2kX9pL4v/N8+rT_River"), (key, "\(key)/!x"), (key, "..\(key).!x"), (key, "x!+\(key)!x")] {
             #expect(title("Is \(inside) safe?", user("my password: \(whole)")) == "Is ******** safe?", "\(whole)")
         }
-        // Ordinary words and dates in a password stay readable.
-        for (inside, whole) in [("Barcelona", "Barcelona!Trip#22"), ("Summer2024", "Summer2024!Trip#22"), ("Internationalization", "Internationalization!22"), ("2024-12-31-2025-01", "2024-12-31-2025-01!x")] {
+        // Ordinary words, dates, names of servers and short pieces in a password stay readable.
+        for (inside, whole) in [("Barcelona", "Barcelona!Trip#22"), ("Summer2024", "Summer2024!Trip#22"), ("Internationalization", "Internationalization!22"), ("2024-12-31-2025-01", "2024-12-31-2025-01!x"),
+                                ("imap.fakemail2.com", "River#22,imap.fakemail2.com:993"), ("backup_2024-12-31.sql.gz", "backup_2024-12-31.sql.gz>out"), ("q7Wm2kX9pL4vN8r", "q7Wm2kX9pL4vN8r!x"),
+                                ("photo/summer/holiday/beach/family/albums", "River#22,photo/summer/holiday/beach/family/albums")] {
             #expect(title("About \(inside) help", user("my password: \(whole)")) == "About \(inside) help", "\(whole)")
         }
     }
