@@ -136,6 +136,8 @@ struct TextWithPlainLabels {
             if match.kind == .apiKey, let password = overlapping.first(where: {
                 plain[$0].kind == .password && after[$0].lowerBound <= range.lowerBound && after[$0].upperBound >= range.upperBound
             }) {
+                // It can also cover an email address in front of the key.
+                while let last = result.last, last.bytes.upperBound > after[password].lowerBound { result.removeLast() }
                 result.append((.password, after[password]))
                 passwordEnd = after[password].upperBound
                 continue

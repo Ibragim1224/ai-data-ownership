@@ -11,7 +11,8 @@ import Foundation
 // Both need a value that looks random. "hf_xxxxxxxx" and "YOUR_API_KEY" are
 // examples from instructions.
 
-/// Finds random values behind a name (2.). It is a detector of its own at the end
+/// Finds random values behind a name (2.), and the secret key of AWS, which has no
+/// shape of its own. It is a detector of its own at the end
 /// of the list: when an earlier one finds the same value, that one wins. So the
 /// value in "clave secreta: …" or "contraseña del token: …" stays a password,
 /// which is hidden completely.
@@ -48,9 +49,11 @@ extension APIKeyDetector {
         partsWithLongValues(of: text).flatMap { keys(in: text, $0) }
     }
 
-    /// The random values behind a name, in text order. Values can overlap.
+    /// The random values behind a name, in text order. Values can overlap: a secret
+    /// key of AWS comes before a longer value that starts at the same place.
     static func valuesBehindNames(in text: String) -> [Range<String.Index>] {
-        partsWithLongValues(of: text).flatMap { namedValues(in: text, $0) }.sorted { $0.lowerBound < $1.lowerBound }
+        partsWithLongValues(of: text).flatMap { namedValues(in: text, $0) }
+            .sorted { ($0.lowerBound, $0.upperBound) < ($1.lowerBound, $1.upperBound) }
     }
 
     /// Every key is at least 16 characters long and has no spaces. Most messages
@@ -93,9 +96,6 @@ extension APIKeyDetector {
             let group = (1..<match.numberOfRanges).first { match.range(at: $0).location != NSNotFound } ?? 0
             if let range = Range(match.range(at: group), in: text), !isExample(text[range]), !isNameWithHyphens(text[range]) { found.append(range) }
         }
-        for match in matches(awsPair) + matches(awsSecret) {
-            if let range = Range(match.range(at: 1), in: text), !isExample(text[range]) { found.append(range) }
-        }
         for match in matches(telegram) {
             guard let range = Range(match.range(at: 1), in: text), !isExample(text[range]) else { continue }
             guard text[range].contains(where: \.isUppercase), text[range].contains(where: \.isLowercase) else { continue }
@@ -120,6 +120,9 @@ extension APIKeyDetector {
             }
         }
         var found: [Range<String.Index>] = []
+        for match in matches(awsPair, in: part) + matches(awsSecret, in: part) {
+            if let range = Range(match.range(at: 1), in: text), !isExample(text[range]) { found.append(range) }
+        }
         for match in around.flatMap({ matches(named, in: $0) }) + matches(authorization, in: part) {
             guard let name = Range(match.range, in: text), let range = Range(match.range(at: 1), in: text) else { continue }
             if looksRandom(text[range]), !isEmailName(range, in: text), !isPublicName(name.lowerBound..<range.lowerBound, in: text) { found.append(range) }
@@ -127,14 +130,24 @@ extension APIKeyDetector {
         return found
     }
 
-    /// "NEXT_PUBLIC_WEATHER_API_KEY=…", "publicApiKey": everybody can see these.
+    /// "NEXT_PUBLIC_WEATHER_API_KEY=…", "publicApiKey", "public access token: …",
+    /// "API key (public): …": everybody can see these. But "API key for my public
+    /// repo: …" and "GitHub token (public repo access): …" are secret.
     /// The rule for the names starts at "API_KEY", so the word is read from its start.
     private static func isPublicName(_ name: Range<String.Index>, in text: String) -> Bool {
-        let start = text[..<name.lowerBound].suffix(100).reversed().prefix { $0.isLetter || $0.isNumber || $0 == "_" || $0 == "-" }.endIndex.base
-        return has(publicPart, text[start..<name.upperBound])
+        let inFront = text[..<name.lowerBound].suffix(100)
+        let start = inFront.reversed().prefix { $0.isLetter || $0.isNumber || $0 == "_" || $0 == "-" }.endIndex.base
+        let whole = text[start..<name.upperBound]
+        let end = purpose.firstMatch(in: String(whole), range: NSRange(location: 0, length: whole.utf16.count)).map { whole.utf16.index(whole.startIndex, offsetBy: $0.range.location) }
+        return has(publicPart, whole[..<(end ?? whole.endIndex)]) || has(publicBefore, inFront) || has(publicBehind, whole)
     }
+    /// "for my shop", "(read only)"
+    private static let purpose = try! NSRegularExpression(pattern: #"[ \t](?:\(|(?:for|para|de|для|от)[ \t])"#, options: [.caseInsensitive])
+    private static let publicBefore = try! NSRegularExpression(
+        pattern: #"\b(?:public|publishable)[ \t](?:(?:api|key|test|live)[ \t]){0,2}$"#, options: [.caseInsensitive])
+    private static let publicBehind = try! NSRegularExpression(pattern: #"\((?:public|publishable)(?:[ \t](?:key|token))?\)"#, options: [.caseInsensitive])
     private static let publicPart = try! NSRegularExpression(
-        pattern: "(?:(?<![A-Za-z])(?:[Pp]ublic|PUBLIC|[Pp]ublishable|PUBLISHABLE)|(?<=[a-z0-9])(?:Public|Publishable))(?![a-z])")
+        pattern: "(?<![A-Za-z])(?:public(?![a-z])|PUBLIC(?![A-Z])|publishable|PUBLISHABLE)|Public(?![a-z])|Publishable")
 
     /// "token: a8f3k2j9x7q1m5z8w2@fake-mail.com" is an email address. In a link,
     /// "https://x-access-token:a8f3…@github.com", the value is a key.
@@ -202,16 +215,17 @@ extension APIKeyDetector {
     private static let names: String = {
         // `clear` also counts in a link: "?api_key=…". The link in an email with
         // "?token=…" usually works once, so it stays quiet.
-        // These are not secret: "next_page_token", "csrf token", "NEXT_PUBLIC_MAP_KEY",
+        // These are not secret: "next_page_token", "csrf token", "SITE_KEY",
         // and right before "token" also "nextToken" and "client token".
-        let notSecret = "(?:hash|csrf|xsrf|page|continuation|sync|cursor|cancel|pad|eos|bos|unk|upload|device|push|fcm|apns|registration|public|publishable|site|cache|idempotency)"
-        let notBefore = "(?:" + notSecret + "|next|skip|pagination|client)"
-        let clear = #"(?<!public )(?<!publishable )(?:(?:api|jwt|bot)[ _\-]?(?:key|token|secret)|(?:secret|access|auth|account|signing|encryption|master|service)[ _\-]?key(?:[ _\-]?base)?"#
+        let notSecret = "(?:hash|csrf|xsrf|page|continuation|sync|cursor|cancel|pad|eos|bos|unk|upload|device|push|fcm|apns|registration|site|cache|idempotency|authenticity)"
+        let partOfAList = "(?:next|skip|pagination|client)"
+        let notBefore = "(?:" + notSecret + "|" + partOfAList + ")"
+        let clear = #"(?:(?:api|jwt|bot)[ _\-]?(?:key|token|secret)|(?:secret|access|auth|account|signing|encryption|master|service)[ _\-]?key(?:[ _\-]?base)?"#
             + #"|(?:access|auth|bearer|refresh|session|deploy|personal|private)[ _\-]?token|(?:client|app|consumer|webhook|signing|shared|token)[ _\-]?secret)"#
         let start = #"(?:(?<![\p{L}0-9_\-?&])|(?<=[ \t]--))"#
         // "SORT_KEY" and "FOREIGN_KEY" belong to a database, "S3_OBJECT_KEY" is a file.
-        let inCode = start + #"(?![A-Za-z0-9_\-]{0,60}?(?<![A-Za-z0-9])(?:\#(notSecret)[_\-]|\#(notBefore)[_\-]token|(?:sort|partition|foreign|object)[_\-]key))(?:(?:[A-Za-z0-9]{1,20}[_\-]){1,5}(?:token|secret)|(?-i:(?:[A-Z0-9]{1,20}_){1,5}KEY))"#
-            + #"|(?<![\p{L}0-9?&])(?!\#(notBefore)token)(?-i:[a-z]{2,15}(?:Token|Secret))"#
+        let inCode = start + #"(?![A-Za-z0-9_\-]{0,60}?(?<![A-Za-z0-9])(?:\#(notSecret)[_\-]|\#(partOfAList)[_\-]token|(?:sort|partition|foreign|object)[_\-]key))(?:(?:[A-Za-z0-9]{1,20}[_\-]){1,5}(?:token|secret)|(?-i:(?:[A-Z0-9]{1,20}_){1,5}KEY))"#
+            + #"|(?<![\p{L}0-9?&])(?!\#(notBefore)token)(?-i:[a-z]{1,15}(?:Token|Secret))"#
         return "(?:" + clear + "|" + start + #"(?:(?<!(?<!\p{L})\#(notBefore)(?: key)?[ \t])token(?: de acceso)?|secret)|"# + inCode
             + #"|clave (?:de )?(?:la )?api|секретн(?:ый|ого|ым) ключ(?:ом|а)?|ключ[ \-]api|api[ \-]ключ|(?<!\p{L})токен(?: доступа)?)"#
     }()
@@ -226,7 +240,7 @@ extension APIKeyDetector {
     )
 
     private static let authorization = try! NSRegularExpression(
-        pattern: #"(?:\bbearer[ \t]+|authorization["']?[ \t]*[:=][ \t]*["']?(?:(?:basic|token|bearer|apikey)[ \t]+)?)([A-Za-z0-9][A-Za-z0-9_\-.+/~]{14,300}[A-Za-z0-9]={0,2})(?![A-Za-z0-9_\-+/~(])"#,
+        pattern: #"(?:\bbearer[ \t]+|authorization["']?[ \t]*[:=][ \t]*["']?(?:basic[ \t]+)?)([A-Za-z0-9][A-Za-z0-9_\-.+/~]{14,300}[A-Za-z0-9]={0,2})(?![A-Za-z0-9_\-+/~(])"#,
         options: [.caseInsensitive]
     )
 
@@ -243,10 +257,11 @@ extension APIKeyDetector {
     private static let codeWord = try! NSRegularExpression(
         pattern: #"token|secret|key|api|env|config|process|value|param|string|variable|default|production|staging|function|request|response|version|account|service|client|server"#,
         options: [.caseInsensitive])
-    /// Not secret: Stripe's public and test keys, the address of a crypto token,
+    /// Not secret: the public and test keys of Stripe, the public ones of Supabase
+    /// and Mapbox, the address of a crypto token,
     /// and the first part of a JSON Web Token ("Bearer eyJhbGci…"), which only
     /// says how the rest is signed: {"alg":…, {"typ":…, {"kid":…, {"x5t":….
-    private static let publicValue = try! NSRegularExpression(pattern: #"^(?:pk_|[sr]k_test_|0x[0-9a-fA-F]{40}$|eyJ(?:hbGciOi|0eXAiOi|raWQiOi|4NXQiOi)[A-Za-z0-9_\-]*\.?$)"#)
+    private static let publicValue = try! NSRegularExpression(pattern: #"^(?:pk_|pk\.eyJ|sb_publishable_|[sr]k_test_|0x[0-9a-fA-F]{40}$|eyJ(?:hbGciOi|0eXAiOi|raWQiOi|4NXQiOi)[A-Za-z0-9_\-]*\.?$)"#)
 
     private static func has(_ pattern: NSRegularExpression, _ value: Substring) -> Bool {
         let string = String(value)

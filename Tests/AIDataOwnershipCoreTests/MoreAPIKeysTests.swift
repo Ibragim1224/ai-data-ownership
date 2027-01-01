@@ -30,7 +30,7 @@ struct MoreAPIKeysTests {
         "dop_v1_" + hex(64), "doo_v1_" + hex(64), "dor_v1_" + hex(64), "shpat_" + hex(32), "shpca_" + hex(32), "shppa_" + hex(32), "shpss_" + hex(32), "sb_secret_" + random(22) + "_" + random(8), "dapi" + hex(32), "dapi" + hex(32) + "-2", "ntn_" + random(46), "secret_" + random(43), "lin_api_" + random(40), "sbp_" + hex(40),
         "figd_" + random(40), "PMAK-" + hex(24) + "-" + hex(34), "pat" + random(14) + "." + hex(64), "sq0atp-" + random(22),
         "eyJhbGciOiJIUzI1NiJ9." + "eyJzdWIiOiJ1c2VyLTQ4MjEifQ." + random(43),
-        "MTA1Njg3ODk5MTIzNDU2Nzg5.GxYz12." + random(38), "ODc2NTQzMjEwOTg3NjU0MzIx.GxYz12." + random(27), "MTA1Njg3ODk5MTIzNDU2Nzg5MA.GxYz12." + random(38),
+        "MTA1Njg3ODk5MTIzNDU2Nzg5.GxYz12." + random(38), "ODc2NTQzMjEwOTg3NjU0MzIx.GxYz12." + random(27), "MTA1Njg3ODk5MTIzNDU2Nzg5MA.GxYz12." + random(38), "MTA1Njg3ODk5MTIzNDU2Nzg5MDE.GxYz12." + random(40), "glpat-" + random(27) + ".kzmwqrtv1",
     ]
 
     @Test(arguments: shapes)
@@ -59,6 +59,15 @@ struct MoreAPIKeysTests {
         #expect(scan("aws_secret_access_key = \(secret)") == ["apiKey \(secret)"])
         #expect(scan("AWS_SECRET_ACCESS_KEY=\"\(secret)\"") == ["apiKey \(secret)"])
         #expect(scan("Secret access key: \(secret)x") == ["apiKey \(secret)x"], "41 characters: not from Amazon, but a random value")
+        // Also with the key ID of a session, and with five characters between them.
+        #expect(scan("ASIA\(id.dropFirst(4)) ,; :\(secret)") == ["apiKey \(secret)"])
+        for start in ["x\(id)", String(id.dropLast(5)), id + "Q"] { #expect(scan("\(start),\(secret)") == [], "\(start)") }
+        for length in [39, 41] { #expect(scan("\(id),\(Self.random(length))") == ["apiKey \(id)"], "\(length)") }
+        // Behind its name the value does not have to look random.
+        let words = "correct/Horse/battery/Staple/river/Sunday"
+        #expect(scan("secret_access_key\" : = ' \"\(words.prefix(40))") == ["apiKey \(words.prefix(40))"])
+        #expect(scan("secret_access_key\"  :  =  \"\(words.prefix(40))") == ["apiKey \(words.prefix(40))"] && scan("secret_access_key\"  :  =   \"\(words.prefix(40))") == [])
+        #expect(scan("secret key: \(words.prefix(39))") == [] && scan("secret key: \(words)") == [])
     }
 
     @Test func telegramBot() {
@@ -73,6 +82,44 @@ struct MoreAPIKeysTests {
         #expect(scan("both are \(other)") == [])
         #expect(scan("my chatbot uses \(other)") == ["apiKey \(other)"])
         #expect(scan("bot token 7123456:the_name_of_a_long_setting_in_v2") == [])
+    }
+
+    /// The start of a key, the shortest length of the rest, and what stands behind it.
+    static let lengths: [(String, String, Int, String)] = [
+        ("ghu_", mixed, 36, ""), ("ghs_", mixed, 10, "." + random(30)), ("ghs_" + random(12) + ".", mixed, 21, ""), ("glpat-", mixed, 20, ""), ("xoxc-", mixed, 20, ""), ("xapp-1-", mixed, 20, ""),
+        ("hf_", mixed, 30, ""), ("SG.", mixed, 16, "." + random(40)), ("SG." + random(22) + ".", mixed, 30, ""), ("npm_", mixed, 36, ""), ("pypi-AgE", mixed, 50, ""), ("GOCSPX-", mixed, 20, ""),
+        ("gsk_", mixed, 40, ""), ("xai-", mixed, 40, ""), ("pplx-", mixed, 40, ""), ("r8_", mixed, 30, ""), ("whsec_", mixed, 24, ""), ("dop_v1_", hex32, 40, ""), ("shpat_", hex32, 32, ""), ("dapi", hex32, 32, ""),
+        ("ntn_", mixed, 40, ""), ("lin_api_", mixed, 30, ""), ("sbp_", hex32, 40, ""), ("sb_secret_", mixed, 20, ""), ("figd_", mixed, 30, ""), ("secret_", mixed, 43, ""),
+        ("PMAK-", hex32, 24, "-" + hex(34)), ("PMAK-" + hex(24) + "-", hex32, 34, ""), ("pat", mixed, 14, "." + hex(64)), ("pat" + random(14) + ".", hex32, 64, ""), ("sq0atp-", mixed, 20, ""),
+        ("eyJ", mixed, 10, ".eyJ" + random(20) + "." + random(30)), ("eyJ" + random(20) + ".eyJ", mixed, 10, "." + random(30)), ("eyJ" + random(20) + ".eyJ" + random(20) + ".", mixed, 20, ""),
+        ("MTA1Njg3ODk5MTIzNDU2Nzg5.", mixed, 6, "." + random(38)), ("MTA1Njg3ODk5MTIzNDU2Nzg5.GxYz12.", mixed, 27, ""), ("7123456:AA", mixed, 28, ""),
+    ]
+
+    @Test(arguments: lengths.indices)
+    func shortestKey(number: Int) {
+        let (start, source, length, end) = Self.lengths[number]
+        func value(_ length: Int) -> String { String(String(repeating: source, count: 1 + length / source.count).prefix(length)) }
+        #expect(scan("here is \(start + value(length) + end) ok") == ["apiKey \(start + value(length) + end)"])
+        #expect(!scan("here is \(start + value(length - 1) + end) ok").contains("apiKey \(start + value(length - 1) + end)"), "too short: \(start)")
+    }
+
+    /// Here only one length is a key.
+    @Test func exactLengths() {
+        for key in ["dapi" + Self.hex(33), "sbp_" + Self.hex(41), "secret_" + Self.random(44), "PMAK-" + Self.hex(25) + "-" + Self.hex(34), "PMAK-" + Self.hex(24) + "-" + Self.hex(35), "pat" + Self.random(15) + "." + Self.hex(64),
+                    "pat" + Self.random(14) + "." + Self.hex(65), "MTA1Njg3ODk5MTIzNDU2Nzg5.GxYz123." + Self.random(38), "MTA1Njg3ODk5MTIzNDU2Nzg5.GxYz12." + Self.random(41), "7123456:AA" + Self.random(49), "MTA1Njg3ODk5MTIz.GxYz12." + Self.random(38), "sq0ab-" + Self.random(22), "sq0abcd-" + Self.random(22),
+                    "71928:AA" + Self.random(33), "7192837465012:AA" + Self.random(33)] {
+            #expect(scan("here is \(key) ok") == [], "\(key)")
+        }
+        #expect(scan("run 719283746501:AA\(Self.random(48)) now") == ["apiKey 719283746501:AA\(Self.random(48))"])
+        #expect(scan("run x7192837465:AA\(Self.random(33)) now") == [])
+        #expect(scan("glpat-\(Self.random(20)).1 ok") == ["apiKey glpat-\(Self.random(20))"])
+        // The links of Slack and Discord.
+        for (link, value) in [("hooks.slack.com/services/T0AB1/B0EF45GH6/", 24), ("hooks.slack.com/services/T0AB12CD3/B0EF4/", 24), ("hooks.slack.com/services/T0AB12CD3/B0EF45GH6/", 15), ("discord.com/api/webhooks/10482938475610/", 68), ("discord.com/api/webhooks/104829384756102938/", 49), ("discord.com/api/webhooks/10482938475610293811223/", 68)] {
+            #expect(scan("https://\(link)\(Self.random(value))") == [], "\(link)")
+        }
+        for (link, value) in [("hooks.slack.com/services/T0AB12/B0EF45/", 16), ("discord.com/api/webhooks/104829384756102/", 50), ("discord.com/api/webhooks/1048293847561029381122/", 50)] {
+            #expect(scan("https://\(link)\(Self.random(value))") == ["apiKey \(Self.random(value))"], "\(link)")
+        }
     }
 
     static let noKeys: [String] = [
@@ -103,14 +150,19 @@ struct MoreAPIKeysTests {
         "https://fake.example/v1?api_key=@&units=metric", "secret key: @", "SECRET_KEY = \"@\"", "secret_key_base: @", "access_token=@", "accessToken: \"@\"", "auth token: @", "authToken='@'",
         "refresh_token: @", "bot token: @", "session token: @", "client_secret: @", "clientSecret: '@'", "webhook secret: @", "jwt_secret=@", "jwt key: @", "bot secret: @", "token: @",
         "signing key: @", "service key: @", "account key: @", "master key: @", "encryption key: @", "deploy token: @", "personal token: @", "private token: @", "app secret: @", "consumer secret: @", "signing secret: @", "shared secret: @", "token secret: @",
-        "API key for Weather: @", "API key for my new shop: @", "my API key for the project is @", "api key for my shop.com = @", "**API key for Weather**: @", "token de acceso para la tienda: @", "vercel --token @", "tool --secret=@", "{\"token\":\"@\"}", "my token is @", "secret: @",
+        "API key for Weather: @", "API key de mi tienda: @", "API key от сайта: @", "токен доступа: @", "api_key -> @", "Authorization: apikey @", "Authorization: ApiKey @", "tool --my-app-token @", "WEBSITE_TOKEN=@", "HOMEPAGE_KEY=@", "slackSecret: @", "averylongnamefoToken: @", "с секретным ключом: @", "clave api para mi tienda es @", "ключ API для сайта это @",
+        "@@@@@_KEY=@".replacingOccurrences(of: "@@@@@", with: Array(repeating: String(repeating: "A", count: 20), count: 5).joined(separator: "_")),
+        // The most marks, spaces and lines that can stand between the name and the value.
+        "api key\"'`* (12345678901234567890)\"'`*        :\"'`*        \n        \n        ```javascript\n        \"'`*@",
+        "api key for 12345678901234567890 12345678901234567890 12345678901234567890\"'`*        is\"'`*        \n        \"'`*@",
+        "api key\"'`*        =\"'`*        @", "API key for my new shop: @", "my API key for the project is @", "api key for my shop.com = @", "**API key for Weather**: @", "token de acceso para la tienda: @", "vercel --token @", "tool --secret=@", "{\"token\":\"@\"}", "my token is @", "secret: @",
         "VERCEL_TOKEN=@", "notion_token = @", "slackToken: '@'", "MAPS_KEY=@", "my-app-secret: @",
         "Authorization: Bearer @", "curl -H \"Authorization: Bearer @\" https://fake.example", "-H 'Authorization: token @'", "authorization: @", "Bearer @",
         "API key:\n\n@", "Here is your API key:\n\n```\n@\n```", "**Token:**\n```text\n@\n```", "API key:\r\n\r\n    @", "website token: @", "iPad token: @", "NEXT_AUTH_SECRET=@", "NEXT_PRIVATE_TOKEN=@",
         "mi clave api es @", "clave de la API: @", "token de acceso: @", "ключ API: @", "API-ключ: @", "токен: @", "мой токен это @", "API ключ для сайта: @", "секретный ключ: @", "секретного ключа: @", "token (new): @",
     ])
     func valueBehindAName(form: String) {
-        for value in [Self.hex32, Self.random(32), "e7a1b2c4-93d5-4f60-8a7b-1c2d3e4f5a6b", "e7a1b2c4-93d5-4f60-8a7b-120984657731", "key-" + Self.hex(32), "Zx9-Qw3_Er5" + Self.random(24)] {
+        for value in [Self.hex32, Self.random(32), "e7a1b2c4-93d5-4f60-8a7b-1c2d3e4f5a6b", "e7a1b2c4-93d5-4f60-8a7b-120984657731", "key-" + Self.hex(32), "Zx9-Qw3_Er5" + Self.random(24), Self.random(22) + "=="] {
             let text = form.replacingOccurrences(of: "@", with: value)
             #expect(scan(text) == ["apiKey \(value)"], "\(text)")
         }
@@ -130,13 +182,33 @@ struct MoreAPIKeysTests {
     }
 
     /// A password stays a password: nothing of it is shown.
-    @Test(arguments: ["clave secreta: @", "mi clave secreta es @", "contraseña del token: @", "contraseña de la api key: @", "password: @", "**contraseña del token:** @", "__Contraseña del token__: @", "**clave secreta:** `@`"])
+    @Test(arguments: ["clave secreta: @", "mi clave secreta es @", "contraseña del token: @", "contraseña de la api key: @", "contraseña del secret access key: @", "пароль от secret key: @", "password: @", "**contraseña del token:** @", "__Contraseña del token__: @", "**clave secreta:** `@`"])
     func passwordsStayPasswords(form: String) {
-        for value in [Self.random(20), Self.hex32] {
+        for value in [Self.random(20), Self.hex32, Self.random(40)] {
             #expect(scan(form.replacingOccurrences(of: "@", with: value)) == ["password \(value)"], "\(form)")
         }
         #expect(scan("**contraseña del token:** \(Self.random(20))#22 ok") == ["password \(Self.random(20))#22"])
         #expect(scan("**password:** sk-\(Self.random(20))") == ["apiKey sk-\(Self.random(20))"], "as before")
+        // The password covers the email address too.
+        let all = "amy@fake-mail.com token: \(Self.random(22))"
+        #expect(scan("**Password:** \"\(all)\"") == ["password \(all)"])
+        #expect(Masker.maskTitle("**Password:** \"\(all)\"", detectors: AIDataOwnershipCore.defaultDetectors).contains("amy") == false)
+    }
+
+    /// "public" in the name, not in what the key is for.
+    @Test func publicNames() {
+        let value = Self.random(22)
+        for name in ["API key for my public repo", "my GitHub token (public repo access)", "token for public api", "API key (for the public site)", "my public repo needs this token", "clave de la API para mi public repo"] {
+            #expect(scan("\(name): \(value)") == ["apiKey \(value)"], "\(name)")
+        }
+        for name in ["API key para public repo", "API key de public repo", "API key для public repo", "API key от public repo", "REPUBLIC_API_KEY", "PUBLICATION_API_KEY", "publicationApiKey", "publication_api_key", "myPublicationApiKey"] {
+            #expect(scan("\(name): \(value)") == ["apiKey \(value)"], "\(name)")
+        }
+        for name in ["public api test token", "public key token", "myPublicToken", "public_token", "PUBLIC_TOKEN", "PUBLISHABLE_TOKEN", "publishable_token", "my_public_id_token", "PUBLIC_KEY", "public access token", "public bot token", "Public auth token", "API key (public)", "API key (Publishable)", "API key (public key)", "token (public token)", "public app secret", "public test api key", "public live api key", "public api access token", "NEXT_PUBLIC_API_KEY (for the shop)"] {
+            #expect(scan("\(name): \(value)") == [], "\(name)")
+        }
+        #expect(scan("SUPABASE_KEY=sb_publishable_\(value)_\(Self.random(8))") == [])
+        #expect(scan("MAPBOX_TOKEN=pk.eyJ1Ijoi\(Self.random(40)).\(value)") == [])
     }
 
     /// A key with a clear shape ends where its shape ends, also behind a name.
@@ -193,7 +265,7 @@ struct MoreAPIKeysTests {
         "api key: see section 12 of the manual", "access token expires in 3600 seconds", "the token is refreshed every 15 minutes", "API token limit is 128000", "max_tokens: 4096",
         "Authorization: Bearer <token>", "Authorization: Bearer YOUR_ACCESS_TOKEN_1234", "Bearer $TOKEN", "bearer of good news2024today", "api_key: \"\"", "token: 2024-12-31T14:12:58.123Z",
         "token: gpt-4o-mini-2024-07-18", "secret santa 2024-12-24", "api key - https://fake.example/docs/api2/keys3", "api_key: 1234567890abcdef12", "token: aaaaaaaaaaaaaaaa1111", "session token: abc123",
-        "api_key: 1a2b3c4d5e6f7a8b9c0d", "api_key=example-@", "token: YOUR-@", "api key: a2b4c-d3e5f-g6h7i", "token_@", "secret@", "my-api-key-@", "token: iOSAppOnAMacOrPC",
+        "api_key: 1a2b3c4d5e6f7a8b9c0d", "api_key=example-@", "token: YOUR-@", "api key: a2b4c-d3e5f-g6h7i", "token_@", "token____@", "микротокен: @", "secret@", "api_key: @(x)", "Bearer @(x)", "my-api-key-@", "token: iOSAppOnAMacOrPC",
         // other names
         "client_id: @", "api_key_id: @", "next_page_token: @", "nextPageToken: '@'", "csrf_token=@", "csrfToken: '@'", "X_CSRF_TOKEN=@", "NEXT_PUBLIC_MAP_KEY=@", "STRIPE_PUBLISHABLE_KEY=@", "device_token: @",
         "primary_key=@", "token count: @", "tokens: @", "https://fake.example/verify?token=@", "https://fake.example/x?a=1&token=@",
@@ -220,7 +292,37 @@ struct MoreAPIKeysTests {
         #expect(scan(form.replacingOccurrences(of: "@", with: Self.random(28))) == [])
     }
 
-    static let notSecret = ["hash", "csrf", "xsrf", "page", "continuation", "sync", "cursor", "cancel", "pad", "eos", "bos", "unk", "upload", "device", "push", "fcm", "apns", "registration", "public", "publishable", "site", "cache", "idempotency"]
+    /// A word of instructions or a well-known sample makes the whole value an example.
+    @Test(arguments: [
+        "example", "placeholder", "replace", "insert", "1234567890", "abcdefgh", "1a2b3c4d", "a1b2c3d4", "123e4567", "dXNlcjpwYXNz", "dXNlcm5hbWU6cGFzc", "YWxhZGRpbjpvcGVu", "QWxhZGRpbjpvcGVu", "AAHdqTcvCH1", "eyJzdWIiOiIxMjM0NTY3ODkw",
+        "your", "Your", "YOUR", "goes", "Goes", "GOES", "here", "Here", "HERE", "xxxx", "XXXX", "-ABC-DEF1234-",
+    ])
+    func samples(word: String) {
+        #expect(scan("api_key: \(Self.random(16))\(word)\(Self.hex(16))") == [])
+        #expect(scan("api_key: \(Self.random(16))\(Self.hex(16))") != [])
+    }
+
+    /// Names in code: one of these words in the longest piece.
+    @Test(arguments: [
+        "token", "secret", "key", "api", "env", "config", "process", "value", "param", "string", "variable", "default", "production", "staging", "function", "request", "response", "version", "account", "service", "client", "server",
+    ])
+    func wordsInCode(word: String) {
+        #expect(scan("api_key: q7Wm2Lk9\(word)8Vb4Nc8Xz1") == [])
+        #expect(scan("api_key: q7Wm\(word)-\(Self.random(24))") == ["apiKey q7Wm\(word)-\(Self.random(24))"], "not in the longest piece")
+    }
+
+    @Test func longestPiece() {
+        // 15 characters, next to another long value
+        #expect(scan("api_key: \(Self.random(15)) https://fake.example/a/long/link") == [] && scan("Bearer \(Self.random(15)) https://fake.example/a/long/link") == [])
+        #expect(scan("api_key: \(Self.random(12))xxx\(Self.hex(16))") == ["apiKey \(Self.random(12))xxx\(Self.hex(16))"])
+        #expect(scan("api_key: \(Self.random(12))XXX\(Self.hex(16))") == ["apiKey \(Self.random(12))XXX\(Self.hex(16))"])
+        // The address of a crypto token has 40 characters. The secret key of a wallet has 64.
+        #expect(scan("token: 0x\(Self.hex(36))") == ["apiKey 0x\(Self.hex(36))"] && scan("secret: 0x\(Self.hex(64))") == ["apiKey 0x\(Self.hex(64))"])
+        #expect(scan("api_key: q7Wm2Lk9Vb4-Nc8Xz1Rt6Yp") == [], "11 characters")
+        #expect(scan("api_key: q7Wm2Lk9Vb4N-Nc8Xz1Rt6Yp") == ["apiKey q7Wm2Lk9Vb4N-Nc8Xz1Rt6Yp"])
+    }
+
+    static let notSecret = ["hash", "csrf", "xsrf", "page", "continuation", "sync", "cursor", "cancel", "pad", "eos", "bos", "unk", "upload", "device", "push", "fcm", "apns", "registration", "site", "cache", "idempotency", "authenticity"]
 
     @Test(arguments: notSecret)
     func namesThatAreNotSecret(word: String) {
@@ -256,6 +358,16 @@ struct MoreAPIKeysTests {
         ("kQ-8mZ2q7Wm2\(random(20))", "****"), ("Zx9-Qw3_Er5\(random(24))", "****"), ("pat\(random(30))", "****"), ("my_\(random(24))", "****"),
         ("sb_secret_\(random(22))", "sb_..."), (hex(32), "****"), (random(32), "****"), ("e7a1b2c4-93d5-4f60-8a7b-1c2d3e4f5a6b", "****"),
     ]
+
+    @Test func everyKnownStart() {
+        for start in ["sk-", "sb_secret_", "sk_live_", "rk_test_", "pk_live_", "gho_", "github_pat_", "glrt-", "glagent-", "xoxb-", "xoxe.", "xapp-", "hf_", "SG.", "npm_", "pypi-", "GOCSPX-", "gsk_", "xai-", "pplx-", "r8_", "whsec_", "dop_v1_",
+                      "shpat_", "dapi", "ntn_", "lin_api_", "sbp_", "figd_", "secret_", "PMAK-", "pat\(Self.random(14)).", "sq0csp-", "key-", "AKIA", "ASIA", "AIza", "eyJ"] {
+            #expect(Masker.mask(start + Self.random(24), kind: .apiKey) == "\(start.prefix(3))...\(Self.random(24).suffix(4))", "\(start)")
+        }
+        for start in ["glx-", "glabcdef-", "shpa_", "shpabc_", "pat\(Self.random(12)).", "pat\(Self.random(15)).", "sq0ab-", "sq0abcd-", "sk_prod_", "my-"] {
+            #expect(Masker.mask(start + Self.random(24), kind: .apiKey) == "****\(Self.random(24).suffix(4))", "\(start)")
+        }
+    }
 
     @Test(arguments: masks)
     func mask(key: String, start: String) {
