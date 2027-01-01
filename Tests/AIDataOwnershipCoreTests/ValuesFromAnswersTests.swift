@@ -399,6 +399,31 @@ struct ValuesFromAnswersReportTests {
         #expect(result.findings.map(\.conversationTitle) == ["About ********"])
     }
 
+    /// The key alone in a title, when the chat has it inside a longer password or key.
+    @Test func aKeyInsideALongerValueIsMasked() {
+        let key = "q7Wm2kX9" + "pL4vN8rT" + "3bY6Xz1", awsKey = key + "Hc5Jd0Kf" + "9Lg2Mh4Np"
+        func title(_ title: String, _ messages: Message..., earlier: [Message] = []) -> String? {
+            let chat = Conversation(id: "c", title: title, createdAt: nil, updatedAt: nil, messages: messages, earlierMessages: earlier)
+            return report(chat).findings.first?.conversationTitle
+        }
+        let strong = answer("Your password \(key)!x is strong.")
+        #expect(title("Is \(key) safe?", user("my secret: \(key)!x"), strong) == "Is ******** safe?")
+        #expect(title("Is \(key) safe?", user("my password: \(key)!x"), strong, earlier: [user("my secret: \(key)!x", id: "e")]) == "Is ******** safe?")
+        #expect(title("Is \(key) safe?", user("my password: \(key)!x")) == "Is ******** safe?")
+        let double = "token=\(key)!token=\(key)a"
+        #expect(title("\(key) or \(key)a", user("see \(double) ok"), answer("Your password \(double) is strong.")) == "******** or ********")
+        #expect(title("Is \(awsKey) safe?", user("SECRET_KEY=\(awsKey).2FA is on")) == "Is ******** safe?")
+        // 16 characters, and pieces with "-", "." and "_" in them or next to them.
+        for (inside, whole) in [("q7Wm2kX9pL4vN8rT", "q7Wm2kX9pL4vN8rT!x"), ("q7Wm-kX9p.L4vN-8rT3", "q7Wm-kX9p.L4vN-8rT3!x"),
+                                ("q7Wm-kX9p_L4vN-8rT3", "q7Wm-kX9p_L4vN-8rT3.River"), ("q7Wm/kX9p+L4vN/8rT3", "q7Wm/kX9p+L4vN/8rT3_River")] {
+            #expect(title("Is \(inside) safe?", user("my password: \(whole)")) == "Is ******** safe?", "\(whole)")
+        }
+        // Ordinary words and dates in a password stay readable.
+        for (inside, whole) in [("Barcelona", "Barcelona!Trip#22"), ("Summer2024", "Summer2024!Trip#22"), ("Internationalization", "Internationalization!22"), ("2024-12-31-2025-01", "2024-12-31-2025-01!x")] {
+            #expect(title("About \(inside) help", user("my password: \(whole)")) == "About \(inside) help", "\(whole)")
+        }
+    }
+
     /// What the user wrote, the title, the masked title.
     static let overlaps: [(message: String, title: String, masked: String)] = [
         // A known value inside a match of the detectors: the whole match stays masked.

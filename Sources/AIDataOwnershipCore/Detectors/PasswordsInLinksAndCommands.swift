@@ -267,7 +267,11 @@ extension PasswordDetector {
 
         func end(_ value: Substring, at index: String.Index) -> Bool {
             let mark = value[index], behind = value[value.index(after: index)...]
-            if quotes.contains(mark) { return behind.first.map { !$0.isLetter && !$0.isNumber } ?? true }
+            if quotes.contains(mark) {
+                // In "Password=Pa""ssw0rd9" the two marks stand for one mark of the password.
+                let next = behind.first == mark ? behind.dropFirst().first : behind.first
+                return next.map { !$0.isLetter && !$0.isNumber } ?? true
+            }
             if brackets.contains(mark) { return behind.first.map { ",;:.<>()[]}|\"'`".contains($0) } ?? true }
             return isInTag && mark == "<" && behind.first == "/" && behind.dropFirst().first?.isLetter == true
         }
@@ -295,8 +299,9 @@ extension PasswordDetector {
             case "«": marks.quotes.insert("»")
             case "”": marks.quotes.subtract(["”", "“"])
             case "’", "»": marks.quotes.remove(mark)
-            case "(": marks.brackets.insert(")")
-            case "[": marks.brackets.insert("]")
+            case "(", "[":   // not the one in "it fails :( "
+                if place + 1 < line.count, line[place + 1].isWhitespace { break }
+                marks.brackets.insert(mark == "(" ? ")" : "]")
             case ")", "]": marks.brackets.remove(mark)
             case ">" where place > 0:   // not "->" and "a > b"
                 if line[place - 1].isLetter || line[place - 1].isNumber || "\"'".contains(line[place - 1]) { marks.isInTag = true }
@@ -370,13 +375,17 @@ extension PasswordDetector {
                     secrets.append(RawValue(range: digits.startIndex..<digits.endIndex, isQuoted: false))
                     continue
                 }
-                // In "amy:Kot!55&pin=4829@db" it belongs to the password of a link.
-                if text[range].contains("@") { continue }
+                // In "amy:Kot!55&pin=4829@db" it belongs to the password of a link,
+                // and "&otp=enabled" is a setting.
+                if text[range].contains("@") || !text[range].contains(where: \.isNumber) { continue }
             }
             if let range = trimmed(range, in: text) {
                 secrets.append(RawValue(range: range, isQuoted: false))
             }
         }
-        return PartOfAList(value: RawValue(range: start..<endOfLink(text[start..<place(next)]), isQuoted: false), whole: start..<word.endIndex, otherSecrets: secrets)
+        // "Xk9" alone is too short for a password, so in "Xk9).mQ2v" the mark is a part of it.
+        var end = endOfLink(text[start..<place(next)])
+        if text[start..<end].count < minimumLength { end = place(next) }
+        return PartOfAList(value: RawValue(range: start..<end, isQuoted: false), whole: start..<word.endIndex, otherSecrets: secrets)
     }
 }

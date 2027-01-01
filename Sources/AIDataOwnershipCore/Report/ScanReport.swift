@@ -360,7 +360,8 @@ extension ScanReport {
             for text in possible where finding.range.upperBound <= text.endIndex {
                 guard isBetweenCharacters(finding.range.lowerBound, of: text), isBetweenCharacters(finding.range.upperBound, of: text) else { continue }
                 if ValueFingerprint(String(text[finding.range]), kind: finding.kind) == finding.valueFingerprint {
-                    return KnownValue.values(kind: finding.kind, range: finding.range, in: text)
+                    let values = KnownValue.values(kind: finding.kind, range: finding.range, in: text)
+                    return values + (values.first?.keysInside ?? [])
                 }
             }
             return []

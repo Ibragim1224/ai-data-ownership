@@ -298,6 +298,19 @@ struct LinkAndCommandPasswordTests {
         #expect(scan("<td class=\"a\">https://fake.example/?password=River22x&client_secret=Blue!44zz</td><td>amy@fake-mail.com</td>") == ["password River22x", "password Blue!44zz", "email amy@fake-mail.com"])
     }
 
+    /// Two quotes stand for one in the password, "(" before a space opens nothing, and
+    /// "Xk9" alone is too short for a password.
+    @Test func marksThatBelongToThePassword() {
+        for (open, value) in [("'", "Pa''ssw0rd9"), ("\"", "Pa\"\"ssw0rd9"), ("'", "Summer2024''x"), ("\"", "Summer2024\"\"x"), ("it fails :( ", "Xk9).mQ2v"), ("it fails :( ", "Summer2024).x"),
+                              ("see [ ", "Summer2024].x"), ("(", "Xk9).mQ2v")] {
+            let end = open.count == 1 && open != "(" ? open : ""
+            #expect(scan("\(open)Server=db;Password=\(value);Encrypt=True\(end)") == ["password \(value)"], "\(open)\(value)")
+        }
+        #expect(scan("\"Server=db;Password=River22x;SslPassword=Summer2024\"\"x\"") == ["password River22x", "password Summer2024\"\"x"])
+        #expect(scan("{\"a\":\"https://fake.example/?password=River22x&client_secret=Blue!44zz\"\",\"b\":\"amy@fake-mail.com\"}") == ["password River22x", "password Blue!44zz", "email amy@fake-mail.com"])
+        #expect(scan("https://fake.example/?password=River22x&otp=enabled&pin=required&page=2") == ["password River22x"])
+    }
+
     /// A quote or "<" in an earlier value does not close or open anything.
     @Test func marksInAnEarlierValue() {
         #expect(scan("get('https://fake.example/?password=O'Neil77&client_secret=Blue!44zz',{'token':'amy@fake-mail.com'})") == ["password O'Neil77", "password Blue!44zz", "email amy@fake-mail.com"])
