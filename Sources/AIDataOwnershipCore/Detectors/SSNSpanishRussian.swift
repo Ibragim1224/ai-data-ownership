@@ -44,7 +44,7 @@ extension SSNDetector {
         var rules = SpanishRussianRules(text: text)
         // Only made when a number gets that far, and once per text.
         lazy var otherFindings = TextPositions(
-            Scanner.matches(of: AIDataOwnershipCore.defaultDetectors.filter { !($0 is SSNDetector) }, in: text), in: text
+            Scanner.matches(of: EmailDetector.NormalFormsOnly.allDetectors.filter { !($0 is SSNDetector) }, in: text), in: text
         )
 
         return candidates.compactMap { candidate in

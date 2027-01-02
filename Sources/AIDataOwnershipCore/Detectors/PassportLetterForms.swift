@@ -116,7 +116,7 @@ extension PassportDetector {
         // Without the SSN detector: an SSN has 9 digits, so it is never one of
         // these numbers. And it asks this detector, so that would never end.
         lazy var otherFindings = TextPositions(
-            Scanner.matches(of: AIDataOwnershipCore.defaultDetectors.filter {
+            Scanner.matches(of: EmailDetector.NormalFormsOnly.allDetectors.filter {
                 !($0 is PassportDetector) && !($0 is SSNDetector)
             }, in: text), in: text
         )

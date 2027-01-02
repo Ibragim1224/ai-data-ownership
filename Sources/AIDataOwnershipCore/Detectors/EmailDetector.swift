@@ -40,6 +40,11 @@ public struct EmailDetector: Detector {
     static let placeholderLastLabels: Set<String> = ["test", "invalid", "localhost", "example"]
 
     public func detect(in text: String) -> [DetectedMatch] {
+        addresses(in: text, onlyNormalForms: false)
+    }
+
+    /// - Parameter onlyNormalForms: leave out the forms in `isAddedForm`.
+    func addresses(in text: String, onlyNormalForms: Bool) -> [DetectedMatch] {
         let bytes = Array(text.utf8)
         var matches: [DetectedMatch] = []
 
@@ -56,7 +61,8 @@ public struct EmailDetector: Detector {
 
         var position = 0
         while let at = Self.nextAtSign(from: position, in: bytes) {
-            if let found = Self.address(around: at, in: bytes), found.lowerBound >= cursorOffset {
+            let address = onlyNormalForms ? Self.normalAddress(around: at, in: bytes) : Self.address(around: at, in: bytes)
+            if let found = address, found.lowerBound >= cursorOffset {
                 let lower = index(at: found.lowerBound)
                 let upper = index(at: found.upperBound)
                 matches.append(DetectedMatch(kind: .email, range: lower..<upper))

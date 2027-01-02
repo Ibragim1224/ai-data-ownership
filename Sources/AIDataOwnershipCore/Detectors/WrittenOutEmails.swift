@@ -211,7 +211,10 @@ extension EmailDetector {
     private static func hasEmailWord(before start: Int, in b: [UInt8]) -> Bool {
         let mail = Array("mail".utf8)
         var i = start - 1
-        while i >= 0, start - i <= maxEmailWordDistance + mail.count {
+        var characters = 0   // from `i` to the address. "ж" is one character, but two bytes.
+        while i >= 0 {
+            if b[i] & 0xC0 != 0x80 { characters += 1 }   // not the second, third or fourth byte of a character
+            if characters > maxEmailWordDistance + mail.count { return false }
             // "Here is my mail. Look at …": another sentence.
             if [dot, UInt8(ascii: "!"), UInt8(ascii: "?")].contains(b[i]), isSpace(b[i + 1]) { return false }
             if i + mail.count < start, zip(b[i...], mail).allSatisfy({ lowercased($0) == $1 }) {
@@ -260,6 +263,28 @@ extension EmailDetector {
     static func isAddedForm(_ address: Range<Int>, in b: [UInt8]) -> Bool {
         isWordCharacter(endingAt: address.lowerBound, in: b) || isWordCharacter(startingAt: address.upperBound, in: b)
             || !b[address].allSatisfy { isLocalByte($0) || $0 == atSign }
+    }
+
+    /// The address around `at` if it is in none of the added forms, or `nil`.
+    static func normalAddress(around at: AtSign, in b: [UInt8]) -> Range<Int>? {
+        guard at.form == .symbol, let found = address(around: at.range.lowerBound, in: b),
+              !isAddedForm(found, in: b) else { return nil }
+        return found
+    }
+
+    /// For rules that say "this number is red, unless another detector knows it".
+    /// The name of a normal address (`123456789@…`) is no account number. The
+    /// added forms must not hide a red number, so they are left out here:
+    /// "cuenta bancaria 123456789 [at] fake-bank [dot] com" stays a bank account.
+    struct NormalFormsOnly: Detector {
+        func detect(in text: String) -> [DetectedMatch] {
+            EmailDetector().addresses(in: text, onlyNormalForms: true)
+        }
+
+        /// `defaultDetectors`, but with this one for the email addresses.
+        static var allDetectors: [any Detector] {
+            AIDataOwnershipCore.defaultDetectors.map { $0 is EmailDetector ? NormalFormsOnly() : $0 }
+        }
     }
 
     // MARK: - The normal form

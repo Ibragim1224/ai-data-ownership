@@ -86,6 +86,13 @@ struct WrittenOutEmailTests {
         ("after the dot amy@fake-mail.com", "amy@fake-mail.com"),                       // "dot" is only a word here
         ("after the dot amy@fake-mail [dot] com", "amy@fake-mail [dot] com"),
         ("email " + String(repeating: "x", count: 38) + " amy at gmail dot com", "amy at gmail dot com"),   // 40 characters
+        // Characters count, not bytes: a Russian letter has two bytes.
+        ("мой email для связи по работе и учёбе: amy at gmail dot com", "amy at gmail dot com"),
+        ("email " + String(repeating: "ж", count: 38) + " amy at gmail dot com", "amy at gmail dot com"),
+        ("email " + String(repeating: "谢", count: 38) + " amy at gmail dot com", "amy at gmail dot com"),
+        // The longest gap and the longest name that count.
+        ("my email is amy   at gmail dot com", "amy   at gmail dot com"),
+        (String(repeating: "a", count: 64) + " [at] fake-mail [dot] com", String(repeating: "a", count: 64) + " [at] fake-mail [dot] com"),
     ]
 
     @Test(arguments: found.indices)
@@ -113,6 +120,8 @@ struct WrittenOutEmailTests {
         // No email word, or not near, or in another sentence.
         "amy at gmail dot com", "amy at gmail.com", "amy@gmail dot com", "amy [at] gmail dot com",
         "email " + String(repeating: "x", count: 39) + " amy at gmail dot com",   // 41 characters
+        "email " + String(repeating: "ж", count: 39) + " amy at gmail dot com",
+        "email " + String(repeating: "谢", count: 39) + " amy at gmail dot com",
         "I read my mail. Amy at yahoo dot com was there", "Did you mail? Amy at yahoo dot com",
         "gmail is amy at gmail dot com", "mailing amy at gmail dot com", "voicemail amy at gmail dot com",
         // Not a mail service.
@@ -215,6 +224,30 @@ struct WrittenOutEmailTests {
     func redBehindABoldLabelWins(index: Int) {
         let (text, expected) = Self.redBehindALabel[index]
         #expect(scan([(.user, text)]) == [expected])
+    }
+
+    /// A red number as the name of an address in one of the new forms stays red.
+    static let redNumberAsName: [(String, String)] = [
+        ("cuenta bancaria 123456789 [at] fake-bank [dot] com", "bankAccount 123456789"),
+        ("паспорт 123456789 [at] fake-mail [dot] com", "passport 123456789"),
+        ("паспорт 4510 123456 [at] fake-mail [dot] com", "passport 4510 123456"),
+        ("соцстрах 123-45-6789 [at] fake-mail [dot] com", "ssn 123-45-6789"),
+        ("passport K1234567 [at] fake-mail [dot] com", "passport K1234567"),
+        ("номер счёта 123456789(at)fake-bank(dot)com", "bankAccount 123456789"),
+        ("паспорт 123456789@fake-mail.com谢谢", "passport 123456789"),
+        ("cuenta bancaria 123456789@fake-bank.com谢谢", "bankAccount 123456789"),
+        // A normal address is an address, as before.
+        ("cuenta bancaria 123456789@fake-bank.com", "email 123456789@fake-bank.com"),
+        ("паспорт 123456789@fake-mail.com", "email 123456789@fake-mail.com"),
+        ("соцстрах 123-45-6789@fake-mail.com", "email 123-45-6789@fake-mail.com"),
+        // Also with more behind it: the older rule finds "…@fake-bank.com" here.
+        ("cuenta bancaria 123456789@fake-bank.com [dot] mx", "email 123456789@fake-bank.com [dot] mx"),
+    ]
+
+    @Test(arguments: redNumberAsName.indices)
+    func redNumberInANewFormStaysRed(index: Int) {
+        let (text, expected) = Self.redNumberAsName[index]
+        #expect(scan([(.user, text)]) == [expected], "case \(index)")
     }
 
     @Test func redBehindOneLabelKeepsTheOtherAddresses() {
