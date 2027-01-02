@@ -116,6 +116,10 @@ struct TextWithPlainLabels {
     /// or dropped when it is itself a label ("reset:**" in "**Password reset:**")
     /// or an ordinary word ("manager**" in "**Use a password manager**").
     ///
+    /// A second exception are the phone numbers of PhoneSpanishRussian.swift.
+    /// "**contraseña del celular:** 5555550143" and "**password** 8-900-555-01-43"
+    /// are passwords, as without the marks.
+    ///
     /// What stands right behind such a label can be the password: "River#22" in
     /// "**Password new**:River#22". The rules for a value after a label in bold
     /// decide that. When the original text already has one value with the end of
@@ -132,10 +136,20 @@ struct TextWithPlainLabels {
         var label = 0
         var first = 0   // the first plain finding that can still overlap
         var passwordEnd = 0
+        // Only made when there is a phone number that is something else too.
+        lazy var olderPhones = Set(Self.bytes(of: PhoneNumberDetector().englishNumbers(in: originalText), in: originalText))
         for (match, range) in zip(original, before) {
             while label < labels.count, labels[label].closing.upperBound <= range.lowerBound { label += 1 }
             while first < after.count, after[first].upperBound <= range.lowerBound { first += 1 }
             let overlapping = (first..<after.count).prefix { after[$0].lowerBound < range.upperBound }
+            if match.kind == .phone, let other = overlapping.first(where: {
+                !isTaken[$0] && plain[$0].kind.severity > match.kind.severity
+                    && after[$0].lowerBound <= range.lowerBound && after[$0].upperBound >= range.upperBound
+                    && (plain[$0].kind != .password || PasswordDetector.isValueAfterMarkedLabel(text[plain[$0].range]))
+            }), !olderPhones.contains(range) {
+                isTaken[other] = false   // added below
+                continue
+            }
             overlapping.forEach { isTaken[$0] = true }
 
             // "**contraseña del token:** q7Wm2…": with the marks only "token" is

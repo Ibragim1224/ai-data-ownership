@@ -56,6 +56,7 @@ public struct Scanner: Sendable {
         replaceKeys(in: &scanned, insidePasswordsOf: named, of: conversation)
         let otherNames = Self.valuesWithAnotherName(in: scanned, named: named)
         Self.removePassports(from: &scanned, calledSomethingElseIn: otherNames)
+        Self.removePhones(from: &scanned, calledSomethingElseIn: Self.redValues(in: scanned, named: named))
 
         // An edit usually keeps most of the text, so a value that is
         // already reported in this chat is not reported again.
@@ -84,10 +85,40 @@ public struct Scanner: Sendable {
     /// Only for the shapes in PassportLetterForms.swift. Those only add
     /// numbers that are nothing else.
     private static func valuesWithAnotherName(in scanned: [ScannedMessage], named: [KnownValue]) -> KnownValueDetector {
-        KnownValueDetector(named.filter { $0.kind != .passport } + scanned.flatMap { item in
+        KnownValueDetector(named.filter { $0.kind != .passport } + passwords(in: scanned))
+    }
+
+    private static func passwords(in scanned: [ScannedMessage]) -> [KnownValue] {
+        scanned.flatMap { item in
             item.found.filter { $0.kind == .password }
                 .flatMap { KnownValue.values(kind: .password, range: $0.range, in: item.message.text) }
-        })
+        }
+    }
+
+    /// The same for phone numbers: the passwords of the user, and everything
+    /// red in the AI answers.
+    private static func redValues(in scanned: [ScannedMessage], named: [KnownValue]) -> KnownValueDetector {
+        guard scanned.contains(where: { $0.found.contains { $0.kind == .phone } }) else { return KnownValueDetector([]) }
+        return KnownValueDetector(named.filter { $0.kind.severity == .danger } + passwords(in: scanned))
+    }
+
+    /// "89005550143, is that good?" and the AI answers "Your password
+    /// 89005550143 is weak": then it is a password, and its last 4 digits must
+    /// not be shown. Only for the numbers of PhoneSpanishRussian.swift, the
+    /// other phone numbers keep their kind.
+    private static func removePhones(
+        from scanned: inout [ScannedMessage], calledSomethingElseIn redValues: KnownValueDetector
+    ) {
+        guard !redValues.values.isEmpty else { return }
+        for i in scanned.indices where scanned[i].found.contains(where: { $0.kind == .phone }) {
+            let text = scanned[i].message.text
+            let places = TextPositions(redValues.detect(in: text), in: text)
+            guard !places.isEmpty else { continue }
+            let older = Set(PhoneNumberDetector().englishNumbers(in: text).map(\.range))
+            scanned[i].found.removeAll {
+                $0.kind == .phone && !older.contains($0.range) && places.overlaps(NSRange($0.range, in: text))
+            }
+        }
     }
 
     private static func removePassports(

@@ -42,7 +42,8 @@ struct ValueFingerprint: Hashable, Sendable {
     ///   case are different keys).
     /// Email addresses are compared without case ("Jane@X.com" = "jane@x.com").
     /// Phone numbers are compared by their digits, without the US/Canada
-    /// country code: "(202) 555-0143" = "+1 202 555 0143".
+    /// country code: "(202) 555-0143" = "+1 202 555 0143". In Russia people
+    /// write 8 instead of +7: "8 900 555 01 43" = "+7 900 555 01 43".
     ///
     /// - Private keys only lose their whitespace, because the same key block
     ///   is often pasted with different line breaks or indentation.
@@ -60,7 +61,10 @@ struct ValueFingerprint: Hashable, Sendable {
         case .phone:
             let digits = String(value.filter(\.isNumber))
             // "12025550143" (with country code 1) is the same as "2025550143".
-            return digits.count == 11 && digits.hasPrefix("1") ? String(digits.dropFirst()) : digits
+            if digits.count == 11, digits.hasPrefix("1") { return String(digits.dropFirst()) }
+            // "+84 ..." is another country, so only without a plus sign.
+            if digits.count == 11, digits.hasPrefix("8"), !value.hasPrefix("+") { return "7" + digits.dropFirst() }
+            return digits
         }
     }
 }
