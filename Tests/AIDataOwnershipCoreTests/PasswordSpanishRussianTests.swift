@@ -306,8 +306,7 @@ struct PasswordSpanishRussianTests {
         #expect(kinds(in: text).filter { $0 == .phone }.count == numbers.count)
     }
 
-    /// Links to an email address or a phone number keep the findings they had
-    /// before the Spanish and Russian words were added.
+    /// Links to an email address or a phone number keep their own kind.
     @Test(arguments: [
         ("mailto:ayuda@correo-falso.com", [.email]),
         ("[ayuda@correo-falso.com](mailto:ayuda@correo-falso.com)", [.email, .email]),
@@ -315,8 +314,8 @@ struct PasswordSpanishRussianTests {
         ("[+442079460958](tel:+442079460958)", [.phone, .phone]),
         ("**[Ayuda](mailto:ayuda@correo-falso.com)**.", [.email]),
         ("MAILTO:ayuda@correo-falso.com?subject=Clave#1", [.email]),
-        // No finding at all: a placeholder domain, and a number the phone detector does not know.
-        ("mailto:support@fake.invalid", []), ("tel:84951234567", []),
+        ("tel:84951234567", [.phone]),        // since #113
+        ("mailto:support@fake.invalid", []),   // a placeholder domain: no finding at all
     ] as [(String, [FindingKind])])
     func contactLinkIsNotAPassword(link: String, expected: [FindingKind]) {
         for start in ["Recuperar contraseña:", "Восстановление пароля:", "mi password es"] {
@@ -349,13 +348,14 @@ struct PasswordSpanishRussianTests {
         #expect(found(in: "password: DE89370400440532013000") == ["DE89370400440532013000"])   // English: no change
     }
 
-    /// The Russian phone form that starts with 8. The phone detector does not
-    /// know it, so there is no finding at all.
+    /// The Russian phone form that starts with 8 is never a password. Some of
+    /// these are phone findings (#113), the others need a phone word for that.
     @Test func russianPhoneNumberWithEightIsNotAPassword() {
         for number in ["8-495-123-45-67", "8(495)123-45-67", "8-(495)-123-45-67", "8.800.123.45.67", "8-916-1234567",
                        "8(495)123 45 67", "\"8 495 123-45-67\"", "**8-495-123-45-67**", "8-495-123-45-67!"] {
             for start in ["Восстановление пароля:", "contraseña:", "пароль"] {
-                #expect(kinds(in: "\(start) \(number)").isEmpty, "\(start) \(number)")
+                let text = "\(start) \(number)"
+                #expect(found(in: text).isEmpty && kinds(in: text).allSatisfy { $0 == .phone }, "\(text)")
             }
         }
         for value in ["8-495-123-45-67#Kot", "8-495-123-45-678", "8-495-123-45-6", "8-195-123-45-67", "9-495-123-45-67",

@@ -264,8 +264,8 @@ extension PasswordDetector {
     }
 
     /// "8-495-123-45-67" or "8(495)123 45 67": the Russian form with 8 instead
-    /// of +7. PhoneNumberDetector does not know it, so it gives no finding at
-    /// all. Without separators ("84951234567") it can be a password.
+    /// of +7. It is checked by its form, because PhoneNumberDetector finds some
+    /// of these only after a phone word. Without separators ("84951234567") it can be a password.
     private static let russianPhonePattern: NSRegularExpression = {
         let gap = #"[ \u00A0.–-]"#
         let area = "[3-9][0-9]{2}"
@@ -370,8 +370,7 @@ private final class OtherFindings {
 
     /// One list per detector. Each is in text order, without overlaps.
     private lazy var lists: [[Range<String.Index>]] = {
-        let detectors: [any Detector] = [PhoneNumberDetector(), IBANDetector()]
-        return detectors.map { $0.detect(in: text).map(\.range) }
+        [PhoneNumberDetector().englishNumbers(in: text), IBANDetector().detect(in: text)].map { $0.map(\.range) }
     }()
 
     /// True when one finding covers all of `part`. It may be longer: "+442079"

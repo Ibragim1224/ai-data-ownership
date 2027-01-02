@@ -96,7 +96,8 @@ extension PassportDetector {
     // MARK: Links
 
     /// A link, from "://" or ".com/" up to the next space or quote.
-    private static let link = try! NSRegularExpression(
+    /// Not private: PhoneSpanishRussian.swift uses it too.
+    static let link = try! NSRegularExpression(
         pattern: #"(?:://|(?<=\#(letterOrDigit))\.\p{L}{2,24}[/?])[^\s<>"|]*+"#,
         options: [.caseInsensitive]
     )

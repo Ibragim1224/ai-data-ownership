@@ -16,7 +16,13 @@
 /// - A bare run of digits (`2025550143`) only with a context word in the same
 ///   sentence, at most 30 characters before it: phone, telephone, cellphone,
 ///   smartphone, call, cell, mobile, tel, text me, whatsapp, my number.
-///   Context words count only as whole words ("tell" is not "tel").
+///   Context words count only as whole words ("tell" is not "tel"), and not when
+///   "call function", "call id" or "call method" stands directly before it.
+///   The words may also come right after it: "2025550143 is my cell" (or my
+///   phone, my number, my mobile).
+/// - With such a word, also with spaces around the dashes: `202 - 555 - 0143`.
+/// - Spanish and Russian words and forms, and "Tel. 2025550143" with a dot: see
+///   PhoneSpanishRussian.swift.
 /// - Markdown marks around a number are fine: bold `**202-555-0143**` or
 ///   inline code (a number between backticks).
 /// - The whole number only: not part of a longer digit run or word.
@@ -56,6 +62,15 @@ public struct PhoneNumberDetector: Detector {
     }
 
     public func detect(in text: String) -> [DetectedMatch] {
+        adding(spanishAndRussianNumbers(in: text), to: englishNumbers(in: text, alsoWeakForms: true), in: text)
+    }
+
+    /// Everything except the rules in PhoneSpanishRussian.swift.
+    ///
+    /// Other rules ask this detector whether a number is a phone number and not
+    /// a password or an account number. They leave out the weak forms: in
+    /// "contraseña: 2025550143 is my cell" the number is a password.
+    func englishNumbers(in text: String, alsoWeakForms: Bool = false) -> [DetectedMatch] {
         let bytes = Array(text.utf8)
         let groups = Self.digitGroups(in: bytes)
         var matches: [DetectedMatch] = []
@@ -72,7 +87,8 @@ public struct PhoneNumberDetector: Detector {
 
         var g = 0
         while g < groups.count {
-            if let found = Self.number(at: g, groups: groups, in: bytes) {
+            if let found = Self.number(at: g, groups: groups, in: bytes)
+                ?? (alsoWeakForms ? Self.weakForm(at: g, groups: groups, in: bytes) : nil) {
                 let lower = index(at: found.range.lowerBound)
                 let upper = index(at: found.range.upperBound)
                 matches.append(DetectedMatch(kind: .phone, range: lower..<upper))
@@ -179,14 +195,48 @@ public struct PhoneNumberDetector: Detector {
         return nil
     }
 
+    /// The weak forms: "2025550143 is my cell", "phone: 202 - 555 - 0143" and
+    /// "phone: (202) 555 - 0143". With spaces around the dashes it is often a calculation, so that form
+    /// needs a context word, and no "=" after it.
+    static func weakForm(at g: Int, groups: [Group], in b: [UInt8]) -> (range: Range<Int>, lastGroup: Int)? {
+        let first = groups[g]
+        guard !first.inURL else { return nil }
+        if isBareNorthAmerican(b[first.start..<first.end]) {
+            let counts = isCleanStart(first.start, in: b) && isCleanEnd(first.end, in: b) && hasPhoneWord(after: first.end, in: b)
+            return counts ? (first.start..<first.end, g) : nil
+        }
+        guard first.length == 3 else { return nil }
+        let opened = first.start > 0 && b[first.start - 1] == openParen
+        let start = opened ? first.start - 1 : first.start
+        guard isCleanStart(start, in: b), !(start >= 4 && isSpacedDash(from: start - 3, in: b) && isDigit(b[start - 4])),
+              let last = northAmerican(at: g, opened: opened, spacedDashes: true, groups: groups, in: b) else { return nil }
+        let end = groups[last].end
+        guard isCleanEnd(end, in: b), !(isSpacedDash(from: end, in: b) && end + 3 < b.count && isDigit(b[end + 3])),
+              b[end...].first(where: { $0 != space }) != UInt8(ascii: "="),
+              hasContextWord(before: start, in: b) || hasPhoneWord(after: end, in: b) else { return nil }
+        return (start..<end, last)
+    }
+
+    /// True when " - " starts at `offset`.
+    static func isSpacedDash(from offset: Int, in b: [UInt8]) -> Bool {
+        offset + 2 < b.count && b[offset] == space && b[offset + 1] == dash && b[offset + 2] == space
+    }
+
     /// Area code, exchange and line ("202", "555", "0143") starting at group
-    /// `k`. `opened`: the area code is inside "(...)". Returns the last group.
-    static func northAmerican(at k: Int, opened: Bool, groups: [Group], in b: [UInt8]) -> Int? {
+    /// `k`. `opened`: the area code is inside "(...)". `spacedDashes`: " - " may
+    /// stand between the groups too. Returns the last group.
+    static func northAmerican(
+        at k: Int, opened: Bool, spacedDashes: Bool = false, groups: [Group], in b: [UInt8]
+    ) -> Int? {
         guard k + 2 < groups.count else { return nil }
         let area = groups[k], exchange = groups[k + 1], line = groups[k + 2]
+        /// " - " between two groups, if that is allowed.
+        func isSpaced(_ left: Group, _ right: Group) -> Bool {
+            spacedDashes && right.start - left.end == 3 && isSpacedDash(from: left.end, in: b)
+        }
         guard area.length == 3, exchange.length == 3, line.length == 4,
-              gap(between: area, and: exchange, in: b) == (opened ? .close : .plain),
-              gap(between: exchange, and: line, in: b) == .plain,
+              gap(between: area, and: exchange, in: b) == (opened ? .close : .plain) || (!opened && isSpaced(area, exchange)),
+              gap(between: exchange, and: line, in: b) == .plain || isSpaced(exchange, line),
               isValidNorthAmerican(b[area.start..<exchange.end].filter(isDigit))
         else { return nil }
         return k + 2
@@ -264,9 +314,35 @@ public struct PhoneNumberDetector: Detector {
 
     // MARK: - Context words
 
+    /// True when `word` (lowercase ASCII) ends at `end` and is a whole word.
+    static func isWord(_ word: String, endingAt end: Int, in b: [UInt8]) -> Bool {
+        let start = end - word.utf8.count
+        guard start >= 0, start == 0 || !isLetterOrDigit(b[start - 1]) else { return false }
+        return b[start..<end].elementsEqual(word.utf8) { $0 | 0x20 == $1 }
+    }
+
+    /// What may stand between "call id" and its number. Marks and quotes
+    /// too: `"call_id": "2025550143"`.
+    static let signsAfterTechnicalCall: Set<UInt8> = Set(" :=(#*`\"'".utf8)
+
+    /// True when "call function", "call id" or "call method" stands directly
+    /// before the number. They are about computer code. With other words in
+    /// between it can be a phone number: "call ID theft hotline 2025550143".
+    static func isAfterTechnicalCall(_ start: Int, in b: [UInt8]) -> Bool {
+        var end = start
+        while end > 0, start - end < contextWindow, signsAfterTechnicalCall.contains(b[end - 1]) { end -= 1 }
+        return ["function", "method", "id"].contains { word in
+            let sign = end - word.utf8.count - 1   // the space, "-" or "_" before the word
+            return sign > 0 && isWord(word, endingAt: end, in: b)
+                && [space, dash, UInt8(ascii: "_")].contains(b[sign]) && isWord("call", endingAt: sign, in: b)
+        }
+    }
+
     /// True when a context word ("call", "phone", ...) is in the same sentence,
     /// at most `contextWindow` bytes before `start`.
     static func hasContextWord(before start: Int, in b: [UInt8]) -> Bool {
+        // "phone call id 2025550143": "phone" says nothing about this number.
+        if isAfterTechnicalCall(start, in: b) { return false }
         var lower = max(0, start - contextWindow)
         // Stop at the end of the previous sentence.
         var i = start - 1

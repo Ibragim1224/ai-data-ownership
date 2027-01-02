@@ -256,15 +256,21 @@ struct SpanishRussianRules {
     private let text: String
     private let nsText: NSString
     /// Phone numbers and email addresses keep their own kind. Only made when
-    /// it is needed.
+    /// it is needed. Their weak forms don't count here (see `HasWeakForms`).
     private lazy var contacts = TextPositions(
-        PhoneNumberDetector().detect(in: text) + EmailDetector().detect(in: text), in: text
+        PhoneNumberDetector().clearForms.detect(in: text) + EmailDetector().clearForms.detect(in: text), in: text
     )
 
     init(text: String) {
         self.text = text
         nsText = text as NSString
     }
+
+    /// "mi celular: 5555550143, cuenta bancaria ...": a Spanish or Russian phone
+    /// word is the label of the number.
+    private lazy var labeledPhones = TextPositions(
+        PhoneNumberDetector().spanishAndRussianNumbers(in: text).filter(\.isLabeled).map(\.range)
+    )
 
     // Money: "1500000 pesos", "1500000,50 рублей", "**1500000** €".
     private static let currencyAfter = try! NSRegularExpression(
@@ -288,7 +294,14 @@ struct SpanishRussianRules {
         let beforeStart = max(0, range.location - 40)
         let before = NSRange(location: beforeStart, length: range.location - beforeStart)
         return !matches(Self.currencyAfter, after) && !matches(Self.otherLabelBefore, before)
-            && !contacts.overlaps(range)
+            && !contacts.overlaps(range) && !labeledPhones.overlaps(range)
+    }
+
+    /// True when a currency follows: "600 000 000 pesos".
+    static func isMoney(_ range: NSRange, in text: NSString) -> Bool {
+        let start = NSMaxRange(range)
+        let after = text.substring(with: NSRange(location: start, length: min(20, text.length - start)))
+        return !matchRanges(currencyAfter, in: after).isEmpty
     }
 
     private func matches(_ pattern: NSRegularExpression, _ range: NSRange) -> Bool {
@@ -324,6 +337,16 @@ struct TextPositions {
     func overlaps(_ range: NSRange) -> Bool {
         let next = index(endingAfter: range.location)
         return next < ranges.count && ranges[next].location < NSMaxRange(range)
+    }
+
+    /// True if every position that overlaps the range is completely inside it.
+    func isCovered(by range: NSRange) -> Bool {
+        var next = index(endingAfter: range.location)
+        while next < ranges.count, ranges[next].location < NSMaxRange(range) {
+            guard ranges[next].location >= range.location, NSMaxRange(ranges[next]) <= NSMaxRange(range) else { return false }
+            next += 1
+        }
+        return true
     }
 
     /// The nearest position before the range and the nearest one after it.
