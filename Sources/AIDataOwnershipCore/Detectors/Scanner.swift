@@ -35,6 +35,8 @@ public struct Scanner: Sendable {
         let fromEarlierVersion: Bool
         /// Everything the detectors found in it, in text order.
         var found: [Finding]
+        /// Findings of a key that became a password (see `replaceKeys`).
+        var replaced: Set<Range<String.Index>> = []
         /// What goes into the result, in text order.
         var reported: [Finding]
     }
@@ -51,6 +53,7 @@ public struct Scanner: Sendable {
         guard !scanned.isEmpty else { return [] }   // the user wrote nothing
 
         let named = includeAssistantMessages ? [] : valuesNamedInAnswers(of: conversation)
+        replaceKeys(in: &scanned, insidePasswordsOf: named, of: conversation)
         let otherNames = Self.valuesWithAnotherName(in: scanned, named: named)
         Self.removePassports(from: &scanned, calledSomethingElseIn: otherNames)
 
@@ -99,6 +102,72 @@ public struct Scanner: Sendable {
             let places = TextPositions(otherNames.detect(in: text), in: text)
             guard !places.isEmpty else { continue }
             scanned[i].found.removeAll { isLetterForm($0) && places.overlaps(NSRange($0.range, in: text)) }
+        }
+    }
+
+    // MARK: - A key or a part of a password?
+
+    /// The value of a key ends at a symbol that keys do not have: "q7Wm2…" in
+    /// "my secret: q7Wm2…!x". If an AI answer calls "q7Wm2…!x" a password, the
+    /// key is only a part of it, and its last 4 characters would be shown. So
+    /// the finding of the key becomes one for the password.
+    private func replaceKeys(in scanned: inout [ScannedMessage], insidePasswordsOf named: [KnownValue], of conversation: Conversation) {
+        let passwords = KnownValueDetector(named.filter { $0.kind == .password })
+        guard !passwords.values.isEmpty else { return }
+        for i in scanned.indices where scanned[i].found.contains(where: { $0.kind == .apiKey }) {
+            let text = scanned[i].message.text
+            // The longest place is written last, so it wins.
+            let places = passwords.matches(in: text).map(\.bytes).sorted { $0.count < $1.count }
+            guard !places.isEmpty else { continue }
+
+            // In UTF-8 bytes. The findings are in text order, so this walks through the text once.
+            var (index, offset) = (text.utf8.startIndex, 0)
+            let found = scanned[i].found.map { finding -> Range<Int> in
+                let start = offset + text.utf8.distance(from: index, to: finding.range.lowerBound)
+                offset = start + text.utf8.distance(from: finding.range.lowerBound, to: finding.range.upperBound)
+                index = finding.range.upperBound
+                return start..<offset
+            }
+            var isOther = [Bool](repeating: false, count: text.utf8.count)
+            for (finding, bytes) in zip(scanned[i].found, found) where finding.kind != .apiKey {
+                for byte in bytes { isOther[byte] = true }
+            }
+            var placeAt = [Int](repeating: -1, count: text.utf8.count)
+            // Where a password covers another finding or a part of another password or
+            // key too, the key stays, so nothing gets lost.
+            var canReplace = [Bool](repeating: true, count: places.count)
+            func isCut(_ parts: [Int], at byte: Int) -> Bool {
+                byte > 0 && byte < parts.count && parts[byte] >= 0 && parts[byte] == parts[byte - 1]
+            }
+            var keyAt = [Int](repeating: -1, count: text.utf8.count)
+            for (number, bytes) in found.enumerated() where scanned[i].found[number].kind == .apiKey {
+                for byte in bytes { keyAt[byte] = number }
+            }
+            for (number, place) in places.enumerated() {
+                canReplace[number] = ![place.lowerBound, place.upperBound].contains { isCut(keyAt, at: $0) || isCut(placeAt, at: $0) }
+                for byte in place { placeAt[byte] = number }
+            }
+            for (number, place) in places.enumerated() where canReplace[number] {
+                canReplace[number] = !isOther[place].contains(true) && placeAt[place].allSatisfy { $0 == number }
+            }
+            var around: [Int: Int] = [:]   // number of the finding: number of the place
+            for (number, bytes) in found.enumerated() where scanned[i].found[number].kind == .apiKey {
+                guard let first = bytes.first, placeAt[first] >= 0, canReplace[placeAt[first]] else { continue }
+                if places[placeAt[first]].count > bytes.count { around[number] = placeAt[first] }
+            }
+            guard !around.isEmpty else { continue }
+            let (message, isEarlier) = (scanned[i].message, scanned[i].fromEarlierVersion)
+            var last = -1
+            scanned[i].found = scanned[i].found.enumerated().compactMap { number, finding in
+                guard let place = around[number] else { return finding }
+                if place == last { return nil }   // two keys in one password
+                last = place
+                let bytes = places[place]
+                let start = text.utf8.index(finding.range.lowerBound, offsetBy: bytes.lowerBound - found[number].lowerBound)
+                let match = DetectedMatch(kind: .password, range: start..<text.utf8.index(start, offsetBy: bytes.count))
+                scanned[i].replaced.insert(match.range)
+                return self.finding(for: match, in: message, of: conversation, fromEarlierVersion: isEarlier)
+            }
         }
     }
 
@@ -182,7 +251,8 @@ public struct Scanner: Sendable {
 
         var reported = Set<String>()
         for item in scanned {
-            for finding in item.reported {
+            // A key that became a password does not stop the same password elsewhere.
+            for finding in item.reported where !item.replaced.contains(finding.range) {
                 reported.formUnion(KnownValue.names(ofReported: finding.range, kind: finding.kind, in: item.message.text))
             }
         }

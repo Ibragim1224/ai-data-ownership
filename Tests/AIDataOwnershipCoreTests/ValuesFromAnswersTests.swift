@@ -92,6 +92,66 @@ struct ValuesFromAnswersScannerTests {
         #expect(values(findings, in: both) == [example.value])
     }
 
+    /// A key behind a name ends at "!". When the answer calls the whole value a
+    /// password, it is that password, also in the title.
+    @Test func passwordThatStartsLikeAKey() throws {
+        let key = "q7Wm2kX9" + "pL4vN8rT" + "3bY6Xz1"
+        let password = key + "!x"
+        for text in ["my secret: \(password)", "card 4111 1111 1111 1111, my secret: \(password), amy@fake-mail.com", "my secret: \(password) and my secret: \(password)"] {
+            let chat = chat(user(text), user("my secret: \(password)", id: "u2"), answer("Your password \(password) is strong."), title: "\(password) login")
+            let findings = scan(chat)
+            // Every place, as for other findings.
+            #expect(values(findings, in: chat).filter { $0.hasPrefix(key) } == [String](repeating: password, count: text.components(separatedBy: key).count), "\(text)")
+            #expect(findings.filter { $0.kind == .apiKey }.isEmpty)
+            #expect(findings.contains { $0.kind == .creditCard } == text.contains("4111"))
+            #expect(ScanReport(conversations: [chat], findings: findings).findings.first?.conversationTitle == "******** login")
+        }
+    }
+
+    /// The key stays when the answer names only the key, another password, or a
+    /// password that also covers something else.
+    @Test func keyThatIsNoPartOfAPassword() {
+        let key = "q7Wm2kX9" + "pL4vN8rT" + "3bY6Xz1"
+        for named in [key, "River#22", key + "!y"] {
+            let chat = chat(user("my secret: \(key)!x"), answer("Your password \(named) is strong."))
+            #expect(scan(chat).first.map { [$0.kind] } == [.apiKey] && values(scan(chat), in: chat) == [key], "\(named)")
+        }
+        let both = chat(user("my secret: \(key)#amy@fake-mail.com"), answer("Your password \(key)#amy@fake-mail.com is strong."))
+        #expect(scan(both).contains { $0.kind == .apiKey })
+        // The password is already found in another message.
+        let found = chat(user("my secret: \(key)!x"), user("my password: \(key)!x", id: "u2"), answer("Your password \(key)!x is strong."))
+        #expect(values(scan(found), in: found) == [key + "!x", key + "!x"])
+        // Another password covers a part of this one: both are still hidden.
+        let sentence = "Blue river and the long way home 2024"
+        let two = chat(user("my secret: \(key)!\(sentence)"), answer("Your password \(key)!Blue is strong. Your password is \"\(sentence)\"."))
+        #expect(scan(two).contains { $0.kind == .apiKey })
+    }
+
+    /// The visible message keeps its finding when an earlier version has the
+    /// same password. Two keys in one password are one finding.
+    @Test func aKeyIsNeverOnlyRemoved() {
+        let key = "q7Wm2kX9" + "pL4vN8rT" + "3bY6Xz1"
+        let edited = chat(user("my secret: \(key)!x"), answer("Your password \(key)!x is strong."), earlier: [user("my password: \(key)!x", id: "e")])
+        #expect(scan(edited).map(\.fromEarlierVersion) == [false] && scan(edited).map(\.kind) == [.password])
+        #expect(values(scan(edited), in: edited) == [key + "!x"])
+        let double = "token=\(key)!token=\(key)a"
+        let both = chat(user("see \(double) ok"), answer("Your password \(double) is strong."))
+        #expect(values(scan(both), in: both) == [double] && scan(both).map(\.kind) == [.password])
+        // The same password without "my secret:" in front is still found, in every order.
+        for texts in [["\(key)!x, good enough?", "my secret: \(key)!x"], ["my secret: \(key)!x", "\(key)!x, good enough?"]] {
+            let two = chat(user(texts[0]), user(texts[1], id: "u2"), answer("Your password \"\(key)!x\" is strong."))
+            #expect(values(scan(two), in: two) == [key + "!x", key + "!x"])
+        }
+        let earlier = chat(user("\(key)!x, good enough?"), answer("Your password \"\(key)!x\" is strong."), earlier: [user("my secret: \(key)!x", id: "e")])
+        #expect(scan(earlier).contains { !$0.fromEarlierVersion && $0.kind == .password })
+        // A password that ends inside another key, and two that overlap: nothing overlaps and nothing gets lost.
+        let second = "sk-proj-" + "aB3dE5fG7hJ9kL1mN2pQ4rS6"
+        let cut = chat(user("my secret: \(key)!\(second)"), answer("Your password \(key)!sk-proj is strong."))
+        #expect(values(scan(cut), in: cut) == [key, second])
+        let overlap = chat(user("my secret: \(key)!x,Blue-44"), answer("Your password \"\(key)!x\" is strong. Your password \"x,Blue-44\" is strong."))
+        #expect(values(scan(overlap), in: overlap) == [key, "x,Blue-44"])
+    }
+
     @Test func apiKeyIsMatchedWithTheSameCapitals() {
         // The guard of the key detector does not accept "_" in front of a key.
         let key = "ghp_" + String(repeating: "aB3d", count: 9)
@@ -337,6 +397,38 @@ struct ValuesFromAnswersReportTests {
     @Test func valueFromAnEarlierVersionIsMasked() {
         let result = report(chat(user("hi"), named, earlier: [user("River#22", id: "old")], title: "About River#22"))
         #expect(result.findings.map(\.conversationTitle) == ["About ********"])
+    }
+
+    /// The key alone in a title, when the chat has it inside a longer password or key.
+    @Test func aKeyInsideALongerValueIsMasked() {
+        let key = "q7Wm2kX9" + "pL4vN8rT" + "3bY6Xz1", awsKey = key + "Hc5Jd0Kf" + "9Lg2Mh4Np"
+        func title(_ title: String, _ messages: Message..., earlier: [Message] = []) -> String? {
+            let chat = Conversation(id: "c", title: title, createdAt: nil, updatedAt: nil, messages: messages, earlierMessages: earlier)
+            return report(chat).findings.first?.conversationTitle
+        }
+        let strong = answer("Your password \(key)!x is strong.")
+        #expect(title("Is \(key) safe?", user("my secret: \(key)!x"), strong) == "Is ******** safe?")
+        #expect(title("Is \(key) safe?", user("my password: \(key)!x"), strong, earlier: [user("my secret: \(key)!x", id: "e")]) == "Is ******** safe?")
+        #expect(title("Is \(key) safe?", user("my password: \(key)!x")) == "Is ******** safe?")
+        let double = "token=\(key)!token=\(key)a"
+        #expect(title("\(key) or \(key)a", user("see \(double) ok"), answer("Your password \(double) is strong.")) == "******** or ********")
+        // A piece of a key shows its last 4 characters, like a key. And a whole key keeps its start.
+        #expect(title("Is \(awsKey) safe?", user("SECRET_KEY=\(awsKey).2FA is on")) == "Is ****h4Np safe?")
+        #expect(title("New key sk-proj-\(key)", user("my key is sk-proj-\(key)")) == "New key sk-...6Xz1")
+        // Without a long random piece, but 40 characters: a key of AWS can look like this.
+        let slashes = "q7Wm2kX9/pL4vN8rT+3bY6Xz1/Hc5Jd0Kf/9Lg2M"
+        #expect(title("Is \(slashes) safe?", user("SECRET_KEY=\(slashes).2FA is on")) == "Is ****Lg2M safe?")
+        // 16 characters, and pieces with "-", "." and "_" in them or next to them.
+        for (inside, whole) in [("q7Wm2kX9pL4vN8rT", "q7Wm2kX9pL4vN8rT!x"), ("q7Wm2kX9pL4v.N8-rT", "q7Wm2kX9pL4v.N8-rT!x"), ("q7Wm2kX9pL4v~N8-rT", "q7Wm2kX9pL4v~N8-rT!x"),
+                                ("q7Wm2kX9pL4v-N8_rT", "q7Wm2kX9pL4v-N8_rT.River"), ("q7Wm2kX9pL4v/N8+rT", "q7Wm2kX9pL4v/N8+rT_River"), (key, "\(key)/!x"), (key, "..\(key).!x"), (key, "x!+\(key)!x")] {
+            #expect(title("Is \(inside) safe?", user("my password: \(whole)")) == "Is ******** safe?", "\(whole)")
+        }
+        // Ordinary words, dates, names of servers and short pieces in a password stay readable.
+        for (inside, whole) in [("Barcelona", "Barcelona!Trip#22"), ("Summer2024", "Summer2024!Trip#22"), ("Internationalization", "Internationalization!22"), ("2024-12-31-2025-01", "2024-12-31-2025-01!x"),
+                                ("imap.fakemail2.com", "River#22,imap.fakemail2.com:993"), ("backup_2024-12-31.sql.gz", "backup_2024-12-31.sql.gz>out"), ("q7Wm2kX9pL4vN8r", "q7Wm2kX9pL4vN8r!x"),
+                                ("photo/summer/holiday/beach/family/albums", "River#22,photo/summer/holiday/beach/family/albums")] {
+            #expect(title("About \(inside) help", user("my password: \(whole)")) == "About \(inside) help", "\(whole)")
+        }
     }
 
     /// What the user wrote, the title, the masked title.

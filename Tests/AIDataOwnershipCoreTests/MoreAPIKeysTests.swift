@@ -68,6 +68,33 @@ struct MoreAPIKeysTests {
         #expect(scan("secret_access_key\" : = ' \"\(words.prefix(40))") == ["apiKey \(words.prefix(40))"])
         #expect(scan("secret_access_key\"  :  =  \"\(words.prefix(40))") == ["apiKey \(words.prefix(40))"] && scan("secret_access_key\"  :  =   \"\(words.prefix(40))") == [])
         #expect(scan("secret key: \(words.prefix(39))") == [] && scan("secret key: \(words)") == [])
+        // The key of another service can go on behind a "." or "~".
+        for more in [".x9Rt4bQ1", "~x9Rt4bQ1", ".7", "." + String(repeating: "a", count: 20) + "7", "." + Self.random(261), ".x9-_/+.~Rt4=="] { #expect(scan("SECRET_KEY=\(secret)\(more)") == ["apiKey \(secret)\(more)"], "\(more)") }
+        #expect(scan("SECRET_KEY=\(secret). Keep it") == ["apiKey \(secret)"] && scan("SECRET_KEY=\(secret)...") == ["apiKey \(secret)"])
+    }
+
+    /// The value of a name can be the next name.
+    @Test func aNameBehindAName() {
+        for form in ["My API key: @", "my secret “@”", "Set the secret: “@” in Vercel", "token: <@>", "my token: «@»", "api key:\u{A0}@", "my secret is '@'"] {
+            for name in ["OPENWEATHER_API_KEY=", "STRIPE_WEBHOOK_SECRET=", "GITHUB_ACCESS_TOKEN=", "production_api_key: ", "my_long_app_token="] {
+                #expect(scan(form.replacingOccurrences(of: "@", with: name + Self.hex32)) == ["apiKey \(Self.hex32)"], "\(form) \(name)")
+            }
+        }
+    }
+
+    /// Other quotes, "<" and a space from a web page around the value or the name.
+    @Test func quotesAroundAKey() {
+        for form in ["api_key: “@”", "api_key: „@”", "api_key: “@“", "api_key: ‘@’", "api_key: ’@’", "api_key: «@»", "api_key: <@>", "“api_key”: @", "‘api_key’: @", "«api_key»: @",
+                     "api_key:\u{A0}@", "api_key\u{A0}: @", "api_key\u{A0}=\u{A0}@", "api_key:\u{A0}\n@"] {
+            #expect(scan(form.replacingOccurrences(of: "@", with: Self.hex32)) == ["apiKey \(Self.hex32)"], "\(form)")
+        }
+        for end in ["”", "«", "“"] { #expect(scan("my api key is “\(Self.hex32)\(end)") == ["apiKey \(Self.hex32)"], "\(end)") }
+        for form in ["mi clave api es “@”", "ключ API это «@»", "API key: **“@”**", "API key: “**@**”", "API key: “`@`”", "API key:" + String(repeating: " ", count: 8) + "“@”"] {
+            #expect(scan(form.replacingOccurrences(of: "@", with: Self.hex32)) == ["apiKey \(Self.hex32)"], "\(form)")
+        }
+        // Without a separator it is code or a message about something else.
+        for text in ["let t: Token<Aes256GcmSiv12Nonce> = x", "struct ApiKey<Sha256Hmac12Output32>", "Invalid token ‘x1y2z3a4b5c6d7e8’ at line 3"] { #expect(scan(text) == [], "\(text)") }
+        for text in ["api_key: <your-api-key-goes-here>", "api_key: “paste-your-key-1234-here”", "token: <div-class-main-content-2>"] { #expect(scan(text) == [], "\(text)") }
     }
 
     @Test func telegramBot() {

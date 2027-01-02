@@ -350,11 +350,18 @@ extension ScanReport {
             // caller may have removed the text. So the position is used only
             // where it fits, and the value must have the right fingerprint.
             // A position from one text is only safe in another if both are UTF-8.
+            // And there it can be in the middle of an emoji: reading a value that
+            // starts or ends inside a character would stop the app.
             let possible = texts[place(of: finding)] ?? []
             guard possible.count == 1 || possible.allSatisfy(\.isContiguousUTF8) else { return [] }
+            func isBetweenCharacters(_ index: String.Index, of text: String) -> Bool {
+                index == text.endIndex || text.utf8[index] & 0xC0 != 0x80   // not inside a character of 2 to 4 bytes
+            }
             for text in possible where finding.range.upperBound <= text.endIndex {
+                guard isBetweenCharacters(finding.range.lowerBound, of: text), isBetweenCharacters(finding.range.upperBound, of: text) else { continue }
                 if ValueFingerprint(String(text[finding.range]), kind: finding.kind) == finding.valueFingerprint {
-                    return KnownValue.values(kind: finding.kind, range: finding.range, in: text)
+                    let values = KnownValue.values(kind: finding.kind, range: finding.range, in: text)
+                    return values + (values.first?.keysInside ?? [])
                 }
             }
             return []

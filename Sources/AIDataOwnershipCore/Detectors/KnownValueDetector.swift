@@ -18,6 +18,8 @@ struct KnownValue {
 
     /// Shorter values are ordinary words or small numbers.
     static let minLength = 6
+    /// The keys that need a name in front ("my secret: q7Wm2…") are at least this long.
+    private static let minKeyLength = 16
     /// The longest number we look for (an IBAN has at most 33 characters).
     static let maxNumberLength = 40
 
@@ -121,6 +123,25 @@ struct KnownValue {
         return parts.filter {
             $0 != value && PasswordDetector.hasDigitOrSymbol($0[...]) && PasswordDetector.isClearAfterMarkedLabel($0[...])
         }
+    }
+
+    /// The pieces inside a password or a key that are a key on their own: "q7Wm2…" in
+    /// "q7Wm2…!x" and in "q7Wm2….2FA". Only for chat titles, where the piece can stand
+    /// alone. The same test as for a key behind a name, so "imap.fake-mail.com" and
+    /// other names stay readable. A secret key of AWS always has 40 characters.
+    var keysInside: [KnownValue] {
+        guard kind == .password || kind == .apiKey else { return [] }
+        var pieces: [Substring] = []
+        for symbols in ["_-+/.~", "_-+/", "+/"] {
+            for piece in text.split(whereSeparator: { !($0.isASCII && ($0.isLetter || $0.isNumber)) && !symbols.contains($0) }) {
+                let isSymbol = { (c: Character) in symbols.contains(c) }
+                let inside = piece.drop(while: isSymbol)
+                let key = inside[..<(inside.lastIndex { !isSymbol($0) }.map(inside.index(after:)) ?? inside.startIndex)]
+                if key.utf8.count >= Self.minKeyLength, APIKeyDetector.looksRandom(key) { pieces.append(key) }
+                if symbols == "+/", piece.utf8.count == 40, piece.contains(where: \.isNumber), piece.contains(where: \.isUppercase) { pieces.append(piece) }
+            }
+        }
+        return pieces.filter { $0 != text }.map { KnownValue(kind: kind, text: String($0), form: .exact, searchTexts: [String($0)]) }
     }
 
     // MARK: Is it the same value?

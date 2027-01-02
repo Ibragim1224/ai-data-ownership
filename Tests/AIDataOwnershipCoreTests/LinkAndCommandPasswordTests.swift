@@ -194,6 +194,19 @@ struct LinkAndCommandPasswordTests {
         ("Server=db;Password=River22x;User ID=amy;SslPassword=Blue!44zz please", ["River22x", "Blue!44zz"]),
         // As on main, where the whole text is no code.
         ("Server=db;Password=data.River;Encrypt=True", ["data.River"]),
+        // Two password words before the first value.
+        ("Server=db; password pw = River22x;SslPassword=Blue!44", ["River22x", "Blue!44"]),
+        ("Server=db;password passcode=River22x;SslPassword=Blue!44", ["River22x", "Blue!44"]),
+        // The last value goes on behind the 300 characters that are read.
+        ("https://fake.example/?password=River22x&next=\(String(repeating: "a", count: 270))&client_secret=Blue!44Tiger!99Kot#55Fake", ["River22x", "Blue!44Tiger!99Kot#55Fake"]),
+        ("https://fake.example/?password=River22x&next=\(String(repeating: "a", count: 270))&client_secret=Blue!44Tiger!99Kot#55Fake&page=2", ["River22x", "Blue!44Tiger!99Kot#55Fake"]),
+        ("Server=db;Password=River22x;Name=\(String(repeating: "a", count: 270));SslPassword=Blue!44Tiger!99Kot#55Fake;Encrypt=True", ["River22x", "Blue!44Tiger!99Kot#55Fake"]),
+        // A PIN is short. Other short values are not reported.
+        ("https://fake.example/login?password=River22x&pin=4829", ["River22x", "4829"]),
+        ("https://fake.example/login?password=River22x&next=1&userPin=48291&client_secret=Blue!44", ["River22x", "48291", "Blue!44"]),
+        ("https://fake.example/login?password=getpass()&cvv=123&password2=Blue!44", ["123", "Blue!44"]),
+        ("Server=db;Password=River22x;otp=4829;Pwd = Blue!44", ["River22x", "4829", "Blue!44"]),
+        ("https://fake.example/login?password=River22x&pin=48&otp=&pin2=abcd&spin=4829&key=4829&token=ab1", ["River22x"]),
         // Nothing before the name.
         ("password=River22x&next=1", ["River22x&next=1"]), ("pwd=River22x;Encrypt=True", ["River22x;Encrypt=True"]),
     ]
@@ -205,12 +218,151 @@ struct LinkAndCommandPasswordTests {
 
     @Test func namesOfLaterSecrets() {
         for name in ["newPass", "newPassword", "oldPasswd", "myPasscode", "keyPassphrase", "newPwd", "myPw", "SslPassword", "clientSecret", "resetToken", "accountKey",
-                     "password2", "newPass_12", "myPasswordConfirm", "my_password_confirmation", "newPasswordRepeat", "newPasswordAgain", "myPasswordNew", "myPassword.old"] {
+                     "password2", "newPass_12", "myPasswordConfirm", "my_password_confirmation", "newPasswordRepeat", "newPasswordAgain", "myPasswordNew", "myPassword.old",
+                     "password_verify", "newPasswordVerification", "password_check", "pin", "user_pin", "userPin", "cardPIN", "otp", "smsOtp", "smsOTP", "cvv", "cvc", "sig", "signature", "urlSignature", "secret_answer", "secretAnswer", "security_answer", "contrasena", "clave", "senha", "primaryKey", "primary_key", "recorder_key", "reorderKey"] {
             #expect(scan("https://fake.example/reset?password=River22x&\(name)=Blue!44zz&page=2") == ["password River22x", "password Blue!44zz"], "\(name)")
             #expect(scan("Server=db;Password=River22x;\(name)=Blue!44zz;Encrypt=True") == ["password River22x", "password Blue!44zz"], "\(name)")
         }
-        for name in ["token_type", "keyword", "passport", "tokenTypes", "user", "passwordLength"] {
+        for name in ["token_type", "keyword", "passport", "tokenTypes", "user", "passwordLength", "shipping", "spin", "SPIN", "SHIPPIN", "design", "sigma", "unsig", "answer", "answers",
+                     "sort_key", "sortKey", "sort-key", "sort.key", "order_key", "group_key", "partition_key", "foreign_key", "object_key", "cacheKey", "publicKey"] {
             #expect(scan("https://fake.example/reset?password=River22x&\(name)=holiday&page=2") == ["password River22x"], "\(name)")
+        }
+    }
+
+    /// A link or list in code ends at the quote, the ")" or the tag behind it. What
+    /// comes next is found on its own.
+    @Test func linksInCode() {
+        let key = "q7Wm2kX9" + "pL4vN8rT" + "3bY6Xz1"
+        let link = "https://fake.example/login?password=River22x&"
+        for (name, value) in [("pin", "4829"), ("sig", "Blue!44zz"), ("client_secret", "Blue!44zz")] {
+            let first = ["password River22x", "password \(value)"]
+            #expect(scan("{\"url\":\"\(link)\(name)=\(value)\",\"token\":\"\(key)\"}") == first + ["apiKey \(key)"])
+            #expect(scan("{\"url\":\"\(link)\(name)=\(value)\",\"email\":\"amy@fake-mail.com\"}") == first + ["email amy@fake-mail.com"])
+            #expect(scan("{'url':'\(link)\(name)=\(value)','card':'4111111111111111'}") == first + ["creditCard 4111111111111111"])
+            #expect(scan("<a href=\"\(link)\(name)=\(value)\">amy@fake-mail.com</a>") == first + ["email amy@fake-mail.com"])
+            #expect(scan("<td>\(link)\(name)=\(value)</td><td>amy@fake-mail.com</td>") == first + ["email amy@fake-mail.com"])
+            #expect(scan("requests.get(\"\(link)\(name)=\(value)\",headers={\"api_key\":\"\(key)\"})") == first + ["apiKey \(key)"])
+            #expect(scan("\"Server=db;Password=River22x;\(name)=\(value)\",\"email\":\"amy@fake-mail.com\"") == first + ["email amy@fake-mail.com"])
+            #expect(scan("[x](\(link)\(name)=\(value)),\(key)x") == first)
+            for end in ["\"", "'", "`", ")", ".", ",", ").", "\")"] {
+                #expect(scan("(\"'`\(link)\(name)=\(value)\(end)") == first, "\(name) \(end)")
+            }
+        }
+        // The first value too, when another link stands in the same text.
+        #expect(scan("{\"a\":\"https://a.example/?password=River22x\",\"b\":\"https://b.example/?x=1&y=2\"}") == ["password River22x"])
+        // A quote or "<" in a password, and a quote that was not opened before the name.
+        for value in ["Blue'44zz", "Blue\"44zz", "Blue)44zz", "Blue<44zz", "Blue',44zz", "Blue),44zz"] {
+            #expect(scan("\(link)client_secret=\(value)") == ["password River22x", "password \(value)"], "\(value)")
+        }
+        #expect(scan("{\"url\":\"\(link)client_secret=Blue'44\"zz\"}") == ["password River22x", "password Blue'44\"zz"])
+    }
+
+    /// Other things that can follow the quote, and other marks around a link.
+    @Test func moreLinksInCode() {
+        let key = "q7Wm2kX9" + "pL4vN8rT" + "3bY6Xz1"
+        let link = "https://fake.example/login?password=River22x&"
+        for (name, value) in [("otp", "4829"), ("pin", "482913"), ("client_secret", "Blue!44zz")] {
+            let first = ["password River22x", "password \(value)"], email = first + ["email amy@fake-mail.com"]
+            #expect(scan("requests.get(\"\(link)\(name)=\(value)\".format(token=\"\(key)\"))") == first + ["apiKey \(key)"], "\(name)")
+            #expect(scan("url=\"\(link)\(name)=\(value)\"+token=\"\(key)\"") == first + ["apiKey \(key)"], "\(name)")
+            #expect(scan("get('x','\(link)\(name)=\(value)','\(key)')") == first, "\(name)")
+            #expect(scan("[\(link)\(name)=\(value)](mailto:amy@fake-mail.com)") == email, "\(name)")
+            #expect(scan("“\(link)\(name)=\(value)”,“amy@fake-mail.com”") == email, "\(name)")
+            #expect(scan("‘\(link)\(name)=\(value)’,‘amy@fake-mail.com’") == email, "\(name)")
+            #expect(scan("«\(link)\(name)=\(value)»,«amy@fake-mail.com»") == email, "\(name)")
+        }
+        #expect(scan("|\(link)pin=4829|amy@fake-mail.com|") == ["password River22x", "password 4829", "email amy@fake-mail.com"])
+        #expect(scan("{\\\"url\\\":\\\"\(link)pin=4829\\\"}") == ["password River22x", "password 4829"])
+    }
+
+    /// Marks that do not enclose the link change nothing: these are all in the password.
+    @Test(arguments: [
+        "It's ", "My DB (staging): ", "see [1]: ", "He said \"hi,\" then ", "the users' link ", "use `x` here: ", "“note” ", "«note» ", "‘note’ ", "f(x) -> ", "a > b, ", "(a) \"b\" 'c' ", "{\"a\": 1} ", "<b>x</b", "\"b\"/", "'b'/", "\"a$\",",
+    ])
+    func marksInFrontOfALink(before: String) {
+        for value in ["Xk9',mQ2!v", "Xk9\",mQ2!v", "Xk9`,mQ2!v", "Xk9)]mQ2!v", "Xk9]}mQ2!v", "Xk9</mQ2!v", "Xk9”,mQ2!v", "Xk9’,mQ2!v", "Xk9»,mQ2!v"] {
+            #expect(scan("\(before)Server=db;Password=\(value);Encrypt=True") == ["password \(value)"], "\(before)\(value)")
+            #expect(scan("\(before)https://fake.example/?password=River22x&client_secret=\(value)&page=2") == ["password River22x", "password \(value)"], "\(before)\(value)")
+        }
+    }
+
+    /// In code only the mark that closes the link ends the password.
+    @Test func marksAroundALink() {
+        for value in ["Xk9)]mQ2!v", "Xk9',mQ2!v", "Xk9</mQ2!v", "Xk9],mQ2!v"] {
+            #expect(scan("get(\"https://fake.example/?password=\(value)&page=2\",3)") == ["password \(value)"], "\(value)")
+            #expect(scan("<a href=\"https://fake.example/?password=\(value)&page=2\">x</a>") == ["password \(value)"], "\(value)")
+            #expect(scan("<b>\"https://fake.example/?password=\(value)&page=2\"</b>") == ["password \(value)"], "\(value)")
+        }
+        #expect(scan("(https://fake.example/?password=Xk9)mQ2!v&page=2)") == ["password Xk9)mQ2!v"])
+        #expect(scan("<td>https://fake.example/?password=Xk9</4mQ2!v&page=2</td>") == ["password Xk9</4mQ2!v"])
+        #expect(scan("<td class=\"a\">https://fake.example/?password=River22x&client_secret=Blue!44zz</td><td>amy@fake-mail.com</td>") == ["password River22x", "password Blue!44zz", "email amy@fake-mail.com"])
+    }
+
+    /// Two quotes stand for one in the password, and ":( " opens nothing. A ")" ends the
+    /// first value only when something new opens before the next part.
+    @Test func marksThatBelongToThePassword() {
+        for (open, value) in [("'", "Pa''ssw0rd9"), ("\"", "Pa\"\"ssw0rd9"), ("'", "Summer2024''x"), ("\"", "Summer2024\"\"x"), ("it fails :( ", "Xk9).mQ2v"), ("it fails :( ", "Summer2024).x"),
+                              ("it works =[ ", "Summer2024].x"), ("(", "Xk9).mQ2v"), ("(", "Summer2024).x")] {
+            let end = open.count == 1 && open != "(" ? open : ""
+            #expect(scan("\(open)Server=db;Password=\(value);Encrypt=True\(end)") == ["password \(value)"], "\(open)\(value)")
+        }
+        #expect(scan("\"Server=db;Password=River22x;SslPassword=Summer2024\"\"x\"") == ["password River22x", "password Summer2024\"\"x"])
+        #expect(scan("{\"a\":\"https://fake.example/?password=River22x&client_secret=Blue!44zz\"\",\"b\":\"amy@fake-mail.com\"}") == ["password River22x", "password Blue!44zz", "email amy@fake-mail.com"])
+        #expect(scan("sad :( https://fake.example/?password=River22x&client_secret=Summer2024).x&page=2") == ["password River22x", "password Summer2024).x"])
+        #expect(scan("foo( https://fake.example/?password=River22x&client_secret=Blue!44zz);x='amy@fake-mail.com'") == ["password River22x", "password Blue!44zz", "email amy@fake-mail.com"])
+        #expect(scan("[a](https://fake.example/?password=River22x),[b](https://fake.example/?x=1&y=2)") == ["password River22x"])
+        // A short password for tests does not hide the real one in the same line.
+        #expect(scan("[\"https://fake.example/?password=12345\",\"https://fake.example/?password=River22x&b=2\"]") == ["password River22x"])
+        #expect(scan("{\"dev\":\"Server=a;User=sa;Password=root\",\"mail\":\"amy@fake-mail.com\",\"prod\":\"Server=b;User=sa;Password=River22x;Encrypt=True\"}") == ["email amy@fake-mail.com", "password River22x"])
+        #expect(scan("https://fake.example/?password=River22x&otp=enabled&pin=Required&page=2") == ["password River22x"])
+        #expect(scan("https://fake.example/?password=River22x&otp=KXQZPLMB&pin=rex!dog&page=2") == ["password River22x", "password KXQZPLMB", "password rex!dog"])
+    }
+
+    /// A quote or "<" in an earlier value does not close or open anything.
+    @Test func marksInAnEarlierValue() {
+        #expect(scan("get('https://fake.example/?password=O'Neil77&client_secret=Blue!44zz',{'token':'amy@fake-mail.com'})") == ["password O'Neil77", "password Blue!44zz", "email amy@fake-mail.com"])
+        #expect(scan("get('?pwd=O'Neil77&password=River22x&client_secret=Blue!44zz',{'token':'amy@fake-mail.com'})") == ["password O'Neil77", "password River22x", "password Blue!44zz", "email amy@fake-mail.com"])
+        #expect(scan("<td>?pwd=Secret<>1&password=River22x&client_secret=Blue!44zz</td><td>amy@fake-mail.com</td>") == ["password Secret<>1", "password River22x", "password Blue!44zz", "email amy@fake-mail.com"])
+        #expect(scan("<td>?pwd=sunshine&client_secret=Secret<>1&password_verify=River22x</td><td>212-555-0187</td>") == ["password sunshine", "password Secret<>1", "password River22x", "phone 212-555-0187"])
+        #expect(scan("<td>https://fake.example/?a=1>2&b=x<y&client_secret=River22x&password_check=Blue!44zz</td><td>amy@fake-mail.com</td>&b=1").last == "email amy@fake-mail.com")
+    }
+
+    /// A port and an email in the same link: "host:PASSWORD@domain" is a longer
+    /// value, but the one with its own name is exact.
+    @Test func aPortBeforeALaterValue() {
+        #expect(scan("https://fake.example/?password=River22x&redirect_uri=http://localhost:3000&client_secret=Blue!44zz&login_hint=amy@fake-mail.com") == ["password River22x", "password Blue!44zz"])
+        #expect(scan("Server=db;Password=River22x;Endpoint=sb://bus:main;SharedAccessKey=Blue!44zz;Email=amy@fake-mail.com") == ["password River22x", "password Blue!44zz"])
+        #expect(scan("https://fake.example/?password=River22x&next=postgres://amy:Kot!55&client_secret=Blue@44x&page=2") == ["password River22x", "password Blue@44x"])
+    }
+
+    /// Two rules find the same text: nothing of the longer value gets lost.
+    @Test func aLaterValueInALongerOne() {
+        #expect(scan("https://fake.example/?password=River22x&contrasena=Kot!55x&pin=4829") == ["password River22x", "password Kot!55x", "password 4829"])
+        #expect(scan("https://fake.example/?password=River22x&next=postgres://amy:Kot!55&pin=4829@db/app") == ["password River22x", "password Kot!55&pin=4829"])
+        #expect(scan("?contrasena=Kot!55x&password=Blue!44zz&page=2") == ["password Kot!55x", "password Blue!44zz"])
+        #expect(scan("Server=db;contrasena=Kot!55x;Password=Blue!44zz;page=2") == ["password Kot!55x", "password Blue!44zz"])
+        #expect(scan("?contrasena=abc&password=Blue!44zz&page=2") == ["password Blue!44zz"])
+        #expect(scan("?password=River22x&palabra_clave=zapatos-rojos&page=2") == ["password River22x"])
+    }
+
+    /// Brackets are only instructions when they stand around the whole value.
+    @Test func bracketsInACommand() {
+        for (text, value) in [("mysql -p'Secret<>' db", "Secret<>"), ("sshpass -p {RiverSide}] ssh a@b", "{RiverSide}]"), ("PGPASSWORD=$Kot22] psql", "$Kot22]"),
+                              ("[x] PGPASSWORD=$Kot22] psql", "$Kot22]"), ("[x\nPGPASSWORD=$Kot22] psql", "$Kot22]"), ("curl -u amy:$River22] https://fake.example", "$River22]")] {
+            #expect(scan(text) == ["password \(value)"], "\(text)")
+        }
+    }
+
+    /// Codes can be short.
+    @Test func shortCodes() {
+        for name in ["pin", "PIN", "card_pin", "otp", "cvv", "cvc", "userPin", "userPIN", "smsOtp", "smsOTP", "pin2", "pin12"] {
+            for value in ["123", "4829", "48291", "482913"] {
+                #expect(scan("https://fake.example/login?password=River22x&\(name)=\(value)&page=2") == ["password River22x", "password \(value)"], "\(name) \(value)")
+            }
+            for value in ["48", "ab1", "4b29", ""] { #expect(scan("https://fake.example/login?password=River22x&\(name)=\(value)&page=2") == ["password River22x"], "\(name) \(value)") }
+        }
+        for name in ["spin", "SHIPPIN", "laptop", "TOTP", "pinned", "page", "key", "password2", "pin123", "answer"] {
+            #expect(scan("https://fake.example/login?password=River22x&\(name)=4829&page=2") == ["password River22x"], "\(name)")
         }
     }
 
@@ -229,6 +381,10 @@ struct LinkAndCommandPasswordTests {
             #expect(scan("postgres://amy:\(value)@db/app") == [], "\(value)")
         }
         #expect(scan("postgres://amy:your_\(word)22@db/app") == ["password your_\(word)22"])
+        // At most two words of 2 to 12 letters between "your" and "password".
+        for value in ["your_thirteenwords_\(word)", "your_x_\(word)", "your_old_redis_server_\(word)"] {
+            #expect(scan("postgres://amy:\(value)@db/app") == ["password \(value)"], "\(value)")
+        }
     }
 
     /// The password is not here: it is a variable, a port, a folder or a link.
@@ -281,6 +437,9 @@ struct LinkAndCommandPasswordTests {
         "docker run --name mysql -p 3306:$DB_PORT mysql", "docker run --name mysql -p $MYSQL_PORT:$MYSQL_PORT mysql",
         "docker run --name mysql -p 127.0.0.1:$PORT:3306 mysql", "docker run --name mysql -p ${PORT}:3306/tcp mysql",
         "docker run --name mysql -p 3306:${DB_PORT} mysql",
+        // In brackets, or the brackets stand around the command.
+        "docker login -u amy -p [YOUR_TOKEN]", "docker login -u amy -p {your-token}", "sshpass -p \"(your_secret)\" ssh a@b", "docker login -u amy -p \"<my-secret>\"",
+        "[mysql -p${DB_SECRET}]", "[mysql -u root -p$DB_SECRET]", "[sshpass -p \"${SSH_SECRET}\"]", "[PGPASSWORD=$DB_SECRET]",
         "redis://default:your_redis_password@h:6379", "redis://default:your_redis_server_password@h:6379", "postgres://postgres:your_postgres_password@db/x",
     ])
     func instructionsAndPortsStayQuiet(text: String) {
@@ -288,7 +447,7 @@ struct LinkAndCommandPasswordTests {
     }
 
     /// With a symbol or a digit it can be a real one.
-    @Test(arguments: ["MyPassword!", "Secret22"])
+    @Test(arguments: ["MyPassword!", "Secret22", "[River#22]", "[Secret22]", "$River#22]", "River22x]"])
     func weakPasswordsInACommand(value: String) {
         #expect(scan("sshpass -p \(value) ssh a@b") == ["password \(value)"])
     }
@@ -308,6 +467,9 @@ struct LinkAndCommandPasswordTests {
         "a://", "a://b:", "a://b:cccccc@", "a-", "x:y@", "mysql ", "mysql -p", "mysql -p ", "mysql \\\n", "curl -u a:", "curl -u \"a:", "sudo echo a ", "sudo echo a | ", "PGPASSWORD=a;", "PGPASSWORD=\"a;", "SSHPASS=a&&",
         "curl \"a;b\" ", "curl 'a ", "mysql \"a\"", "mysql -pa**", ";password=a;b c", "redis://:River22x@\"",
         "echo a | sudo ", "net use ", "net use \\\\a ", "htpasswd -b ", "htpasswd -b a b ", "sshpass -p ", "docker login ", "?password=a&", ";password=River22x;b=",
+        // A quote that is never closed, and no space: the value does not end.
+        ";PGPASSWORD=\"" + String(repeating: "aB3", count: 70), " mysql -p\"" + String(repeating: "aB3", count: 70), " sshpass -p'" + String(repeating: "aB3", count: 70),
+        "&password=River22x&pin=4829", "&password=River22x&client_secret=" + String(repeating: "aB3", count: 90),
     ])
     func manyPartsScanInLinearTime(piece: String) {
         func bestTime(_ bytes: Int) -> Double {

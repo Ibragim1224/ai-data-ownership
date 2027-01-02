@@ -118,9 +118,11 @@ struct TextWithPlainLabels {
     ///
     /// What stands right behind such a label can be the password: "River#22" in
     /// "**Password new**:River#22". The rules for a value after a label in bold
-    /// decide that. A value that was found is only split when nothing of it gets
+    /// decide that. When the original text already has one value with the end of
+    /// the label in it ("new)**:River#22"), it is only split when nothing gets
     /// lost: "**Password (new)**:help@…/River#22" is an email address and a
-    /// password, but "(new)**:sunshine,help@…" stays one value.
+    /// password, but "(new)**:sunshine,help@…" stays one value. Without brackets
+    /// only the clear parts are reported, and "sunshine" is not clear.
     func join(_ original: [DetectedMatch], with plain: [DetectedMatch], in originalText: String) -> [DetectedMatch] {
         let before = Self.bytes(of: original, in: originalText)
         let after = Self.bytes(of: plain, in: text)
@@ -138,7 +140,16 @@ struct TextWithPlainLabels {
 
             // "**contraseña del token:** q7Wm2…": with the marks only "token" is
             // read as a name. A password is hidden completely, so it wins.
-            if range.lowerBound < passwordEnd { continue }
+            if range.lowerBound < passwordEnd {
+                // "token=q7Wm2…&card=4111" and the whole card "4111 1111 1111 1111":
+                // the card goes on behind the password, so the password ends before it.
+                if range.upperBound > passwordEnd, let password = result.popLast() {
+                    result.append((.password, password.bytes.lowerBound..<range.lowerBound))
+                    result.append((match.kind, range))
+                    passwordEnd = range.upperBound
+                }
+                continue
+            }
             if match.kind == .apiKey, let password = overlapping.first(where: {
                 plain[$0].kind == .password && after[$0].lowerBound <= range.lowerBound && after[$0].upperBound >= range.upperBound
             }) {
@@ -291,14 +302,32 @@ struct TextWithPlainLabels {
 
     /// Second words of a label before the name of an app: "**Password manager**:LastPass".
     private static let appWords: Set<String> = ["manager", "managers", "app", "apps", "vault", "tool", "generator", "keeper", "менеджер"]
+    /// Before a date: "**Password updated**:2024-03-15". Not "set" and "reset":
+    /// behind "**Password reset**:" people write the new password, and it can be a birthday.
+    private static let dateWords: Set<String> = [
+        "updated", "changed", "expires", "expired", "expiry", "expiration", "created", "modified", "rotated", "issued",
+    ]
+    private static let date = try! NSRegularExpression(pattern: #"^(?:[0-9]{4}[-./][0-9]{1,2}[-./][0-9]{1,2}|[0-9]{1,2}[-./][0-9]{1,2}[-./](?:[0-9]{2}){1,2})(?:T[0-9:.]{4,12}Z?)?$"#)
+    /// Before a standard or the place of a file: "**Password policy**:NIST-800-63B",
+    /// "**Password file**:/etc/passwd".
+    private static let ruleWords: Set<String> = ["policy", "policies", "rule", "rules", "requirement", "requirements", "standard", "standards", "guideline", "guidelines"]
+    private static let standard = try! NSRegularExpression(pattern: #"^(?:NIST|ISO|IEC|SP|PCI|DSS|OWASP|ASVS|CIS|BSI|FIPS|SOC|HIPAA)(?=[^\-/]*[\-/])[\-/.,0-9][A-Zv0-9\-/.,]*$"#)
+    private static let fileWords: Set<String> = ["file", "files", "path", "folder", "location"]
+    private static let file = try! NSRegularExpression(pattern: #"^(?:/[^/]+/|~/|\.{1,2}/|[A-Za-z]:[\\/])"#)
 
     /// Is `value` behind a label a password? `word` is the last word of the label.
     private static func isValue(_ value: Substring, after word: Substring) -> Bool {
         // Marks say nothing about the value: "**LastPass**" is a name too.
         let plain = value.trimmingCharacters(in: CharacterSet(charactersIn: "*_`"))
         guard PasswordDetector.isValueAfterMarkedLabel(value), !["1password", "1password.com"].contains(plain.lowercased()) else { return false }
-        // Names of apps have only letters ("LastPass", "KeePassXC", "Bitwarden.com").
-        return !plain.allSatisfy { $0.isLetter || $0 == "." } || !appWords.contains(word.lowercased().trimmingCharacters(in: .punctuationCharacters))
+        let label = word.lowercased().trimmingCharacters(in: .punctuationCharacters)
+        // Names of apps have only letters ("LastPass", "KeePassXC", "Bitwarden.com,LastPass").
+        if appWords.contains(label) { return !plain.allSatisfy { $0.isLetter || ".,/".contains($0) } }
+        // Not with brackets: "(updated)**:2024-03-15" would be found as one longer value.
+        for (words, pattern) in [(dateWords, date), (ruleWords, standard), (fileWords, file)] where words.contains(word.lowercased()) {
+            return pattern.firstMatch(in: plain, range: NSRange(location: 0, length: (plain as NSString).length)) == nil
+        }
+        return true
     }
 
     /// Positions in UTF-8 bytes, for matches in text order.

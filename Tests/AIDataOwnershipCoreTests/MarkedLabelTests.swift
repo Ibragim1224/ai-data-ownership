@@ -157,7 +157,8 @@ struct MarkedLabelTests {
 
     /// The parts do not cover everything.
     @Test func valuesThatAreNotSplit() {
-        // Main finds only the email addresses here, so what is clear is reported.
+        // The original text has no value here ("new" is an ordinary word), so only
+        // what is clear is reported.
         #expect(scan("**Password new**:sunshine,help@fake-mail.com") == ["email help@fake-mail.com"])
         #expect(scan("**Password new**:passcode=sunshine") == [])
         #expect(scan("**Password new**:River#22,password=sunshine") == ["password River#22"])
@@ -166,7 +167,8 @@ struct MarkedLabelTests {
         #expect(scan("**Пароль новый**:sunshine,212-555-0187") == ["password sunshine,212-555-0187"])
         #expect(scan("**Password (new)**:passcode=sunshine") == ["password new)**:passcode=sunshine"])
         #expect(scan("**Password (new)**:$1500,4242424242424242") == ["password new)**:$1500,4242424242424242"])
-        // In brackets the word is read like the one without them.
+        // With brackets the original text has one value, and it is never lost. Without
+        // them nothing is reported.
         #expect(scan("**Password (manager)**:LastPass") == ["password manager)**:LastPass"])
         #expect(scan("**Password (manager)**:River#22") == ["password River#22"])
         // Quotes and marks can stand around the name of the next value.
@@ -452,6 +454,90 @@ struct MarkedLabelTests {
         #expect(scan("482913__Love! is it ok?", answer: "Your password 482913__Love! is ok.") == ["password 482913__Love!"])
     }
 
+    // MARK: A label that says something about a password
+
+    /// A date, a standard, a file or the names of apps.
+    @Test(arguments: [
+        "**Password updated**:2024-03-15", "**Password changed**:15.03.2024", "**Password expires**:3/15/24", "**Password expiry**:2024-03-15T10:30:00Z",
+        "**Password policy**:NIST-800-63B", "**Password requirements**:ISO/IEC-27001", "**Password rules**:SP800-63B",
+        "**Password file**:/etc/passwd", "**Password path**:~/secrets/db1", "**Password file**:./pw-2.txt", "**Password folder**:../keys-2", "**Password file**:C:\\keys\\db1",
+        "**Password managers**:LastPass,Bitwarden", "**Password manager**:LastPass/KeePassXC", "**Password file**:D:\\keys\\db1", "**Password standard**:PCI-DSS-v4.0", "**Password rule**:ISO-27001",
+    ])
+    func labelsAboutPasswords(text: String) {
+        #expect(scan(text) == [])
+    }
+
+    /// But a clear password behind the same label is one.
+    @Test(arguments: [
+        ("**Password updated**:", "River#22"), ("**Password changed**:", "2024-River"), ("**Password expires**:", "2024-03-155"), ("**Password policy**:", "River#22"), ("**Password file**:", "River#22"), ("**Password file**:", "River/22"),
+        ("**Password managers**:", "LastPass,River22"), ("**Password tool**:", "Blue&Green"), ("**Password file**:", "/River22"), ("**Password standard**:", "River22x"), ("**Password rule**:", "Sunshine2024"), ("**Password rule**:", "ISO2024"), ("**Password (updated)**:", "2024-03-15"), ("**Password (policy)**:", "NIST-800-63B"), ("**Password (file)**:", "/etc/passwd"), ("**Password standard**:", "SP2024"), ("**Password policy**:", "ISOlde-27001"),
+        // People write the new password here, and it can be a birthday.
+        ("**Password reset**:", "20-05-1990"), ("**Password set**:", "20.05.1990"),
+        ("**Password new**:", "2024-03-15"), ("**Password new**:", "NIST-800-63B"), ("**Password new**:", "/River22/a"), ("**Contraseña nueva**:", "15.03.2024"),
+    ])
+    func passwordsBehindThem(label: String, value: String) {
+        #expect(scan(label + value) == ["password " + value])
+    }
+
+    /// "my-card" and "user_email" are names.
+    @Test func aPrefixBeforeAName() {
+        for prefix in ["my-", "old-", "user_", "admin_", "my_old_"] {
+            #expect(scan("**Password (new)**:\(prefix)card:4111 1111 1111 1111") == ["creditCard 4111 1111 1111 1111"], "\(prefix)")
+            // "user_ssn" alone is no word for the SSN rule.
+            if prefix.hasSuffix("-") { #expect(scan("**Password (new)**:\(prefix)ssn:123 45 6789") == ["ssn 123 45 6789"], "\(prefix)") }
+            #expect(scan("**Password reset**:\(prefix)email=amy@fake-mail.com") == ["email amy@fake-mail.com"], "\(prefix)")
+        }
+        #expect(scan("**Password (new)**:app_token=Blue!44") == ["password app_token=Blue!44"])
+        #expect(scan("**Password (new)**:secret:help@fake-mail.com") == ["email help@fake-mail.com"])
+        #expect(scan("**Password (new)**:my_db_pass=Blue!44") == ["password Blue!44"])
+    }
+
+    /// Every password word is a name behind a prefix, a comma or "_".
+    @Test(arguments: ["password", "passcode", "passwd", "pwd", "pass", "pw", "passwords", "contraseña", "contrasena", "пароль", "clave"])
+    func everyPasswordWordIsAName(word: String) {
+        #expect(scan("**Password (new)**:my_\(word):help@fake-mail.com").map { $0.split(separator: " ").last } == ["help@fake-mail.com"])
+        #expect(scan("**Password (new)**:River#22,\(word):help@fake-mail.com").map { $0.split(separator: " ").last } == ["River#22", "help@fake-mail.com"])
+        if !["pass", "pw", "passwords", "clave"].contains(word) {
+            #expect(scan("**Password (new)**:River#22_\(word):help@fake-mail.com").map { $0.split(separator: " ").last } == ["River#22", "help@fake-mail.com"])
+        }
+    }
+
+    /// Every word of a label that says something about a password.
+    @Test func everyWordAboutPasswords() {
+        for (words, value) in [
+            (["updated", "changed", "expires", "expired", "expiry", "expiration", "created", "modified", "rotated", "issued"], "2024-03-15"),
+            (["policy", "policies", "rule", "rules", "requirement", "requirements", "standard", "standards", "guideline", "guidelines"], "NIST-800-63B"),
+            (["file", "files", "path", "folder", "location"], "/etc/keys-2"),
+        ] {
+            for word in words {
+                #expect(scan("**Password \(word)**:\(value)") == [], "\(word)")
+                #expect(scan("**Password \(word)**:River#22") == ["password River#22"], "\(word)")
+            }
+        }
+        for name in ["NIST", "ISO", "IEC", "SP", "PCI", "DSS", "OWASP", "ASVS", "CIS", "BSI", "FIPS", "SOC", "HIPAA"] {
+            #expect(scan("**Password policy**:\(name)-800-63B") == [], "\(name)")
+        }
+    }
+
+    /// Only a whole date is no password.
+    @Test func wholeDates() {
+        for date in ["2024-3-5", "2024/03/15", "2024.03.15", "5-3-24", "2024-03-15T10:3", "2024-03-15T10:30", "2024-03-15T10:30:00.123", "2024-03-15T10:30:00.123Z"] {
+            #expect(scan("**Password updated**:\(date)") == [], "\(date)")
+        }
+        for value in ["20244-03-15", "024-03-15", "15-03-4", "15-03-202", "15-03-20245", "2024-03-155", "2024-035-15", "2024-03-15T10", "2024-03-15T10:30:00.1234Z", "x2024-03-15"] {
+            #expect(scan("**Password updated**:\(value)") == ["password \(value)"], "\(value)")
+        }
+    }
+
+    /// A key is read as a part of the password. What starts in the password and
+    /// goes on behind it is not cut.
+    @Test func otherFindingsInAPassword() {
+        let key = "q7Wm2kX9" + "pL4vN8rT" + "3bY6Xz1"
+        #expect(scan("**Password:** \"token: \(key) amy@fake-mail.com\"") == ["password token: \(key) amy@fake-mail.com"])
+        #expect(scan("**Password:** token=\(key)&card=4111 1111 1111 1111") == ["password token=\(key)&card=", "creditCard 4111 1111 1111 1111"])
+        #expect(scan("**Password:** token=\(key)&card=4111 1111 1111 1111 or amy@fake-mail.com") == ["password token=\(key)&card=", "creditCard 4111 1111 1111 1111", "email amy@fake-mail.com"])
+    }
+
     // MARK: "pass" and "pwd" before another password word
 
     @Test(arguments: [
@@ -473,6 +559,22 @@ struct MarkedLabelTests {
     func manyMarksScanInLinearTime(piece: String) {
         func bestTime(_ bytes: Int) -> Double {
             let text = String(repeating: piece, count: bytes / piece.utf8.count)
+            return (0..<3).map { _ in
+                let start = Date()
+                _ = scan(text)
+                return Date().timeIntervalSince(start)
+            }.min() ?? 0
+        }
+        let small = max(bestTime(10_000), 0.005)
+        let large = bestTime(80_000)
+        #expect(large < small * 25, "10 KB: \(small) s, 80 KB: \(large) s")
+    }
+
+    /// One label and a very long value behind it.
+    @Test(arguments: ["River#22,help@fake-mail.com,", "River#22,", "help@fake-mail.com:my-secret:"])
+    func aLongValueBehindALabelScansInLinearTime(piece: String) {
+        func bestTime(_ bytes: Int) -> Double {
+            let text = "**Password (new)**:" + String(repeating: piece, count: bytes / piece.utf8.count)
             return (0..<3).map { _ in
                 let start = Date()
                 _ = scan(text)

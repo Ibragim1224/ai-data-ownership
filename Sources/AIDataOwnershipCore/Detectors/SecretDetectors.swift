@@ -207,6 +207,7 @@ public struct PasswordDetector: Detector {
     public func detect(in text: String) -> [DetectedMatch] {
         let nsText = text as NSString
         var found: [RawValue] = []
+        var laterInAList: [RawValue] = []   // "Blue!44" in "?password=River22x&password2=Blue!44"
 
         // Forms 1 and 2. A password word inside a value that was already read
         // is not a new start, unless the value begins with it: "DB_PASSWORD=x"
@@ -232,7 +233,7 @@ public struct PasswordDetector: Detector {
             // "River22x" in "?password=River22x&next=1", a part of a link.
             let part = Self.partOfAList(at: result.range.upperBound, ofNameAt: result.range.lowerBound, in: text)
             let raw = part?.value ?? Self.rawValue(at: result.range.upperBound, in: text)
-            found += part?.otherSecrets ?? []
+            laterInAList += part?.otherSecrets ?? []
 
             // In "password: pw: Password is FakePass1" each word is the value of
             // the word before it. The last one stands before the real value.
@@ -318,11 +319,26 @@ public struct PasswordDetector: Detector {
         // Spanish and Russian words (PasswordSpanishRussian.swift). They only
         // add values: in "contraseña: DB_PASSWORD=River#22" the English form
         // already found the exact value, so it stays as it is.
-        let known = Self.withoutOverlaps(Self.withoutKeyNames(found, in: text))
+        let known = Self.withoutOverlaps(Self.withoutKeyNames(found + laterInAList, in: text))
         let added = Self.withoutKnown(
-            Self.spanishAndRussianValues(in: text) + Self.linkAndCommandValues(in: text), known: known)
+            Self.cut(Self.spanishAndRussianValues(in: text), before: known, in: text) + Self.linkAndCommandValues(in: text), known: known)
 
         return Self.withoutOverlaps(known + added).map { DetectedMatch(kind: .password, range: $0) }
+    }
+
+    /// "Kot!55x&client_secret=Blue!44" behind "contrasena=" in a link, when
+    /// "Blue!44" is known: the value ends before the next part, "Kot!55x".
+    private static func cut(
+        _ ranges: [Range<String.Index>], before known: [Range<String.Index>], in text: String
+    ) -> [Range<String.Index>] {
+        var index = 0
+        return ranges.sorted { $0.lowerBound < $1.lowerBound }.map { range in
+            while index < known.count, known[index].lowerBound <= range.lowerBound { index += 1 }
+            guard index < known.count, known[index].lowerBound < range.upperBound,
+                  let end = text[range.lowerBound..<known[index].lowerBound].firstIndex(where: { $0 == "&" || $0 == ";" }),
+                  text[range.lowerBound..<end].count >= minimumLength else { return range }
+            return range.lowerBound..<end
+        }
     }
 
     /// The ranges that share no text with `known` (sorted, no overlaps). Both
