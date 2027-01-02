@@ -54,7 +54,9 @@ public struct Scanner: Sendable {
 
         let named = includeAssistantMessages ? [] : valuesNamedInAnswers(of: conversation)
         replaceKeys(in: &scanned, insidePasswordsOf: named, of: conversation)
-        let otherNames = Self.valuesWithAnotherName(in: scanned, named: named)
+        Self.removeAddedEmails(from: &scanned, calledRedIn: named)
+        // "passport K1234567 [at] …" stays a passport when the AI repeats the written-out address.
+        let otherNames = Self.valuesWithAnotherName(in: scanned, named: named.filter { !EmailDetector.isWrittenOut($0) })
         Self.removePassports(from: &scanned, calledSomethingElseIn: otherNames)
 
         // An edit usually keeps most of the text, so a value that is
@@ -102,6 +104,32 @@ public struct Scanner: Sendable {
             let places = TextPositions(otherNames.detect(in: text), in: text)
             guard !places.isEmpty else { continue }
             scanned[i].found.removeAll { isLetterForm($0) && places.overlaps(NSRange($0.range, in: text)) }
+        }
+    }
+
+    /// "_Kot91@…_, is that good?" and the AI answers "Your password Kot91@… is
+    /// weak": then it is a password, and its domain must not be shown. Only for
+    /// the forms in `EmailDetector.isAddedForm`, the other addresses keep their kind.
+    private static func removeAddedEmails(from scanned: inout [ScannedMessage], calledRedIn named: [KnownValue]) {
+        // Most chats have no such address, so the rest is only made for the others.
+        var added: [Int: Set<Range<String.Index>>] = [:]   // message -> addresses
+        for i in scanned.indices where scanned[i].found.contains(where: { $0.kind == .email }) {
+            let text = scanned[i].message.text
+            let emails = scanned[i].found.filter { $0.kind == .email }.map { DetectedMatch(kind: .email, range: $0.range) }
+            let textBytes = Array(text.utf8)
+            let forms = zip(emails, TextWithPlainLabels.bytes(of: emails, in: text)).filter { EmailDetector.isAddedForm($0.1, in: textBytes) }
+            if !forms.isEmpty { added[i] = Set(forms.map(\.0.range)) }
+        }
+        guard !added.isEmpty else { return }
+
+        let red = KnownValueDetector(named.filter { $0.kind.severity == .danger } + scanned.flatMap { item in
+            item.found.filter { $0.kind == .password }
+                .flatMap { KnownValue.values(kind: .password, range: $0.range, in: item.message.text) }
+        })
+        for (i, ranges) in added {
+            let text = scanned[i].message.text
+            let places = TextPositions(red.detect(in: text), in: text)
+            scanned[i].found.removeAll { ranges.contains($0.range) && places.overlaps(NSRange($0.range, in: text)) }
         }
     }
 

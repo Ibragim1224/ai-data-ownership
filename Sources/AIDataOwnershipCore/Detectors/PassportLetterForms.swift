@@ -118,7 +118,7 @@ extension PassportDetector {
         lazy var otherFindings = TextPositions(
             Scanner.matches(of: AIDataOwnershipCore.defaultDetectors.filter {
                 !($0 is PassportDetector) && !($0 is SSNDetector)
-            }, in: text), in: text
+            }.map(\.clearForms), in: text), in: text
         )
 
         /// The two letters are a word, so the digits after them stand alone.

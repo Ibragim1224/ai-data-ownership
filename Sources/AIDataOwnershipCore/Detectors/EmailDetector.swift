@@ -4,13 +4,16 @@
 /// Written by hand (no `NSDataDetector`, no regex), so Linux and macOS give
 /// the same results and the run time is always linear: for every "@" the
 /// detector looks at most 64 characters to the left and 253 to the right.
+/// Written-out addresses ("amy [at] …") are in WrittenOutEmails.swift.
 ///
 /// What counts as an address: plain ASCII `local@domain.tld`
 /// - local part: letters, digits and `. _ % + -`, at most 64 characters,
 ///   no dot at the start or end, no two dots in a row;
 /// - domain: at least one dot, labels of letters, digits and "-", and a
 ///   last label of 2 to 24 letters only;
-/// - the whole address only: it is not part of a longer word.
+/// - the whole address only: it is not part of a longer word. Chinese, Japanese
+///   and Korean have no spaces between words, so they may touch the address.
+/// - italic marks on both sides (`_amy@…_`) do not belong to the address.
 ///
 /// What is NOT reported (to avoid false alarms):
 /// - placeholder domains: `example.com/.org/.net`, `*.test`, `*.invalid`,
@@ -37,6 +40,11 @@ public struct EmailDetector: Detector {
     static let placeholderLastLabels: Set<String> = ["test", "invalid", "localhost", "example"]
 
     public func detect(in text: String) -> [DetectedMatch] {
+        addresses(in: text, onlyNormalForms: false)
+    }
+
+    /// - Parameter onlyNormalForms: leave out the forms in `isAddedForm`.
+    func addresses(in text: String, onlyNormalForms: Bool) -> [DetectedMatch] {
         let bytes = Array(text.utf8)
         var matches: [DetectedMatch] = []
 
@@ -52,23 +60,31 @@ public struct EmailDetector: Detector {
         }
 
         var position = 0
-        while let at = bytes[position...].firstIndex(of: Self.atSign) {
-            if let found = Self.address(around: at, in: bytes) {
+        while let at = Self.nextAtSign(from: position, in: bytes) {
+            let address = onlyNormalForms ? Self.normalAddress(around: at, in: bytes) : Self.address(around: at, in: bytes)
+            if let found = address, found.lowerBound >= cursorOffset {
                 let lower = index(at: found.lowerBound)
                 let upper = index(at: found.upperBound)
                 matches.append(DetectedMatch(kind: .email, range: lower..<upper))
                 position = found.upperBound
             } else {
-                position = at + 1
+                position = at.next
             }
-            if position >= bytes.count { break }
         }
         return matches
     }
 
     // MARK: - One candidate
 
-    /// The byte range of the address around the "@" at `at`, or `nil`.
+    /// The byte range of the address around `at`, or `nil`.
+    static func address(around at: AtSign, in b: [UInt8]) -> Range<Int>? {
+        // Brackets first: "amy@mail.fake [dot] com" is longer than "amy@mail.fake".
+        if at.form != .word, let found = writtenOutAddress(around: at, allowsWords: false, in: b) { return found }
+        if at.form == .symbol, let found = address(around: at.range.lowerBound, in: b) { return found }
+        return writtenOutAddress(around: at, allowsWords: true, in: b)
+    }
+
+    /// The same for a normal address, with the "@" at `at`.
     static func address(around at: Int, in b: [UInt8]) -> Range<Int>? {
         // Local part: walk left over allowed characters (bounded).
         var start = at
@@ -86,15 +102,31 @@ public struct EmailDetector: Detector {
         while end > at + 1, b[end - 1] == dot { end -= 1 }
 
         guard start < at, end > at + 1,
-              isValidLocal(b[start..<at]),
               let domain = validDomain(b[(at + 1)..<end]),
               !isPlaceholder(domain),
-              !isWordCharacter(endingAt: start, in: b),
-              !isWordCharacter(startingAt: end, in: b),
+              let range = standingAlone(start..<end, at: at, in: b),
+              range.lowerBound < at, isValidLocal(b[range.lowerBound..<at])
+        else { return nil }
+        return range
+    }
+
+    /// The address without italic marks ("_amy@…_"), or `nil` if it is a part
+    /// of something longer: a word, a URL or a git remote.
+    static func standingAlone(_ address: Range<Int>, at: Int, in b: [UInt8]) -> Range<Int>? {
+        // One mark at the start for each mark at the end.
+        var start = address.lowerBound
+        var end = address.upperBound
+        while b[start] == underscore, end < b.count, b[end] == underscore {
+            start += 1
+            end += 1
+        }
+        guard start < address.upperBound,
+              !isGlued(endingAt: address.lowerBound, in: b),
+              !isGlued(startingAt: end, in: b),
               !isURLUserInfo(at: at, in: b),
               !isFollowedByPathOrPort(end: end, in: b)
         else { return nil }
-        return start..<end
+        return start..<address.upperBound
     }
 
     /// No dot at the start or end, no "..", and at least one letter or digit.
@@ -164,6 +196,31 @@ public struct EmailDetector: Detector {
     }
 
     // MARK: - Word boundaries
+
+    /// A word character directly before `offset`, but not a Chinese, Japanese or
+    /// Korean one: "邮箱是amy@…". Other detectors use `isWordCharacter`, without this exception.
+    static func isGlued(endingAt offset: Int, in b: [UInt8]) -> Bool {
+        isWordCharacter(endingAt: offset, in: b)
+            && !isChineseJapaneseOrKorean(String(decoding: b[max(0, offset - 4)..<offset], as: UTF8.self).unicodeScalars.last)
+    }
+
+    /// Same check for the character that starts at `offset`.
+    static func isGlued(startingAt offset: Int, in b: [UInt8]) -> Bool {
+        isWordCharacter(startingAt: offset, in: b)
+            && !isChineseJapaneseOrKorean(String(decoding: b[offset..<min(offset + 4, b.count)], as: UTF8.self).unicodeScalars.first)
+    }
+
+    private static func isChineseJapaneseOrKorean(_ scalar: Unicode.Scalar?) -> Bool {
+        switch scalar?.value ?? 0 {
+        case 0x3005...0x3007, 0x3400...0x4DBF, 0x4E00...0x9FFF, 0xF900...0xFAFF, 0x20000...0x3FFFF,   // Chinese characters
+             0x3040...0x30FF, 0x31F0...0x31FF, 0xFF66...0xFF9F,                                       // Japanese
+             0x3100...0x312F, 0x31A0...0x31BF,                                                        // Bopomofo
+             0x1100...0x11FF, 0x3130...0x318F, 0xA960...0xA97F, 0xAC00...0xD7FF, 0xFFA0...0xFFDC:     // Korean
+            return true
+        default:
+            return false
+        }
+    }
 
     /// True when the character just before `offset` makes the address part
     /// of a longer word: a letter, digit or mark in any script, "_" or "@".

@@ -31,8 +31,10 @@ public enum Masker {
         case .email:
             // ***@fakemail-demo.com: the whole name part is hidden, the
             // domain is kept (in lowercase) so the user knows which address it is.
-            guard let at = value.lastIndex(of: "@") else { return fullyHidden }
-            let domain = value[value.index(after: at)...]
+            // "amy [at] fake-mail [dot] com" gets the same mask.
+            let address = EmailDetector.plainAddress(value)
+            guard let at = address.lastIndex(of: "@") else { return fullyHidden }
+            let domain = address[address.index(after: at)...]
             guard !domain.isEmpty else { return fullyHidden }
             return "***@" + domain.lowercased()
         case .phone:

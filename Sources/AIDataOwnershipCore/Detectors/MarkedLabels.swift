@@ -330,8 +330,26 @@ struct TextWithPlainLabels {
         return true
     }
 
+    /// "**Password:** _Kot91@…_" is a password, as without the bold marks. So an
+    /// address in one of the added forms (see `EmailDetector.isAddedForm`) is
+    /// left out where the plain labels show something red.
+    func withoutAddedEmails(_ original: [DetectedMatch], under plain: [DetectedMatch], in originalText: String) -> [DetectedMatch] {
+        let red = plain.filter {
+            $0.kind.severity == .danger && ($0.kind != .password || PasswordDetector.isValueAfterMarkedLabel(text[$0.range]))
+        }
+        guard !red.isEmpty, original.contains(where: { $0.kind == .email }) else { return original }
+        let redBytes = Self.bytes(of: red, in: text)
+        let textBytes = Array(originalText.utf8)
+        var next = 0   // both lists are in text order
+        return zip(original, Self.bytes(of: original, in: originalText)).filter { match, range in
+            while next < redBytes.count, redBytes[next].upperBound <= range.lowerBound { next += 1 }
+            return match.kind != .email || next == redBytes.count || redBytes[next].lowerBound >= range.upperBound
+                || !EmailDetector.isAddedForm(range, in: textBytes)
+        }.map(\.0)
+    }
+
     /// Positions in UTF-8 bytes, for matches in text order.
-    private static func bytes(of matches: [DetectedMatch], in text: String) -> [Range<Int>] {
+    static func bytes(of matches: [DetectedMatch], in text: String) -> [Range<Int>] {
         var offset = 0
         var index = text.startIndex
         return matches.map { match in
@@ -351,7 +369,7 @@ extension Scanner {
         let found = removeOverlaps(detectors.flatMap { $0.detect(in: text) }, in: text)
         guard let plain = TextWithPlainLabels(text) else { return found }
         let more = removeOverlaps(detectors.flatMap { $0.detect(in: plain.text) }, in: plain.text)
-        return plain.join(found, with: more, in: text)
+        return plain.join(plain.withoutAddedEmails(found, under: more, in: text), with: more, in: text)
     }
 }
 
