@@ -151,6 +151,25 @@ struct PhoneNumberDetectorTests {
 
     // MARK: Masking and grouping
 
+    /// A link ends at its closing quote, also when no space follows.
+    @Test(arguments: [
+        #"<a href="https://fake.example/a?x=1">212-555-0187</a>"#, "<a href='https://fake.example'>212-555-0187</a>",
+        "get('https://fake.example/a',phone='212-555-0187')", "`https://fake.example/a`,`212-555-0187`",
+        #"{"url":"https://fake.example/a","phone":"212-555-0187"}"#, #"["www.fake.example","212-555-0187"]"#, #"{url:"https://fake.example/a",phones:["212-555-0187"]}"#,
+        "<td>https://fake.example/a</td><td>212-555-0187</td>",
+    ])
+    func phoneRightBehindALink(text: String) {
+        #expect(matches(text) == ["212-555-0187"])
+    }
+
+    @Test(arguments: [
+        #"<a href="https://fake.example/212-555-0187">call</a>"#, "https://fake.example/a>212-555-0187", "https://fake.example/it's'212-555-0187",
+        "https://fake.example/`212-555-0187`", "https://fake.example/a,212-555-0187", #"https://fake.example/"212-555-0187"#,
+    ])
+    func numberInsideALink(text: String) {
+        #expect(matches(text).isEmpty)
+    }
+
     @Test func maskKeepsOnlyTheLastFourDigits() {
         #expect(Masker.mask("(202) 555-0143", kind: .phone) == "*** *** 0143")
         #expect(Masker.mask("+1 202 555 0143", kind: .phone) == "*** *** 0143")

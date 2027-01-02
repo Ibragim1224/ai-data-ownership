@@ -246,6 +246,9 @@ struct KnownValueDetector: Detector {
     private var numberLengths: Set<Int> = []
     private var exactTexts = TextTable()
     private var lowercasedTexts = TextTable()
+    /// The first bytes of every value as it is written, sorted. Only for titles.
+    private var beginnings: [[UInt8]] = []
+    private static let maxBeginning = 200
 
     init(_ candidates: [KnownValue], allowsJoinedDigits: Bool = false) {
         self.allowsJoinedDigits = allowsJoinedDigits
@@ -269,12 +272,46 @@ struct KnownValueDetector: Detector {
             }
         }
         self.values = values
+        if allowsJoinedDigits {
+            beginnings = Set(candidates.map { Array($0.text.utf8.prefix(Self.maxBeginning)) }).sorted { $0.lexicographicallyPrecedes($1) }
+        }
     }
 
     func detect(in text: String) -> [DetectedMatch] {
         let found = matches(in: text)
         let ranges = Self.stringRanges(found.map(\.bytes), in: text)
         return zip(found, ranges).map { DetectedMatch(kind: values[$0.value].kind, range: $1) }
+    }
+
+    /// The piece of a value right before the "…" of a cut title: "4111 1111 1111 1"
+    /// in "my card is 4111 1111 1111 1…". It gets a kind that shows nothing.
+    /// Three characters or a short word say too little ("info…", "My trip to Riv…").
+    func cutValue(in title: String) -> DetectedMatch? {
+        guard title.hasSuffix("…"), !beginnings.isEmpty else { return nil }
+        let end = title.index(before: title.endIndex)
+        var start = end, length = 0, found: DetectedMatch?
+        while start > title.startIndex {
+            let first = title.index(before: start)
+            length += title.utf8.distance(from: first, to: start)
+            guard length <= Self.maxBeginning else { break }
+            start = first
+            if start > title.startIndex, title[title.index(before: start)].isLetter || title[title.index(before: start)].isNumber { continue }
+            let piece = title[start..<end]
+            guard piece.count >= (piece.allSatisfy(\.isLetter) ? 8 : 4), isBeginning(Array(piece.utf8)) else { continue }
+            found = DetectedMatch(kind: .password, range: start..<end)
+        }
+        return found
+    }
+
+    /// Does a value begin with these bytes and go on?
+    private func isBeginning(_ bytes: [UInt8]) -> Bool {
+        var (low, high) = (0, beginnings.count)
+        while low < high {
+            let middle = (low + high) / 2
+            if beginnings[middle].lexicographicallyPrecedes(bytes) { low = middle + 1 } else { high = middle }
+        }
+        if low < beginnings.count, beginnings[low] == bytes { low += 1 }
+        return low < beginnings.count && beginnings[low].starts(with: bytes)
     }
 
     /// Every place where a value stands alone. Different values can overlap.

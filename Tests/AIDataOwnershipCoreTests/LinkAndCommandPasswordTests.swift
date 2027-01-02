@@ -34,7 +34,7 @@ struct LinkAndCommandPasswordTests {
         ("postgres://admin:Rivers@22x@localhost/app", ["password Rivers@22x"]), ("amqp://amy:sunshine@mq", ["password sunshine"]),
         ("mysql://admin:482913@db/app", ["password 482913"]), ("mysql://admin:2024!Rock@db/app", ["password 2024!Rock"]),
         ("mysql://amy:2024.River@db/app", ["password 2024.River"]), ("mysql://amy:River2@db/app", ["password River2"]), ("mysql://amy:River@db/app", []),
-        ("{\"url\":\"redis://:River22x@localhost\",\"to\":\"amy@fake-mail.com\"}", ["password River22x"]),
+        ("{\"url\":\"redis://:River22x@localhost\",\"to\":\"amy@fake-mail.com\"}", ["password River22x", "email amy@fake-mail.com"]),
         // Two links, and a link after a password.
         ("mysql://a:River22x@db/x redis://:Blue!44@h/0", ["password River22x", "password Blue!44"]),
         ("password: River22x, amqp://amy:Blue!44@mq", ["password River22x", "password Blue!44"]),
@@ -316,6 +316,82 @@ struct LinkAndCommandPasswordTests {
         #expect(scan("{\"dev\":\"Server=a;User=sa;Password=root\",\"mail\":\"amy@fake-mail.com\",\"prod\":\"Server=b;User=sa;Password=River22x;Encrypt=True\"}") == ["email amy@fake-mail.com", "password River22x"])
         #expect(scan("https://fake.example/?password=River22x&otp=enabled&pin=Required&page=2") == ["password River22x"])
         #expect(scan("https://fake.example/?password=River22x&otp=KXQZPLMB&pin=rex!dog&page=2") == ["password River22x", "password KXQZPLMB", "password rex!dog"])
+    }
+
+    /// A bracket, a quote or a symbol in a later value, or in the only one.
+    @Test func moreMarksThatBelongToThePassword() {
+        // `\"` in code inside code: it ends the value only where it was opened, and not before a letter.
+        #expect(scan(#""{\"db\":\"Server=db;Password=Passw0rd\"x9;Encrypt=True\"}""#) == [#"password Passw0rd\"x9"#])
+        #expect(scan(#"say \"hi\" Server=db;Password=Passw0rd\"!x9;Encrypt=True"#) == [#"password Passw0rd\"!x9"#])
+        #expect(scan("Server=db;password=River;Rock=22") == ["password River;Rock=22"])
+        #expect(scan("Server=db;password=ab1;newPassword=River#22") == ["password ab1;newPassword=River#22"])
+        // 5 characters and the end of the sentence are no password.
+        #expect(scan("(Server=db;Password=Xk9Q2).").isEmpty && scan("(Server=db;Password=Xk9Q2). Then").isEmpty)
+        let link = "https://fake.example/?password=River22x&"
+        #expect(scan("(\(link)client_secret=Xk9).mQ2v&page=2)") == ["password River22x", "password Xk9).mQ2v"])
+        #expect(scan("(\(link)client_secret=Xk9).mQ2v)") == ["password River22x", "password Xk9).mQ2v"])
+        #expect(scan("it fails ;( Server=db;Password=River22x;SslPassword=Xk9).mQ2v") == ["password River22x", "password Xk9).mQ2v"])
+        #expect(scan("(\(link)client_secret=Summer2024).x&page=2)") == ["password River22x", "password Summer2024"])
+        #expect(scan("(\(link)client_secret=Blue!44zz),see") == ["password River22x", "password Blue!44zz"])
+        #expect(scan("[x](\(link)client_secret=4829),see-here-22") == ["password River22x"])
+        // A new text opens behind the bracket, although the line has a next part.
+        for next in [",https://b.fake.example/?user=bob&page=2", ";https://b.fake.example/?user=bob&page=2", ",see-here&page=2", ".then'x'&page=2", ".then<b>x&page=2", ".then{x&page=2"] {
+            #expect(scan("[a](\(link)token=Blue!44zz)\(next)") == ["password River22x", "password Blue!44zz"], "\(next)")
+        }
+        #expect(scan("(Server=db;Password=Summer2024),x;Encrypt=True)") == ["password Summer2024),x"])
+        #expect(scan("'https://fake.example/?password=Kot'!55x&page=1'") == ["password Kot'!55x"])
+        #expect(scan(#"{"url":"\#(link)token=River22\\","pin":"482913"}"#) == ["password River22x", #"password River22\\"#])
+        for after in ["|cat", "&& ls", ">out", ".", "`", "\\n"] {
+            #expect(scan("x='Server=db;Password=River22x;SslPassword=Blue!44zz''\(after) amy@fake-mail.com") == ["password River22x", "password Blue!44zz", "email amy@fake-mail.com"], "\(after)")
+        }
+        for mark in "!#$%*+-=?@^_~/([{<" {
+            for start in ["Pa", "Passw0rd"] {
+                #expect(scan("'Server=db;Password=\(start)''\(mark)word9x;Encrypt=True'") == ["password \(start)''\(mark)word9x"], "\(mark)")
+            }
+        }
+        for (before, after) in [("{'db':'", "','user':'amy@fake-mail.com'}"), ("x='", "' # amy@fake-mail.com")] {
+            #expect(scan("\(before)Server=db;User=sa;Password=River22x;SslPassword=Blue!44zz''\(after)").last == "email amy@fake-mail.com", "\(before)")
+        }
+        #expect(scan("{\"db\":\"Server=a;Password=Passw0rd\\\"!x;Encrypt=True\"}") == ["password Passw0rd\\\"!x"])
+    }
+
+    /// No rule finds the second secret in these texts, so the first value must go on up to the next space.
+    @Test func aSecondSecretStaysHidden() {
+        for (start, rest) in [
+            ("usuario=ana&contrasena=", "&contrasena_nueva=Nueva!33x"), ("https://fake.example/?contraseña=", "&x=1&nueva=Nueva!33x"), ("https://fake.example/?пароль=", "&пин-код=4829"),
+            ("https://fake.example/?contrasena=", "&confirmar=D'Artagnan77"), ("https://fake.example/?contrasena=", "&nueva=Luz,2024!"),
+            ("{\"url\":\"https://fake.example/?password=", "\",\"newPassword\":\"Blue!44zz\"}"), ("{\"url\":\"https://fake.example/?password=", "\",\"pin\":\"482913\"}"),
+            ("{\"url\":\"https://fake.example/?password=", "\",\"secrets\":[\"sunshine\"]}"), ("{\"url\":\"https://fake.example/?password=", "\",\"login\":\"amy:Passw0rd!9\"}"),
+            ("{\"url\":\"https://fake.example/?password=", "\",\"session\":\"q7Wm2kX9pL4vN8rT==\"}"), ("requests.get(\"https://fake.example/?password=", "\",auth=(\"amy@fake-mail.com\",\"sunshine\"))"),
+            ("<url>https://fake.example/?password=", "</url><pin>482913</pin>"), ("<td>https://fake.example/?password=", "</td><td>password</td><td>sunshine</td>"),
+        ] {
+            for value in ["River22x", "sunshine"] {
+                let found = scan(start + value + rest)
+                let all = value + rest, end = all.lastIndex { $0.isLetter || $0.isNumber } ?? all.startIndex
+                #expect(found.count == 1 && found[0].hasPrefix("password " + all[...end]), "\(start)\(value)\(rest) \(found)")
+            }
+        }
+        // An exact value in the next link stays exact.
+        #expect(scan("<td>https://a.fake.example/?password=root</td><td>https://b.fake.example/?password=River22x&page=2</td>") == ["password River22x"])
+        #expect(scan("\"{\\\"a\\\":\\\"https://fake.example/?password=root\\\",\\\"b\\\":\\\"https://fake.example/?password=River22x&page=2\\\"}\"") == ["password River22x"])
+        #expect(scan("(https://fake-site.com/?password=River22x),https://fake-site.com/?token=Blue!44zz&page=2") == ["password River22x),https://fake-site.com/?token=Blue!44zz"])
+    }
+
+    /// The closing mark and an accent can be one character. The end of the value is then inside of it.
+    @Test func aMarkWithAnAccent() {
+        for mark in ["\u{301}", "\u{FE0F}", "\u{200D}"] {
+            for inside in ["`", "'", "", "a"] { #expect(scan("password=\"\(inside)\"\(mark)").count <= 1) }
+        }
+    }
+
+    /// A code of digits with a symbol in it, and a setting before a comma.
+    @Test func codesAndSettings() {
+        let link = "https://fake.example/?password=River22x&"
+        for code in ["482913!Rk2", "4829?7x"] { #expect(scan("\(link)pin=\(code)&page=2") == ["password River22x", "password \(code)"]) }
+        for end in ["!", "?", "! Then", "?)", "!\"", "!Please help", "?utm_source=mail", "?utm=2"] { #expect(scan("\(link)pin=482913\(end)") == ["password River22x", "password 482913"], "\(end)") }
+        #expect(scan("\(link)otp=enabled") == ["password River22x"])
+        // In code inside code the quote has a "\\" in front. Nobody knows if the word is a setting there.
+        #expect(scan("{\\\"url\\\":\\\"\(link)pin=weekend\\\"}") == ["password River22x", "password weekend"])
     }
 
     /// A quote or "<" in an earlier value does not close or open anything.

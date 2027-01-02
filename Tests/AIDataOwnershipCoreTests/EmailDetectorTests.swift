@@ -50,6 +50,12 @@ struct EmailDetectorTests {
         ("https://fake-site.com/?to=jane@fakemail-demo.com", "jane@fakemail-demo.com"),      // in a URL query, not user info
         ("https://fake-site.com/u/jane@fakemail-demo.com", "jane@fakemail-demo.com"),        // in a URL path
         ("https://fake-site.com/a jane@fakemail-demo.com", "jane@fakemail-demo.com"),        // URL before, then a space
+        ("{\"url\":\"redis://:River22x@localhost\",\"to\":\"jane@fakemail-demo.com\"}", "jane@fakemail-demo.com"),   // the next text in code
+        ("[\"https://fake-site.com\",\"jane@fakemail-demo.com\"]", "jane@fakemail-demo.com"),
+        ("a=\"https://fake-site.com\";b=\"jane@fakemail-demo.com\"", "jane@fakemail-demo.com"),
+        ("{\"u\":\"https://fake-site.com\",\"to\":[\"jane@fakemail-demo.com\"]}", "jane@fakemail-demo.com"),
+        ("{'u':'redis://:River22x@localhost','to':'jane@fakemail-demo.com'}", "jane@fakemail-demo.com"),
+        ("<a href=\"https://fake-site.com\">jane@fakemail-demo.com</a>", "jane@fakemail-demo.com"),
         ("p!ss jane@fakemail-demo.com", "jane@fakemail-demo.com"),                           // "!" in an earlier word
     ]
 
@@ -99,6 +105,8 @@ struct EmailDetectorTests {
         "ftp://jane:f!ke$pw@files.fakehost-demo.com",   // both
         "see https://user:a!b$c@fakehost-demo.com now", // inside a sentence
         "https://user:p@ss@fakehost-demo.com",          // "@" in the password
+        "https://user:p\"ss@fakehost-demo.com",         // a quote in the password
+        "https://user:p'ss@fakehost-demo.com", "https://user:p<ss@fakehost-demo.com", "https://user:p>ss@fakehost-demo.com",
         // File names, version pins, scoped packages.
         "icon@2x.png", "logo@3x.jpg", "photo@large.jpeg", "anim@2x.gif", "img@dark.svg", "pic@small.webp",
         "theme@v2.css", "bundle@min.js", "data@v1.json", "notes@old.txt", "doc@final.pdf", "backup@full.zip",
