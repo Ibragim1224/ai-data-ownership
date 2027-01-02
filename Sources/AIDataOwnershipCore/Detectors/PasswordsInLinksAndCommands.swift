@@ -392,8 +392,10 @@ extension PasswordDetector {
             guard end < word.endIndex else { return nil }
             // In `"…?password=root","token":"…"` nothing behind it belongs to it.
             if isPartOfPassword(end, before: word.endIndex) { return nil }
-            // In a link the closing quote is no symbol of a password: `"/shop?pass=weekend"`.
-            return PartOfAList(value: RawValue(range: start..<end, isQuoted: false), whole: start..<(isList ? word.endIndex : end), otherSecrets: [])
+            // In a link the closing quote at the end is no symbol of a password: `"/shop?pass=weekend"`.
+            // But more code behind it says nothing against one: `"…?pass=sunshine","x":1}`.
+            let whole = isList ? word.endIndex : trimmed(start..<word.endIndex, in: text)?.upperBound ?? end
+            return PartOfAList(value: RawValue(range: start..<end, isQuoted: false), whole: start..<whole, otherSecrets: [])
         }
         func place(_ index: String.Index) -> String.Index {
             text.utf8.index(start, offsetBy: rest.utf8.distance(from: rest.startIndex, to: index))

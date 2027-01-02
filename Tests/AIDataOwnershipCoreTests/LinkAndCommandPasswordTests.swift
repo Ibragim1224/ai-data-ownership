@@ -397,6 +397,13 @@ struct LinkAndCommandPasswordTests {
             #expect(scan("fetch(\"/api/tickets?\(word)\")").isEmpty && scan("open `https://fake.example/?\(word)`").isEmpty, "\(word)")
         }
         #expect(scan("conn = \"Server=db;Pwd=sunshine\"") == ["password sunshine"])
+        // The last value of a link counts like the same one before a "&", whatever code comes behind it.
+        for name in ["pass", "pwd", "pw", "password"] {
+            let link = "https://fake.example/login?user=amy&\(name)=sunshine"
+            for text in ["{\"url\":\"\(link)\",\"fps\":15}", "<a href=\"\(link)\">Login</a>", "get(\"\(link)\",timeout=5)", "{\\\"url\\\":\\\"\(link)\\\",\\\"x\\\":1}", "\(link)&page=2"] {
+                #expect(scan(text) == ["password sunshine"], "\(text)")
+            }
+        }
         #expect(scan("(https://fake.example/?password=Xk9).mQ2v)") == ["password Xk9).mQ2v"])
         #expect(scan("(https://fake.example/?password=Summer2024).x)") == ["password Summer2024).x"])
     }
