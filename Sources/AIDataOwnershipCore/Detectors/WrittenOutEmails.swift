@@ -272,21 +272,6 @@ extension EmailDetector {
         return found
     }
 
-    /// For rules that say "this number is red, unless another detector knows it".
-    /// The name of a normal address (`123456789@…`) is no account number. The
-    /// added forms must not hide a red number, so they are left out here:
-    /// "cuenta bancaria 123456789 [at] fake-bank [dot] com" stays a bank account.
-    struct NormalFormsOnly: Detector {
-        func detect(in text: String) -> [DetectedMatch] {
-            EmailDetector().addresses(in: text, onlyNormalForms: true)
-        }
-
-        /// `defaultDetectors`, but with this one for the email addresses.
-        static var allDetectors: [any Detector] {
-            AIDataOwnershipCore.defaultDetectors.map { $0 is EmailDetector ? NormalFormsOnly() : $0 }
-        }
-    }
-
     // MARK: - The normal form
 
     /// "amy@fake-mail.com" for "amy [at] fake-mail [dot] com". Any other address
@@ -305,5 +290,14 @@ extension EmailDetector {
             }
         }
         return String(decoding: plain, as: UTF8.self)
+    }
+}
+
+/// The added forms are weak forms: the name of `123456789@fake-bank.com` is no
+/// account number, but "cuenta bancaria 123456789 [at] fake-bank [dot] com"
+/// stays a bank account.
+extension EmailDetector: HasWeakForms {
+    func clearMatches(in text: String) -> [DetectedMatch] {
+        addresses(in: text, onlyNormalForms: true)
     }
 }

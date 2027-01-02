@@ -256,10 +256,9 @@ struct SpanishRussianRules {
     private let text: String
     private let nsText: NSString
     /// Phone numbers and email addresses keep their own kind. Only made when
-    /// it is needed. Written-out addresses and the like don't count here (see
-    /// `EmailDetector.NormalFormsOnly`).
+    /// it is needed. Their weak forms don't count here (see `HasWeakForms`).
     private lazy var contacts = TextPositions(
-        PhoneNumberDetector().detect(in: text) + EmailDetector.NormalFormsOnly().detect(in: text), in: text
+        PhoneNumberDetector().clearForms.detect(in: text) + EmailDetector().clearForms.detect(in: text), in: text
     )
 
     init(text: String) {
