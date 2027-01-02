@@ -29,15 +29,23 @@ extension PhoneNumberDetector {
         notOfABank + "m\(Piece.o)vil(?:es)?\(Piece.end)",
         "ll\(aAcute)mame\(Piece.end)",
     ])
-    /// "cuenta bancaria móvil: 5555550143" and "banca móvil": the word describes
-    /// the account or the bank here.
-    private static let notOfABank = #"(?<!\b(?:cuentas?(?:\s(?:bancarias?|corrientes?))?|banca)\s)"#
+    /// "cuenta bancaria móvil: 5555550143", "cta. móvil" and "banca móvil": the
+    /// word describes the account or the bank here.
+    private static let notOfABank = #"(?<!\b(?:\#(account)|banca)\s{1,3})"#
+    /// The Spanish ways to write "account": "cuenta", "cuenta bancaria",
+    /// "cuenta de ahorros", "cta.", "cta. cte.".
+    private static let account =
+        #"(?:cuentas?(?:\s{1,3}(?:bancarias?|corrientes?|de\s{1,3}(?:ahorros?|banco)))?|cta\.?(?:\s{0,3}cte\.?)?)"#
     private static let eAcute = #"(?:\u00E9|e\u0301?)"#   // é or e
     private static let aAcute = #"(?:\u00E1|a\u0301?)"#   // á or a
 
     /// Words that name another number: "мой телефон, номер заказа 89005550143".
     private static let otherNumber: String = {
-        let russian = #"(?:заказ|артикул|паспорт|договор|парол|модел|посылк|полис|накладн|сумм|цен|соцстрах|трек)\p{L}*+"#
+        // Only the case endings: "заказчик" (customer), "договориться" (to agree)
+        // and "центр" are other words.
+        let russian = "(?:заказ|договор)(?:а|у|ом|е|ы|ов|ам|ами|ах)?\(Piece.end)"
+            + "|цен(?:а|ы|е|у|о\(Piece.y)|ою|ам|ами|ах)?\(Piece.end)"
+            + #"|(?:артикул|паспорт|парол|модел|посылк|полис|накладн|сумм|соцстрах|трек)\p{L}*+"#
             + #"|серийн\p{L}*+(?:\sномер\p{L}{0,2})?+"#
             + "|код(?:а|у|ом|е)?\(Piece.end)|карт(?:а|ы|е|у|о\(Piece.y))\(Piece.end)"
             + "|сч\(Piece.yo)т(?:а|у|е|ом|ов)?\(Piece.end)|[рл]/сч?\(Piece.end)|(?:инн|кпп|бик|огрн|снилс|пин)\(Piece.end)"
@@ -62,7 +70,7 @@ extension PhoneNumberDetector {
     /// "IMEI телефона", "pedido del celular": the phone is a thing here, and
     /// the number belongs to the first word.
     private static let numberOfAThing = try! NSRegularExpression(
-        pattern: Piece.start + otherNumber + #"(?:\sbancaria|\scorriente)?\s"#
+        pattern: Piece.start + "(?:\(otherNumber)|\(account))" + #"\s"#
             + #"(?:de(?:l|\s(?:mi|tu|su|un))?\s(?:(?:nuevo|viejo|otro)\s)?(?:tel\#(eAcute)fono|celular|m\#(Piece.o)vil)"#
             + #"|(?:от\s)?(?:моего\s)?(?:(?:нового|старого|другого)\s)?(?:телефона|мобильного|сотового))$"#,
         options: [.caseInsensitive]

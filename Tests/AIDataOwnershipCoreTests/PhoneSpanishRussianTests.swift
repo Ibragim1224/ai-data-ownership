@@ -75,6 +75,12 @@ struct PhoneSpanishRussianTests {
         ("teléfono de mi casa nueva es: 600555014", ["600555014"]),         // 30 characters
         ("заказ нового телефона. Мой телефон 89005550143", ["89005550143"]),
 
+        // "центр", "заказчик" and "договориться" are not "цена", "заказ" and "договор".
+        ("телефон сервисного центра: 89005550143", ["89005550143"]),
+        ("телефон заказчика 89005550143", ["89005550143"]),
+        ("телефон, чтобы договориться: 89005550143", ["89005550143"]),
+        ("телефон договорного отдела 89005550143", ["89005550143"]),
+
         // Russian forms without a word.
         ("8 (900) 555-01-43", ["8 (900) 555-01-43"]),
         ("8(900)555-01-43", ["8(900)555-01-43"]),
@@ -140,6 +146,13 @@ struct PhoneSpanishRussianTests {
         "мой телефон, л/с 9005550143", "телефон, лицевой счёт 9005550143", "mi celular, cta 600555014", "mi celular, CTA: 600555014",
         "pedido del nuevo celular 600555014", "pedido de mi nuevo celular 600555014", "factura de un móvil 600555014",
         "pedido del otro teléfono 600555014", "заказ моего нового телефона 89005550143", "заказ старого телефона 89005550143",
+        "pedido del viejo celular 600555014", "заказ другого телефона 89005550143",
+        // All case endings of "цена", "заказ" and "договор".
+        "телефон, цена 9005550143", "телефон по цене 9005550143", "телефон с ценой 9005550143", "телефон без цен 9005550143",
+        "телефон с цено\u{0438}\u{0306} 9005550143", "ЦЕНА ТЕЛЕФОНА 9005550143", "телефон по ценам 9005550143",
+        "телефон в заказе 89005550143", "телефон из заказов 89005550143", "телефон с заказом 89005550143",
+        "телефон к заказу 89005550143", "телефон, заказы: 89005550143", "телефон в заказах 89005550143",
+        "телефон, договор 89005550143", "телефон по договору 89005550143", "телефон из договора 89005550143",
         // The word describes an account or a bank.
         "cuenta móvil: 600555014", "banca móvil 600555014", "cuentas móviles: 600555014",
         // Another sentence, or too far away.
@@ -186,7 +199,17 @@ struct PhoneSpanishRussianTests {
         ("cuenta corriente movil: 5555550143", ["bankAccount: 5555550143"]),
         ("cuenta bancaria celular: 5555550143", ["bankAccount: 5555550143"]),
         ("banca móvil: 5555550143, cuenta bancaria", ["bankAccount: 5555550143"]),
+        ("mi cuenta de ahorros móvil: 5555550143", ["bankAccount: 5555550143"]),
+        ("cuenta de ahorro celular: 5555550143", ["bankAccount: 5555550143"]),
+        ("cuenta de banco móvil: 5555550143", ["bankAccount: 5555550143"]),
+        ("cta. móvil: 5555550143", ["bankAccount: 5555550143"]),
+        ("cta cte celular: 5555550143", ["bankAccount: 5555550143"]),
+        ("Cta. Cte. móvil: 5555550143", ["bankAccount: 5555550143"]),
+        ("cuenta  de  ahorros  móvil: 5555550143", ["bankAccount: 5555550143"]),
+        ("cuenta de ahorros del celular: 5555550143", ["bankAccount: 5555550143"]),
+        ("cta. de mi móvil: 5555550143", ["bankAccount: 5555550143"]),
         ("cuenta bancaria, móvil: 5555550143", ["phone: 5555550143"]),   // the label of the number
+        ("mi cuenta de ahorros, móvil: 5555550143", ["phone: 5555550143"]),
         // A phone word near an SSN.
         ("тел. социальное страхование 600555014", ["ssn: 600555014"]),
         ("móvil seguro social 600555014", ["ssn: 600555014"]),
