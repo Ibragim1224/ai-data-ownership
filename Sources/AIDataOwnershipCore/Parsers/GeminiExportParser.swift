@@ -339,7 +339,8 @@ public enum GeminiExportParser {
     }
 
     /// The export has no chat titles, so we use the first line of the first
-    /// prompt, cut to 80 characters. The report masks titles anyway.
+    /// prompt, cut to 80 characters. The report masks titles anyway, also most
+    /// values that are cut here (see `KnownValueDetector.cutValue`).
     static func title(for records: [Record]) -> String {
         guard let prompt = records.first(where: { !$0.prompt.isEmpty })?.prompt else { return "Gemini chat" }
         let firstLine = prompt.split(whereSeparator: \.isNewline).first.map(String.init) ?? prompt

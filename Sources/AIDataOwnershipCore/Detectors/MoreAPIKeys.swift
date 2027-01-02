@@ -121,7 +121,10 @@ extension APIKeyDetector {
         }
         var found: [Range<String.Index>] = []
         for match in matches(awsPair, in: part) + matches(awsSecret, in: part) {
-            if let range = Range(match.range(at: 1), in: text), !isExample(text[range]) { found.append(range) }
+            guard var range = Range(match.range(at: 1), in: text) else { continue }
+            // "q7Wm2….v2-for-your-app": the key is real, the words behind it are not a part of it.
+            if isExample(text[range]), let end = text.index(range.lowerBound, offsetBy: 40, limitedBy: range.upperBound) { range = range.lowerBound..<end }
+            if !isExample(text[range]) { found.append(range) }
         }
         for match in around.flatMap({ matches(named, in: $0) }) + matches(authorization, in: part) {
             guard let name = Range(match.range, in: text), let range = Range(match.range(at: 1), in: text) else { continue }
