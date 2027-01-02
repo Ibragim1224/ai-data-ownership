@@ -45,6 +45,8 @@ struct PhoneSpanishRussianTests {
         // "call function" is not the last phone word.
         ("call function foo, my phone is 2025550143", ["2025550143"]),
         ("call me, id 2025550143", ["2025550143"]),
+        ("call ID theft hotline 2025550143", ["2025550143"]),
+        ("call method one: 2025550143", ["2025550143"]),
 
         // Russian words.
         ("мой телефон 89005550143", ["89005550143"]),
@@ -68,6 +70,10 @@ struct PhoneSpanishRussianTests {
         ("телефон +7 900 555 01 43", ["+7 900 555 01 43"]),   // as before, with the "+7"
         ("мой телефон 2025550143", ["2025550143"]),
         ("телефон 12025550143", ["12025550143"]),
+
+        ("телефон моей мамы на даче он: 89005550143", ["89005550143"]),   // 30 characters
+        ("teléfono de mi casa nueva es: 600555014", ["600555014"]),         // 30 characters
+        ("заказ нового телефона. Мой телефон 89005550143", ["89005550143"]),
 
         // Russian forms without a word.
         ("8 (900) 555-01-43", ["8 (900) 555-01-43"]),
@@ -111,6 +117,8 @@ struct PhoneSpanishRussianTests {
         // Computer code.
         "call function 2025550143", "call id 2025550143", "call method 2025550143", "Call ID: 2025550143",
         "call_id: 2025550143", "phone call id 2025550143",
+        "call id = 2025550143", "call id #2025550143", "call id (2025550143)", "call id: **2025550143**", "call id `2025550143`",
+        "{\"call_id\": \"2025550143\"}", "my phone, call method: 2025550143",
         // The words after the number are about something else.
         "2025550143 is my phone password", "2025550143 is my number one", "2025550143 is my cellar",
         "2025550143 is my order number", "2025550143\nis my cell",
@@ -129,9 +137,16 @@ struct PhoneSpanishRussianTests {
         "teléfono nuevo, artículo 600555014", "celular, order 5555550143",
         "заказ телефона 89005550143", "серийный номер телефона 9005550143", "pedido del celular 600555014",
         "código de mi teléfono: 600555014",
+        "мой телефон, л/с 9005550143", "телефон, лицевой счёт 9005550143", "mi celular, cta 600555014", "mi celular, CTA: 600555014",
+        "pedido del nuevo celular 600555014", "pedido de mi nuevo celular 600555014", "factura de un móvil 600555014",
+        "pedido del otro teléfono 600555014", "заказ моего нового телефона 89005550143", "заказ старого телефона 89005550143",
+        // The word describes an account or a bank.
+        "cuenta móvil: 600555014", "banca móvil 600555014", "cuentas móviles: 600555014",
         // Another sentence, or too far away.
         "Это мой телефон. Вот 89005550143", "¿Tienes teléfono? 600555014", "телефон\n89005550143",
         "мой телефон я потерял вчера вечером в парке 89005550143",
+        "телефон моей мамы на даче вот: 89005550143",   // 31 characters
+        "teléfono de mi casa nueva era: 600555014",     // 31 characters
         // Amounts.
         "celular 600 000 000 pesos", "телефон за 900000000 руб.", "celular $600555014", "celular $ 600555014",
         // Not a phone number: too long, too short, a wrong start, dates, IP addresses.
@@ -166,6 +181,16 @@ struct PhoneSpanishRussianTests {
         ("my celular, SSN 600-55-5014", ["ssn: 600-55-5014"]),
         ("teléfono, cuenta bancaria: 600555014", ["bankAccount: 600555014"]),
         ("cuenta bancaria del celular: 5555550143", ["bankAccount: 5555550143"]),
+        ("cuenta bancaria del nuevo celular: 5555550143", ["bankAccount: 5555550143"]),
+        ("cuenta bancaria móvil: 5555550143", ["bankAccount: 5555550143"]),
+        ("cuenta corriente movil: 5555550143", ["bankAccount: 5555550143"]),
+        ("cuenta bancaria celular: 5555550143", ["bankAccount: 5555550143"]),
+        ("banca móvil: 5555550143, cuenta bancaria", ["bankAccount: 5555550143"]),
+        ("cuenta bancaria, móvil: 5555550143", ["phone: 5555550143"]),   // the label of the number
+        // A phone word near an SSN.
+        ("тел. социальное страхование 600555014", ["ssn: 600555014"]),
+        ("móvil seguro social 600555014", ["ssn: 600555014"]),
+        ("соцстрах, тел. 202-555-0143", ["phone: 202-555-0143"]),
         ("телефон, номер счёта 89005550143", ["bankAccount: 89005550143"]),
         ("номер счёта у мобильного банка 89005550143", ["bankAccount: 89005550143"]),
         // A phone number before an account number keeps its kind.

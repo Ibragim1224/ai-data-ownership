@@ -25,10 +25,13 @@ extension PhoneNumberDetector {
         "позвони(?:те)?\(Piece.end)",
         "(?:тел|tel)\(Piece.end)\\.?",
         "tel\(eAcute)fonos?\(Piece.end)",
-        "celular(?:es)?\(Piece.end)",
-        "m\(Piece.o)vil(?:es)?\(Piece.end)",
+        notOfABank + "celular(?:es)?\(Piece.end)",
+        notOfABank + "m\(Piece.o)vil(?:es)?\(Piece.end)",
         "ll\(aAcute)mame\(Piece.end)",
     ])
+    /// "cuenta bancaria móvil: 5555550143" and "banca móvil": the word describes
+    /// the account or the bank here.
+    private static let notOfABank = #"(?<!\b(?:cuentas?(?:\s(?:bancarias?|corrientes?))?|banca)\s)"#
     private static let eAcute = #"(?:\u00E9|e\u0301?)"#   // é or e
     private static let aAcute = #"(?:\u00E1|a\u0301?)"#   // á or a
 
@@ -37,8 +40,8 @@ extension PhoneNumberDetector {
         let russian = #"(?:заказ|артикул|паспорт|договор|парол|модел|посылк|полис|накладн|сумм|цен|соцстрах|трек)\p{L}*+"#
             + #"|серийн\p{L}*+(?:\sномер\p{L}{0,2})?+"#
             + "|код(?:а|у|ом|е)?\(Piece.end)|карт(?:а|ы|е|у|о\(Piece.y))\(Piece.end)"
-            + "|сч\(Piece.yo)т(?:а|у|е|ом|ов)?\(Piece.end)|р/сч?\(Piece.end)|(?:инн|кпп|бик|огрн|снилс|пин)\(Piece.end)"
-        let spanish = "(?:pedido|orden|cuenta|pasaporte|tarjeta|factura|referencia|contraseña|clave|serie|modelo|producto"
+            + "|сч\(Piece.yo)т(?:а|у|е|ом|ов)?\(Piece.end)|[рл]/сч?\(Piece.end)|(?:инн|кпп|бик|огрн|снилс|пин)\(Piece.end)"
+        let spanish = "(?:pedido|orden|cuenta|cta|pasaporte|tarjeta|factura|referencia|contraseña|clave|serie|modelo|producto"
             + "|folio|contrato|ticket|expediente|precio|importe|total|saldo)s?\(Piece.end)"
             + "|(?:c\(Piece.o)digo|art\(iAcute)culo|p\(Piece.o)liza)s?\(Piece.end)"
             + "|segur(?:o|idad)\(Piece.space)social\(Piece.end)|(?:dni|nie|nif|curp|rfc|nit|ruc|cuit|clabe)\(Piece.end)"
@@ -60,8 +63,8 @@ extension PhoneNumberDetector {
     /// the number belongs to the first word.
     private static let numberOfAThing = try! NSRegularExpression(
         pattern: Piece.start + otherNumber + #"(?:\sbancaria|\scorriente)?\s"#
-            + #"(?:de(?:l|\s(?:mi|tu|su))?\s(?:tel\#(eAcute)fono|celular|m\#(Piece.o)vil)"#
-            + #"|(?:от\s)?(?:моего\s|нового\s)?(?:телефона|мобильного|сотового))$"#,
+            + #"(?:de(?:l|\s(?:mi|tu|su|un))?\s(?:(?:nuevo|viejo|otro)\s)?(?:tel\#(eAcute)fono|celular|m\#(Piece.o)vil)"#
+            + #"|(?:от\s)?(?:моего\s)?(?:(?:нового|старого|другого)\s)?(?:телефона|мобильного|сотового))$"#,
         options: [.caseInsensitive]
     )
 
@@ -186,4 +189,10 @@ extension PhoneNumberDetector {
         let piece = String(decoding: b[end..<min(b.count, end + 50)], as: UTF8.self)
         return !matchRanges(phraseAfter, in: piece).isEmpty
     }
+}
+
+/// In "тел. социальное страхование 600555014" the number is an SSN: the
+/// Spanish and Russian words and the weak English forms only add findings.
+extension PhoneNumberDetector: HasWeakForms {
+    func clearMatches(in text: String) -> [DetectedMatch] { englishNumbers(in: text) }
 }

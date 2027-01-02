@@ -256,20 +256,21 @@ struct SpanishRussianRules {
     private let text: String
     private let nsText: NSString
     /// Phone numbers and email addresses keep their own kind. Only made when
-    /// it is needed.
+    /// it is needed. Their weak forms don't count here (see `HasWeakForms`).
     private lazy var contacts = TextPositions(
-        (PhoneNumberDetector().englishNumbers(in: text) + EmailDetector().detect(in: text)).map { NSRange($0.range, in: text) }
-    )
-    /// "mi celular: 5555550143, cuenta bancaria ...": a Spanish or Russian phone
-    /// word is the label of the number.
-    private lazy var labeledPhones = TextPositions(
-        PhoneNumberDetector().spanishAndRussianNumbers(in: text).filter(\.isLabeled).map(\.range)
+        PhoneNumberDetector().clearForms.detect(in: text) + EmailDetector().clearForms.detect(in: text), in: text
     )
 
     init(text: String) {
         self.text = text
         nsText = text as NSString
     }
+
+    /// "mi celular: 5555550143, cuenta bancaria ...": a Spanish or Russian phone
+    /// word is the label of the number.
+    private lazy var labeledPhones = TextPositions(
+        PhoneNumberDetector().spanishAndRussianNumbers(in: text).filter(\.isLabeled).map(\.range)
+    )
 
     // Money: "1500000 pesos", "1500000,50 рублей", "**1500000** €".
     private static let currencyAfter = try! NSRegularExpression(

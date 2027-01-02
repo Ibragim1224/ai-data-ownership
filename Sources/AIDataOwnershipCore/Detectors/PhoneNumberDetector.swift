@@ -16,8 +16,8 @@
 /// - A bare run of digits (`2025550143`) only with a context word in the same
 ///   sentence, at most 30 characters before it: phone, telephone, cellphone,
 ///   smartphone, call, cell, mobile, tel, text me, whatsapp, my number.
-///   Context words count only as whole words ("tell" is not "tel"), and not in
-///   "call function", "call id" or "call method".
+///   Context words count only as whole words ("tell" is not "tel"), and not when
+///   "call function", "call id" or "call method" stands directly before it.
 ///   The words may also come right after it: "2025550143 is my cell" (or my
 ///   phone, my number, my mobile).
 /// - With such a word, also with spaces around the dashes: `202 - 555 - 0143`.
@@ -319,21 +319,28 @@ public struct PhoneNumberDetector: Detector {
         return b[start..<end].elementsEqual(word.utf8) { $0 | 0x20 == $1 }
     }
 
-    /// "call function", "call id" and "call method" are about computer code.
-    /// Returns where the last one before `end` ends, or `nil`.
-    static func endOfTechnicalCall(from start: Int, to end: Int, in b: [UInt8]) -> Int? {
-        for i in stride(from: end, to: start, by: -1) where i == b.count || !isLetterOrDigit(b[i]) {
-            for word in ["function", "method", "id"] where isWord(word, endingAt: i, in: b) {
-                let sign = i - word.utf8.count - 1   // the space, "-" or "_" before the word
-                if sign > start, [space, dash, UInt8(ascii: "_")].contains(b[sign]), isWord("call", endingAt: sign, in: b) { return i }
-            }
+    /// What may stand between "call id" and its number. Marks and quotes
+    /// too: `"call_id": "2025550143"`.
+    static let signsAfterTechnicalCall: Set<UInt8> = Set(" :=(#*`\"'".utf8)
+
+    /// True when "call function", "call id" or "call method" stands directly
+    /// before the number. They are about computer code. With other words in
+    /// between it can be a phone number: "call ID theft hotline 2025550143".
+    static func isAfterTechnicalCall(_ start: Int, in b: [UInt8]) -> Bool {
+        var end = start
+        while end > 0, start - end < contextWindow, signsAfterTechnicalCall.contains(b[end - 1]) { end -= 1 }
+        return ["function", "method", "id"].contains { word in
+            let sign = end - word.utf8.count - 1   // the space, "-" or "_" before the word
+            return sign > 0 && isWord(word, endingAt: end, in: b)
+                && [space, dash, UInt8(ascii: "_")].contains(b[sign]) && isWord("call", endingAt: sign, in: b)
         }
-        return nil
     }
 
     /// True when a context word ("call", "phone", ...) is in the same sentence,
     /// at most `contextWindow` bytes before `start`.
     static func hasContextWord(before start: Int, in b: [UInt8]) -> Bool {
+        // "phone call id 2025550143": "phone" says nothing about this number.
+        if isAfterTechnicalCall(start, in: b) { return false }
         var lower = max(0, start - contextWindow)
         // Stop at the end of the previous sentence.
         var i = start - 1
@@ -346,8 +353,6 @@ public struct PhoneNumberDetector: Detector {
             }
             i -= 1
         }
-        // "phone call id 2025550143": the words up to "id" say nothing about a phone.
-        lower = endOfTechnicalCall(from: lower, to: start, in: b) ?? lower
         // ASCII lowercase copy of the window (at most 30 bytes).
         let window = b[lower..<start].map { isUpper($0) ? $0 | 0x20 : $0 }
         for word in contextWords where word.count <= window.count {

@@ -104,8 +104,9 @@ public struct Scanner: Sendable {
 
     /// "89005550143, is that good?" and the AI answers "Your password
     /// 89005550143 is weak": then it is a password, and its last 4 digits must
-    /// not be shown. Only for the numbers of PhoneSpanishRussian.swift, the
-    /// other phone numbers keep their kind.
+    /// not be shown. Only for the numbers of PhoneSpanishRussian.swift and the
+    /// weak English forms ("2025550143 is my cell", "phone: 202 - 555 - 0143").
+    /// The other phone numbers keep their kind.
     private static func removePhones(
         from scanned: inout [ScannedMessage], calledSomethingElseIn redValues: KnownValueDetector
     ) {
