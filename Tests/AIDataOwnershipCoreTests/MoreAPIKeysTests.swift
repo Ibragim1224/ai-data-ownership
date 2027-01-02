@@ -71,6 +71,9 @@ struct MoreAPIKeysTests {
         // The key of another service can go on behind a "." or "~".
         for more in [".x9Rt4bQ1", "~x9Rt4bQ1", ".7", "." + String(repeating: "a", count: 20) + "7", "." + Self.random(261), ".x9-_/+.~Rt4=="] { #expect(scan("SECRET_KEY=\(secret)\(more)") == ["apiKey \(secret)\(more)"], "\(more)") }
         #expect(scan("SECRET_KEY=\(secret). Keep it") == ["apiKey \(secret)"] && scan("SECRET_KEY=\(secret)...") == ["apiKey \(secret)"])
+        // Words of instructions behind a real key. An example alone stays quiet.
+        for more in [".v2-for-your-app", ".your-key-2", "~goes-here-1"] { #expect(scan("SECRET_KEY=\(secret)\(more)") == ["apiKey \(secret)"], "\(more)") }
+        #expect(scan("SECRET_KEY=\(String(repeating: "x", count: 40)).v2-for-your-app").isEmpty)
     }
 
     /// The value of a name can be the next name.

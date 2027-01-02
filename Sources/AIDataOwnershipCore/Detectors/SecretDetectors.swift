@@ -319,9 +319,14 @@ public struct PasswordDetector: Detector {
         // Spanish and Russian words (PasswordSpanishRussian.swift). They only
         // add values: in "contraseña: DB_PASSWORD=River#22" the English form
         // already found the exact value, so it stays as it is.
+        let spanishAndRussian = Self.spanishAndRussianValues(in: text).compactMap { range -> Range<String.Index>? in
+            guard let part = Self.partOfAList(at: range.lowerBound, in: text) else { return range }
+            laterInAList += part.otherSecrets
+            return Self.trimmed(part.value.range, in: text)
+        }
         let known = Self.withoutOverlaps(Self.withoutKeyNames(found + laterInAList, in: text))
         let added = Self.withoutKnown(
-            Self.cut(Self.spanishAndRussianValues(in: text), before: known, in: text) + Self.linkAndCommandValues(in: text), known: known)
+            Self.cut(spanishAndRussian, before: known, in: text) + Self.linkAndCommandValues(in: text), known: known)
 
         return Self.withoutOverlaps(known + added).map { DetectedMatch(kind: .password, range: $0) }
     }
