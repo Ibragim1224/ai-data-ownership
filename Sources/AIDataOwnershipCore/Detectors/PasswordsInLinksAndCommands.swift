@@ -262,15 +262,25 @@ extension PasswordDetector {
     /// "(staging)" is closed.
     private struct ClosingMarks {
         var quotes: Set<Character> = []    // before anything but a letter or digit
+        /// Opened as `\"`, in code inside code: `"{\"url\":\"https…`. Only `\"` closes them.
+        var escaped: Set<Character> = []
         var brackets: Set<Character> = []  // before another mark
         var isInTag = false
 
         func end(_ value: Substring, at index: String.Index) -> Bool {
             let mark = value[index], behind = value[value.index(after: index)...]
+            if mark == "\\", let quote = behind.first, escaped.contains(quote) {
+                return behind.dropFirst().first.map { !$0.isLetter && !$0.isNumber } ?? true
+            }
             if quotes.contains(mark) {
-                // In "Password=Pa""ssw0rd9" the two marks stand for one mark of the password.
-                let next = behind.first == mark ? behind.dropFirst().first : behind.first
-                return next.map { !$0.isLetter && !$0.isNumber } ?? true
+                // In {"db":"…;Password=Passw0rd\"!x;…"} the `\"` is a mark of the password.
+                // And the second of two marks was already looked at with the first one.
+                // (`\\"` is a `\` at the end of the password, and then the closing quote.)
+                let inFront = value[..<index].suffix(2)
+                if inFront.last == mark || (inFront.last == "\\" && inFront != "\\\\") { return false }
+                // In "Password=Pa""ssw0rd9" and 'Password=Pa''!word9' the two marks stand for one.
+                if behind.first == mark { return behind.dropFirst().first.map { $0.isWhitespace || ",;:.)]}>|&\"'`\\".contains($0) } ?? true }
+                return behind.first.map { !$0.isLetter && !$0.isNumber } ?? true
             }
             if brackets.contains(mark) { return behind.first.map { ",;:.<>()[]}|\"'`".contains($0) } ?? true }
             return isInTag && mark == "<" && behind.first == "/" && behind.dropFirst().first?.isLetter == true
@@ -284,13 +294,14 @@ extension PasswordDetector {
             switch mark {
             case "\"", "'", "`":
                 // `:"https` and `,"https` open. `b",` and `b," he` close. "It's" is a letter.
-                let last = place > 0 ? line[place - 1] : " ", next = place + 1 < line.count ? line[place + 1] : "h"
+                let isEscaped = place > 0 && line[place - 1] == "\\", front = isEscaped ? place - 1 : place
+                let last = front > 0 ? line[front - 1] : " ", next = place + 1 < line.count ? line[place + 1] : "h"
                 let isBehindAWord = last.isLetter || last.isNumber
                 if isBehindAWord, next.isLetter || next.isNumber { break }
                 if isBehindAWord || ".!?)]}".contains(last) || next.isWhitespace || ",;:)]}.".contains(next) {
-                    marks.quotes.remove(mark)
+                    if isEscaped { marks.escaped.remove(mark) } else { marks.quotes.remove(mark) }
                 } else {
-                    marks.quotes.insert(mark)
+                    if isEscaped { marks.escaped.insert(mark) } else { marks.quotes.insert(mark) }
                     marks.brackets = []   // in "get('https…", only the quote closes the link
                     marks.isInTag = false
                 }
@@ -358,6 +369,13 @@ extension PasswordDetector {
         func endOfLink(_ value: Substring) -> String.Index {
             value.indices.first { closing.end(value, at: $0) } ?? value.endIndex
         }
+        /// Too short for a password at the first closing mark, as in `password=Kot"!55x&page=2` and
+        /// "client_secret=Xk9).mQ2v&page=2". Then the mark is a part of it, if no new text starts there.
+        func goesOn(behind end: String.Index, in range: Range<String.Index>) -> Bool {
+            guard end < range.upperBound, text[range.lowerBound..<end].count < minimumLength else { return false }
+            let behind = text[text.index(after: end)..<range.upperBound]
+            return behind.first.map { !",;:)]}>".contains($0) } ?? false && !behind.contains { "=:<>[]{}(|,".contains($0) }
+        }
         var secrets: [RawValue] = []
         for number in names.indices where secretName.firstMatch(in: rest, range: NSRange(names[number], in: rest)) != nil {
             let last = number + 1 < names.count ? names[number + 1].lowerBound : rest.endIndex
@@ -367,17 +385,21 @@ extension PasswordDetector {
                 // The 300 characters can end in the middle of this value.
                 range = range.lowerBound..<text[range.upperBound...].prefix(300).prefix { !$0.isWhitespace && $0 != (isList ? ";" : "&") }.endIndex
             }
-            range = range.lowerBound..<endOfLink(text[range])
+            let end = endOfLink(text[range])
+            range = range.lowerBound..<(goesOn(behind: end, in: range) ? range.upperBound : end)
             if codeName.firstMatch(in: rest, range: NSRange(names[number], in: rest)) != nil {
                 // `&pin=4829".format(…)`: a code of digits ends at the first other mark.
                 let digits = text[range].prefix { $0.isASCII && $0.isNumber }
-                if (3...12).contains(digits.count), digits.endIndex == range.upperBound || ".,:;!?)]}>|+\"'`”»\\".contains(text[digits.endIndex]) {
+                // But "482913!Rk2" is one code, not "482913!Please" and "482913?page=2".
+                let behind = text[digits.endIndex..<range.upperBound], isLonger = "!?".contains(behind.first ?? " ") && behind.dropFirst().first.map { $0.isLetter || $0.isNumber } == true
+                    && behind.contains(where: \.isNumber) && !behind.contains("=")
+                if (3...12).contains(digits.count), behind.isEmpty || (".,:;!?)]}>|+\"'`”»\\".contains(text[digits.endIndex]) && !isLonger) {
                     secrets.append(RawValue(range: digits.startIndex..<digits.endIndex, isQuoted: false))
                     continue
                 }
                 // In "amy:Kot!55&pin=4829@db" it belongs to the password of a link,
                 // and "&otp=enabled" is a setting, but "&otp=KXQZPLMB" is a code.
-                let isWord = text[range].allSatisfy(\.isLetter) && text[range].contains(where: \.isLowercase)
+                let isWord = text[range].allSatisfy(\.isLetter) && text[range].contains(where: \.isLowercase) && text[range.upperBound...].first != "\\"
                 if text[range].contains("@") || isWord { continue }
             }
             if let range = trimmed(range, in: text) {
@@ -388,6 +410,7 @@ extension PasswordDetector {
         // the ")" is a part of the password. In "[a](…?password=River22x),[b](…" a new one opens.
         var end = endOfLink(text[start..<place(next)])
         if end < place(next), ")]".contains(text[end]), !text[end..<place(next)].contains(where: { "([{<\"'`“‘«".contains($0) }) { end = place(next) }
+        if goesOn(behind: end, in: start..<place(next)) { end = place(next) }
         return PartOfAList(value: RawValue(range: start..<end, isQuoted: false), whole: start..<word.endIndex, otherSecrets: secrets)
     }
 }

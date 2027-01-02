@@ -180,6 +180,8 @@ public struct EmailDetector: Detector {
             switch b[i] {
             case slash: return i >= 1 && b[i - 1] == slash
             case UInt8(ascii: "?"), UInt8(ascii: "#"): return false
+            // {"url":"redis://:River22x@localhost","to":"amy@…"}: a new text starts here.
+            case let byte where byte != UInt8(ascii: "<") && PhoneNumberDetector.startsNewText(b, at: i): return false
             default: i -= 1
             }
         }

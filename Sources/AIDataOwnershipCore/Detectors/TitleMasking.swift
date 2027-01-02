@@ -8,8 +8,11 @@ extension Masker {
     /// A known value only ever hides more. It never replaces a match of the
     /// detectors with a shorter one: when the password "doe1990" is known,
     /// "john.doe1990@fakemail-demo.com" is still masked as a whole address.
+    ///
+    /// A long title can be cut in the middle of a value ("my card is 4111 1111
+    /// 1111 1…"). No detector knows that piece, so it is added here.
     static func maskTitle(_ title: String, detectors: [any Detector], knownValues: KnownValueDetector) -> String {
-        let known = knownValues.detect(in: title)
+        let known = knownValues.detect(in: title) + (knownValues.cutValue(in: title).map { [$0] } ?? [])
         guard !known.isEmpty else { return maskTitle(title, detectors: detectors) }
 
         // First the same matches as without known values, then the known ones.

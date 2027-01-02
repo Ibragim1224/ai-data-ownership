@@ -95,6 +95,8 @@ public struct PhoneNumberDetector: Detector {
             let byte = b[i]
             if isSpace(byte) {
                 wordHasURL = false
+            } else if wordHasURL, startsNewText(b, at: i) {
+                wordHasURL = false
             } else if byte == colon, i + 2 < b.count, b[i + 1] == slash, b[i + 2] == slash {
                 wordHasURL = true
             } else if (byte | 0x20) == UInt8(ascii: "w"), i + 3 < b.count,
@@ -291,6 +293,20 @@ public struct PhoneNumberDetector: Detector {
             }
         }
         return false
+    }
+
+    /// A quote that opens the next text, or the start or end of an HTML tag: the link is over.
+    /// {"url":"https://…","phone":"212-555-0187"} and <a href="https://…">212-555-0187</a>
+    static func startsNewText(_ b: [UInt8], at i: Int) -> Bool {
+        guard i > 0 else { return false }
+        let quotes = UInt8(ascii: "\""), quote = UInt8(ascii: "'")
+        switch b[i] {
+        case UInt8(ascii: "<"): return true
+        case UInt8(ascii: ">"): return b[i - 1] == quotes || b[i - 1] == quote
+        case quotes, quote, UInt8(ascii: "`"):
+            return [colon, UInt8(ascii: ","), UInt8(ascii: "["), UInt8(ascii: "=")].contains(b[i - 1])
+        default: return false
+        }
     }
 
     // MARK: - Bytes

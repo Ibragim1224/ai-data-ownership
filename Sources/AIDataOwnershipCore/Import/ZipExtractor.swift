@@ -419,9 +419,13 @@ public enum ZipExtractor {
 
     private static func read(_ handle: FileHandle, count: Int) throws -> Data {
         guard count > 0 else { return Data() }
-        guard let data = try handle.read(upToCount: count), data.count == count else {
-            throw ZipError.corrupted
-        }
+        #if canImport(ObjectiveC)
+        // Without the pool every piece of a big file stays in memory until the import ends.
+        let data = try autoreleasepool { try handle.read(upToCount: count) }
+        #else
+        let data = try handle.read(upToCount: count)
+        #endif
+        guard let data, data.count == count else { throw ZipError.corrupted }
         return data
     }
 }

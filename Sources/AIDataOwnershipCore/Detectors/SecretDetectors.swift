@@ -366,6 +366,8 @@ public struct PasswordDetector: Detector {
         }
         while lower < upper {
             let last = text.index(before: upper)
+            // A value can end inside a character (`password="` and a quote with an accent).
+            guard last >= lower else { return nil }
             guard trailingTrim.contains(text[last]) || extra.contains(text[last]) else { break }
             upper = last
         }

@@ -166,4 +166,72 @@ struct TitleBaselineTests {
         #expect(seconds < 5)
         #expect(!masked.contains("DE89 3704 0044 0532 0130 00"))
     }
+
+    // MARK: Cut titles
+
+    /// Gemini has no titles, so the first line is one, cut to 80 characters.
+    /// The piece of a value before the "…" was shown: up to 15 digits of a card.
+    @Test(arguments: [
+        "card 4111 1111 1111 1111", "my ssn is 123-45-6789", "IBAN GB82 WEST 1234 5698 7654 32",
+        "password: Tr0ub4dor&3xq", "my key " + fakeAPIKey, "write to sam.fake@fakemail-demo.com",
+    ])
+    func aValueCutInTheTitle(text: String) throws {
+        let value = text.split(separator: " ", maxSplits: text.hasPrefix("my ssn") ? 3 : text.hasPrefix("my key") || text.hasPrefix("write") ? 2 : 1).last!
+        for shown in 1...(value.count - 1) {
+            // The cut comes after `shown` characters of the value.
+            let filler = "soup".padding(toLength: 79 - (text.count - value.count) - shown, withPad: "o", startingAt: 0) + " "
+            let prompt = filler + text + " please"
+            let record: [String: Any] = ["header": "Gemini Apps", "title": "Prompted " + prompt, "time": "2026-01-05T10:00:00.000Z", "products": ["Gemini Apps"]]
+            let conversations = try GeminiExportParser.parse(data: JSONSerialization.data(withJSONObject: [record])).conversations
+            #expect(conversations[0].title == prompt.prefix(80) + "…")
+            let report = ScanReport(conversations: conversations, findings: Scanner(detectors: AIDataOwnershipCore.defaultDetectors).scan(conversations))
+            let title = try #require(report.findings.first?.conversationTitle)
+            #expect(title.hasSuffix("…") || title.hasSuffix("********"), "\(shown): \(title)")
+            #expect((shown < 4 || title.trimmingCharacters(in: ["…"]).hasSuffix("********")) && title.contains("soup"), "\(shown): \(title)")
+            if shown >= 4 { #expect(!title.contains(value.prefix(4)), "\(shown): \(title)") }
+        }
+    }
+
+    /// The title as it appears when `values` were found in the messages.
+    private func title(_ title: String, _ values: [(FindingKind, String)]) -> String {
+        Masker.maskTitle(title, detectors: [], knownValues: KnownValueDetector(
+            values.map { KnownValue(kind: $0, range: $1.startIndex..<$1.endIndex, in: $1)! }, allowsJoinedDigits: true))
+    }
+
+    @Test func whichTitlesAreCut() {
+        // The same card, written in two ways.
+        let cards: [(FindingKind, String)] = [(.creditCard, "4111-1111-1111-1111"), (.creditCard, "4111 1111 1111 1111")]
+        #expect(title("card 4111 1111 1…", cards) == "card ********…")
+        #expect(title("card 4111-1111-1…", cards) == "card ********…")
+        #expect(title("🍲 4111…", cards) == "🍲 ********…")
+        #expect(title("card 4111 1111 1111 1111…", cards) == "card **** **** **** 1111…")
+        for other in ["Plans for 2026…", "card 411…", "4111 reasons to cook…", "card 4111 1111 1", "card A4111 1111 1…", "card 94111 1111 1…", "…", "", "Суп 🍲…"] {
+            #expect(title(other, cards) == other)
+        }
+        #expect(title("card 4111 1111 1…", []) == "card 4111 1111 1…")
+    }
+
+    /// A short word is no secret, and a value that the detectors know stays hidden as a whole.
+    @Test func cutTitlesNeverShowMore() {
+        #expect(title("A poem for my sister anna…", [(.email, "anna@fakemail-demo.com")]) == "A poem for my sister anna…")
+        #expect(title("A poem for anna@fa…", [(.email, "anna@fakemail-demo.com")]) == "A poem for ********…")
+        #expect(title("I live in Barcelona…", [(.password, "lona2024!")]) == "I live in Barcelona…")
+        #expect(title("Login sunshineRi…", [(.password, "sunshineRiver22")]) == "Login ********…")
+        #expect(title("River22x is my wifi password…", [(.password, "password2024")]) == "******** is my wifi ********…")
+        #expect(title("password: MyRiver22x…", [(.password, "River22x")]) == "password: ********")
+        #expect(title("IBAN DE89370400440532013000…", [(.bankAccount, "0532013000")]).hasSuffix("3000…"))
+        #expect(title("Meeting with maria.anna@fakemail-demo.com…", [(.email, "anna@fakemail-demo.com")]) == "Meeting with ***@fakemail-demo.com…")
+        // The longest value counts when one begins inside the other.
+        #expect(title("is it Kot-River22-Zebr…", [(.password, "Kot-River22-Zebra"), (.password, "River22-Zebra")]) == "is it ********…")
+    }
+
+    @Test func manyCutTitlesAreFast() {
+        let texts = (0..<5_000).map { "sk-fake-\($0 * 7_919)-Zebra" }
+        let known = KnownValueDetector(texts.map { KnownValue(kind: .password, range: $0.startIndex..<$0.endIndex, in: $0)! }, allowsJoinedDigits: true)
+        let long = String(repeating: "sk-fake-", count: 20_000)
+        let time = ContinuousClock().measure {
+            for text in texts { #expect(known.cutValue(in: long + text.dropLast(3) + "…") != nil) }
+        }
+        #expect(time < .seconds(20))
+    }
 }
