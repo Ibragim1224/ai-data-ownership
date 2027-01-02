@@ -74,7 +74,7 @@ public struct GrokExport: Sendable, Equatable {
 /// ```
 ///
 /// Rules:
-/// - Sender: "human" (any letter case) is the user; anything else, or a
+/// - Sender: "human" or "user" (any letter case) is the user; anything else, or a
 ///   missing sender, is the assistant.
 /// - Every response is kept, also branches and regenerated answers (they share
 ///   a parent), so nothing is missed by the scan. Parent links are not followed.
@@ -258,7 +258,7 @@ public enum GrokExportParser {
               let response = entry["response"] as? [String: Any] else { return [] }
 
         let id = nonEmptyString(response["_id"]) ?? fallbackID
-        let role: Role = (response["sender"] as? String)?.lowercased() == "human" ? .user : .assistant
+        let role = Self.role(response["sender"])
         let createdAt = date(response["create_time"])
 
         var messages: [Message] = []
@@ -273,6 +273,11 @@ public enum GrokExportParser {
             counts.skippedFieldCount += 1
         }
         return messages
+    }
+
+    /// "human" (or "user") is the user, everything else is the AI.
+    private static func role(_ value: Any?) -> Role {
+        ["human", "user"].contains((value as? String)?.lowercased()) ? .user : .assistant
     }
 
     /// Oldest first. Messages without a date go to the end. Ties keep file
@@ -305,7 +310,7 @@ public enum GrokExportParser {
     }
 
     /// Milliseconds since 1970 (a whole-number string, or a number) as a date.
-    /// Values past the year 9999 give nil.
+    /// Values before 2000 or past the year 9999 give nil.
     private static func milliseconds(_ value: Any?) -> Date? {
         let ms: Double
         if let string = value as? String {
@@ -317,7 +322,7 @@ public enum GrokExportParser {
             return nil
         }
         guard ms.isFinite, abs(ms) <= 253_402_300_799_000 else { return nil }
-        return Date(timeIntervalSince1970: ms / 1000)
+        return ChatDate.real(Date(timeIntervalSince1970: ms / 1000))
     }
 
     /// True when a number from `JSONSerialization` was really `true` or `false`.
@@ -331,14 +336,14 @@ public enum GrokExportParser {
 
     private static func decode(_ bytes: Data) throws -> Any {
         do {
-            return try JSONSerialization.jsonObject(with: bytes, options: .fragmentsAllowed)
+            return try LenientJSON.object(with: bytes)
         } catch {
             throw GrokExportError.invalidJSON
         }
     }
 
     private static func decodeKey(_ bytes: Data) throws -> String {
-        guard let key = try decode(bytes) as? String else { throw GrokExportError.invalidJSON }
+        guard let key = try? LenientJSON.name(with: bytes) else { throw GrokExportError.invalidJSON }
         return key
     }
 

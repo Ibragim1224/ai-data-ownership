@@ -51,19 +51,24 @@ public enum ChatGPTExportParser {
     /// instead of being copied into RAM. Errors reading the file are rethrown.
     public static func forEachConversation(
         contentsOf url: URL,
+        firstNumber: Int = 0,
         _ body: (Conversation) throws -> Void
     ) throws {
         let data = try Data(contentsOf: url, options: .alwaysMapped)
-        try forEachConversation(in: data, body)
+        try forEachConversation(in: data, firstNumber: firstNumber, body)
     }
 
     /// Calls `body` once per conversation, in file order.
+    ///
+    /// `firstNumber`: chats without an id are called "conversation-0", "conversation-1", …
+    /// For an export of several files, pass how many chats the files before this one had.
     ///
     /// Note: if the file is broken near the end, or a later chat turns out to be
     /// from DeepSeek, `body` may already have been called for the conversations
     /// before it when `ChatGPTExportParserError` is thrown.
     public static func forEachConversation(
         in data: Data,
+        firstNumber: Int = 0,
         _ body: (Conversation) throws -> Void
     ) throws {
         let elementRanges: [Range<Data.Index>]
@@ -79,11 +84,12 @@ public enum ChatGPTExportParser {
             throw ChatGPTExportParserError.invalidJSON
         }
 
+        var number = firstNumber
         for range in elementRanges {
             let conversation: Conversation? = try withObjectPool {
                 let element: Any
                 do {
-                    element = try JSONSerialization.jsonObject(with: data[range], options: .fragmentsAllowed)
+                    element = try LenientJSON.object(with: data[range])
                 } catch {
                     throw ChatGPTExportParserError.invalidJSON
                 }
@@ -92,9 +98,12 @@ public enum ChatGPTExportParser {
                 if DeepSeekFileCheck.isDeepSeekChat(chat) {
                     throw ChatGPTExportParserError.notAConversationList
                 }
-                return parseConversation(chat)
+                return parseConversation(chat, fallbackID: "conversation-\(number)")
             }
-            if let conversation { try body(conversation) }
+            if let conversation {
+                number += 1
+                try body(conversation)
+            }
         }
     }
 
@@ -111,8 +120,9 @@ public enum ChatGPTExportParser {
 
     // MARK: - Conversations
 
-    private static func parseConversation(_ dict: [String: Any]) -> Conversation {
-        let id = (dict["id"] as? String) ?? (dict["conversation_id"] as? String) ?? ""
+    private static func parseConversation(_ dict: [String: Any], fallbackID: String) -> Conversation {
+        // Chats without an id get their own one. Else they would all be one chat in the report.
+        let id = [dict["id"], dict["conversation_id"]].lazy.compactMap { $0 as? String }.first { !$0.isEmpty } ?? fallbackID
         let mapping = (dict["mapping"] as? [String: Any]) ?? [:]
         let nodeIDs = visibleThread(mapping: mapping, currentNode: dict["current_node"] as? String)
 
@@ -125,7 +135,10 @@ public enum ChatGPTExportParser {
             updatedAt: date(dict["update_time"]),
             messages: messages,
             earlierMessages: earlierMessages(mapping: mapping, visible: Set(nodeIDs)),
-            uploads: uploads(mapping: mapping)
+            uploads: uploads(mapping: mapping),
+            hasUser: mapping.values.contains { node in
+                ((node as? [String: Any])?["message"] as? [String: Any]).map { role($0) == .user } ?? false
+            }
         )
     }
 
@@ -218,15 +231,17 @@ public enum ChatGPTExportParser {
             return nil // empty messages, or messages with only images
         }
 
-        let author = dict["author"] as? [String: Any]
-        let role = (author?["role"] as? String).flatMap(Role.init(rawValue:)) ?? .unknown
-
         return Message(
             id: (dict["id"] as? String) ?? fallbackID,
-            role: role,
+            role: role(dict),
             text: text,
             createdAt: date(dict["create_time"])
         )
+    }
+
+    /// The sender of a message, in any letter case.
+    private static func role(_ message: [String: Any]) -> Role {
+        ((message["author"] as? [String: Any])?["role"] as? String).flatMap { Role(rawValue: $0.lowercased()) } ?? .unknown
     }
 
     private static func isHidden(_ message: [String: Any]) -> Bool {
@@ -277,9 +292,7 @@ public enum ChatGPTExportParser {
         mapping.keys.sorted().flatMap { nodeID -> [Upload] in
             guard let node = mapping[nodeID] as? [String: Any],
                   let message = node["message"] as? [String: Any],
-                  let author = message["author"] as? [String: Any],
-                  author["role"] as? String == Role.user.rawValue,
-                  !isHidden(message) else { return [] }
+                  role(message) == .user, !isHidden(message) else { return [] }
             let content = message["content"] as? [String: Any]
             let metadata = message["metadata"] as? [String: Any]
             let parts = (content?["parts"] as? [Any]) ?? []

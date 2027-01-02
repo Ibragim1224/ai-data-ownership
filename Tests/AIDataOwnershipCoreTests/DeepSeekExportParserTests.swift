@@ -125,15 +125,13 @@ struct DeepSeekExportParserTests {
         #expect(throws: DeepSeekExportError.notAChatSession) { try parse("null") }
     }
 
-    @Test func nonUTF8IsRejected() {
+    @Test func badLetterIsReplaced() throws {
         // "café" with a Latin-1 é (0xE9): not valid UTF-8.
         var data = Data(#"{"id": "s", "title": "caf"#.utf8)
         data.append(0xE9)
         data.append(contentsOf: Data(#""}"#.utf8))
         var counts = DeepSeekExport()
-        #expect(throws: DeepSeekExportError.invalidJSON) {
-            try DeepSeekExportParser.parseSession(data: data, counts: &counts)
-        }
+        #expect(try DeepSeekExportParser.parseSession(data: data, counts: &counts)?.title == "caf\u{FFFD}")
     }
 
     @Test func byteOrderMarkIsSkipped() throws {

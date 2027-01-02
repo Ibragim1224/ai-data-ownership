@@ -119,7 +119,7 @@ public enum ScanEngine {
         progress(tracker.start())
 
         for url in urls {
-            try ChatGPTExportParser.forEachConversation(contentsOf: url) { conversation in
+            try ChatGPTExportParser.forEachConversation(contentsOf: url, firstNumber: conversations.count) { conversation in
                 try Task.checkCancellation()
                 let chatFindings = scanner.scan([conversation])
                 findings.append(contentsOf: chatFindings)
@@ -136,7 +136,8 @@ public enum ScanEngine {
                     messages: conversation.messages.map(withoutText),
                     // Kept so findings from earlier versions keep their date.
                     earlierMessages: conversation.earlierMessages.map(withoutText),
-                    uploads: conversation.uploads
+                    uploads: conversation.uploads,
+                    hasUser: conversation.hasUser
                 ))
                 if let update = tracker.advance(scanned: conversations.count, findings: findings.count) {
                     progress(update)

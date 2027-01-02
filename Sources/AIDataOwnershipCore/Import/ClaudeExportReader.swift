@@ -11,7 +11,8 @@ import Foundation
 ///   de-duplicated by conversation `uuid`, so the same chat is never counted
 ///   twice. When a uuid repeats, the copy with the newer `updated_at` wins
 ///   (on a tie or a missing date the first copy stays), in the first copy's place.
-///   Conversations without a uuid can't be matched and are all kept.
+///   Conversations without a uuid can't be matched and are all kept, each with
+///   a number of its own as its id.
 /// - A manifest file (the "download list" with links) gives
 ///   `ClaudeExportParserError.manifestInsteadOfData`. Links are never opened.
 /// No network calls and no logging.
@@ -88,10 +89,24 @@ public enum ClaudeExportReader {
     private struct Merger {
         var conversations: [Conversation] = []
         var skipped = 0
+        /// Chats from all files, with repeats. A chat without a uuid gets this number
+        /// in its id, so it is never taken for a chat of another file or list.
+        private var added = 0
         private var indexByID: [String: Int] = [:]
 
+        /// "conversation-3": the name of `ClaudeExportParser` for a chat without a uuid.
+        private func isOnlyNumber(_ id: String) -> Bool {
+            id.isEmpty || id.hasPrefix("conversation-") && id.dropFirst("conversation-".count).allSatisfy(\.isNumber)
+        }
+
         mutating func add(_ conversation: Conversation) {
-            guard !conversation.id.isEmpty else { conversations.append(conversation); return }
+            defer { added += 1 }
+            guard !isOnlyNumber(conversation.id) else {
+                conversations.append(Conversation(
+                    id: "conversation-\(added)", title: conversation.title, createdAt: conversation.createdAt, updatedAt: conversation.updatedAt,
+                    messages: conversation.messages, earlierMessages: conversation.earlierMessages, uploads: conversation.uploads, hasUser: conversation.hasUser))
+                return
+            }
             guard let index = indexByID[conversation.id] else {
                 indexByID[conversation.id] = conversations.count
                 conversations.append(conversation)

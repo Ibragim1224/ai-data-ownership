@@ -62,9 +62,9 @@ public struct GeminiExport: Sendable, Equatable {
 ///
 /// The file is a top-level array of activity records:
 /// `{ header, title, titleUrl, details[].url, time, products, safeHtmlItem[].html, attachedFiles, ... }`.
-/// - Only records whose `products` or `header` mention "Gemini Apps" are chats.
-///   "Used ..." records without a reply are not chats either. Both are counted
-///   in `skippedRecordCount`.
+/// - Only records whose `products` (or `header`, without products) name Gemini
+///   are chats. "Used ..." records without a reply are not chats either. Both
+///   are counted in `skippedRecordCount`.
 /// - Each record gives a user message (from `title`, with a leading
 ///   "Prompted " removed) and, if there is one, an assistant message (the
 ///   reply HTML from `safeHtmlItem`, turned into plain text, never rendered).
@@ -122,7 +122,7 @@ public enum GeminiExportParser {
     /// Throws `.invalidJSON` for broken JSON and `.unsupportedShape` when the
     /// JSON is not a list of My Activity records.
     @discardableResult
-    static func forEachRecord(in data: Data, _ body: (Record) throws -> Void) throws -> Int {
+    static func forEachRecord(in data: Data, onGemini: () -> Void = {}, _ body: (Record) throws -> Void) throws -> Int {
         let dates = DateParser()
         var skipped = 0
         var looksLikeActivity = false
@@ -131,6 +131,7 @@ public enum GeminiExportParser {
         func handle(_ element: Any) throws {
             guard let dict = element as? [String: Any] else { skipped += 1; return }
             if dict["header"] != nil || dict["products"] != nil { looksLikeActivity = true }
+            if isGeminiRecord(dict) { onGemini() }
             if let record = record(from: dict, dates: dates) {
                 try body(record)
             } else {
@@ -143,7 +144,7 @@ public enum GeminiExportParser {
             ranges = try JSONArraySplitter.elementRanges(in: data)
         } catch JSONArraySplitter.SplitError.notAnArray {
             // Object-form variant: { "conversations": [ records ] }.
-            guard let object = try? JSONSerialization.jsonObject(with: data) else {
+            guard let object = try? LenientJSON.object(with: data) else {
                 throw GeminiExportError.invalidJSON
             }
             guard let list = (object as? [String: Any])?["conversations"] as? [Any] else {
@@ -160,7 +161,7 @@ public enum GeminiExportParser {
             try withObjectPool {
                 let element: Any
                 do {
-                    element = try JSONSerialization.jsonObject(with: data[range], options: .fragmentsAllowed)
+                    element = try LenientJSON.object(with: data[range])
                 } catch {
                     throw GeminiExportError.invalidJSON
                 }
@@ -187,7 +188,7 @@ public enum GeminiExportParser {
         let reply = replies.joined(separator: "\n\n")
 
         // "Used ..." entries (a feature was used, nothing was typed) have no reply.
-        if reply.isEmpty && rawTitle.hasPrefix("Used ") { return nil }
+        if reply.isEmpty && (rawTitle.hasPrefix("Used ") || !rawTitle.hasPrefix(typedPrefix) && isOnlyUse(rawTitle, of: productNames(dict))) { return nil }
         // Nothing to scan at all.
         if prompt.isEmpty && reply.isEmpty { return nil }
 
@@ -202,19 +203,39 @@ public enum GeminiExportParser {
         )
     }
 
-    /// True when `products` or `header` mentions "Gemini Apps".
+    /// True when `products` or `header` names Gemini. The heading is in the
+    /// language of the account ("Gemini Apps", "Aplicaciones de Gemini",
+    /// "Приложения Gemini"), and it was "Bard" before 2024.
     static func isGeminiRecord(_ dict: [String: Any]) -> Bool {
+        // The English name is clear, also in the header of a record with odd products.
+        ((dict["header"] as? String) ?? "").contains("Gemini Apps") || productNames(dict).contains { name in
+            name.range(of: "gemini", options: .caseInsensitive) != nil || name.trimmingCharacters(in: .whitespaces).lowercased() == "bard"
+        }
+    }
+
+    /// The header can be the name of an app on the phone: "Gemini" in the list of
+    /// used apps has the product "Android". So any other name counts only without products.
+    private static func productNames(_ dict: [String: Any]) -> [String] {
         let products = ((dict["products"] as? [Any]) ?? []).compactMap { $0 as? String }
-        if products.contains(where: { $0.contains("Gemini Apps") }) { return true }
-        return ((dict["header"] as? String) ?? "").contains("Gemini Apps")
+        return products.isEmpty ? [(dict["header"] as? String) ?? ""] : products
+    }
+
+    /// "Gemini-Apps verwendet", "Se usó Aplicaciones de Gemini": "Used Gemini Apps"
+    /// in other languages. The name of the product and at most two words.
+    private static func isOnlyUse(_ title: String, of products: [String]) -> Bool {
+        products.contains { name in
+            guard !name.isEmpty, let range = title.range(of: name) else { return false }
+            let words = title.replacingCharacters(in: range, with: " ").split { $0.isWhitespace || "\"'«»„“”".contains($0) }
+            return words.count <= 2 && words.allSatisfy { $0.allSatisfy(\.isLetter) }
+        }
     }
 
     /// Removes a leading "Prompted " (the English export's verb). Any other
     /// title, including other languages, is left as it is.
     static func promptText(fromTitle title: String) -> String {
-        let prefix = "Prompted "
-        return title.hasPrefix(prefix) ? String(title.dropFirst(prefix.count)) : title
+        title.hasPrefix(typedPrefix) ? String(title.dropFirst(typedPrefix.count)) : title
     }
+    private static let typedPrefix = "Prompted "
 
     /// The chat id of a record: from `titleUrl`, or else from the first entry
     /// of `details` whose `url` passes the same strict check. A missing or
@@ -251,11 +272,15 @@ public enum GeminiExportParser {
         private var seen = Set<String>()
 
         /// Reads one file. On error nothing from that file is kept.
-        mutating func read(_ data: Data) throws {
+        /// Returns true when the file has records of Gemini.
+        @discardableResult
+        mutating func read(_ data: Data) throws -> Bool {
             var fileRecords: [Record] = []
-            let fileSkipped = try forEachRecord(in: data) { fileRecords.append($0) }
+            var isGemini = false
+            let fileSkipped = try forEachRecord(in: data, onGemini: { isGemini = true }) { fileRecords.append($0) }
             skipped += fileSkipped
             for record in fileRecords { add(record) }
+            return isGemini
         }
 
         mutating func add(_ record: Record) {
@@ -372,6 +397,8 @@ public enum GeminiExportParser {
                     i = endOfElement(name, in: chars, from: i) // drop the content
                 } else if lineBreakTags.contains(name) {
                     out.append("\n")
+                } else if name == "/td" || name == "/th" {
+                    out.append(" ")   // "Password" and its value in the next cell stay two words
                 }
             } else if c == "&", let (decoded, next) = decodeEntity(chars, at: i) {
                 out.append(contentsOf: decoded.unicodeScalars)
@@ -428,6 +455,7 @@ public enum GeminiExportParser {
 
     private static let namedEntities: [String: String] = [
         "amp": "&", "lt": "<", "gt": ">", "quot": "\"", "apos": "'", "nbsp": " ",
+        "ldquo": "“", "rdquo": "”", "lsquo": "‘", "rsquo": "’", "laquo": "«", "raquo": "»", "ndash": "–", "mdash": "—", "hellip": "…", "bull": "•",
     ]
 
     /// Decodes `&name;`, `&#123;` or `&#x1F600;` at `start`. Returns the text
@@ -488,7 +516,7 @@ public enum GeminiExportParser {
 
         func date(_ value: String) -> Date? {
             guard !value.isEmpty, value.count <= 40 else { return nil }
-            return withFraction.date(from: value) ?? plain.date(from: value)
+            return ChatDate.real(withFraction.date(from: value) ?? plain.date(from: value))
         }
     }
 

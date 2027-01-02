@@ -17,6 +17,9 @@ public struct Conversation: Sendable, Equatable {
     /// The same upload can be listed more than once; `ScanReport` counts it once.
     /// `nil` when the reader doesn't look for uploads, empty when there are none.
     public let uploads: [Upload]?
+    /// True when the export has a message of the user in this chat, also one
+    /// without text (only a photo), which is not in `messages`.
+    public let hasUser: Bool
 
     public init(
         id: String,
@@ -25,7 +28,8 @@ public struct Conversation: Sendable, Equatable {
         updatedAt: Date?,
         messages: [Message],
         earlierMessages: [Message] = [],
-        uploads: [Upload]? = nil
+        uploads: [Upload]? = nil,
+        hasUser: Bool = false
     ) {
         self.id = id
         self.title = title
@@ -34,5 +38,23 @@ public struct Conversation: Sendable, Equatable {
         self.messages = messages
         self.earlierMessages = earlierMessages
         self.uploads = uploads
+        self.hasUser = hasUser || messages.contains { $0.role == .user } || earlierMessages.contains { $0.role == .user }
+    }
+
+    /// Which messages of this chat the scanner looks at. The report counts
+    /// with the same rule.
+    ///
+    /// A message with an unknown sender counts only in a chat without any
+    /// message of the user: if a service renames its senders one day, the
+    /// report must not say that everything is clean.
+    func isScanned(includingAssistant: Bool) -> (Message) -> Bool {
+        { [hasUser] message in
+            switch message.role {
+            case .user: true
+            case .assistant: includingAssistant
+            case .unknown: !hasUser
+            case .system, .tool: false
+            }
+        }
     }
 }

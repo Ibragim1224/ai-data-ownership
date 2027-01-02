@@ -93,7 +93,7 @@ struct ClaudeExportParserTests {
     @Test func missingAndNullFieldsAreTolerated() throws {
         let export = try ClaudeExportParser.parse(contentsOf: claudeFixture("claude-missing-fields"))
         // The two non-object entries (42 and a string) are skipped.
-        #expect(export.conversations.map(\.id) == ["c-nulls", "c-empty-name", "", "c-null-messages"])
+        #expect(export.conversations.map(\.id) == ["c-nulls", "c-empty-name", "conversation-2", "c-null-messages"])
 
         let nulls = export.conversations[0]
         #expect(nulls.title == "")

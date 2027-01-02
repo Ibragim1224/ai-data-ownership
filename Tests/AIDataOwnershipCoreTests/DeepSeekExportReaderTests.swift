@@ -196,8 +196,9 @@ struct DeepSeekExportReaderTests {
 
         for url in [zip, root] {
             let export = try DeepSeekExportReader.read(url, tempDirectory: temp.appendingPathComponent("out"))
-            #expect(export.conversations.map(\.id) == ["ds-0002", "bom"])
-            #expect(export.unreadableFileCount == 4)
+            // "3-not-utf8" has one bad letter and is read.
+            #expect(export.conversations.map(\.id) == ["ds-0002", "caf\u{FFFD}", "bom"])
+            #expect(export.unreadableFileCount == 3)
             #expect(export.sessionsWithoutIDCount == 1)
         }
     }

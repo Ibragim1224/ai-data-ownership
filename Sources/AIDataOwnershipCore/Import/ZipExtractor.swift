@@ -223,6 +223,8 @@ public enum ZipExtractor {
         let budget = totalBudget
         var crc = CRC32()
         var written: UInt64 = 0
+        // Also after an error: some imports go on with the next file.
+        defer { totalBudget -= min(written, budget) }
         let sink: (Data) throws -> Void = { chunk in
             written += UInt64(chunk.count)
             // Never trust the stated sizes: stop as soon as a limit is passed.
@@ -247,7 +249,6 @@ public enum ZipExtractor {
 
         guard written == entry.uncompressedSize else { throw ZipError.corrupted }
         guard crc.value == entry.crc32 else { throw ZipError.badChecksum }
-        totalBudget -= written
         finished = true
         return written
     }

@@ -26,7 +26,7 @@ import Foundation
 ///   file with a random name, parsed, and deleted right away, so memory stays
 ///   small on iPhone. `ZipExtractor`'s safety checks apply (size caps shared
 ///   across the whole ZIP, zip-bomb ratio, no "zip slip", CRC check).
-/// - A file that can't be read (bad JSON, not UTF-8) is skipped and counted
+/// - A file that can't be read (bad JSON) is skipped and counted
 ///   in `DeepSeekExport.unreadableFileCount`; the scan goes on.
 ///   If there are such files and no chat could be read at all, the export is
 ///   damaged: `DeepSeekExportError.invalidJSON` is thrown. A broken
@@ -274,7 +274,7 @@ public enum DeepSeekExportReader {
     /// or an object holding such lists. Anything else gives no hints.
     static func hints(from data: Data) -> [String: Hint] {
         let body = data.starts(with: [0xEF, 0xBB, 0xBF]) ? Data(data.dropFirst(3)) : data
-        guard let json = try? JSONSerialization.jsonObject(with: body, options: .fragmentsAllowed) else { return [:] }
+        guard let json = try? LenientJSON.object(with: body) else { return [:] }
         var lists: [[Any]] = []
         if let list = json as? [Any] {
             lists = [list]
@@ -322,7 +322,7 @@ public enum DeepSeekExportReader {
                     withoutIDCount += 1
                 }
             } catch {
-                unreadableFileCount += 1 // bad JSON, not UTF-8, wrong shape
+                unreadableFileCount += 1 // broken JSON, or another shape
             }
         }
 

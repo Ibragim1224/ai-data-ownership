@@ -12,7 +12,7 @@ import Foundation
 ///
 /// The text never includes names or content from the export.
 public enum DeepSeekExportError: Error, Equatable, Sendable, CustomStringConvertible {
-    /// The data is not valid JSON (or it is cut off, empty, or not UTF-8).
+    /// The data is not valid JSON (or it is cut off or empty).
     /// `DeepSeekExportReader` also throws it when at least one file (a session
     /// file or a `conversations.json`) was unreadable and no chat could be read.
     case invalidJSON
@@ -51,7 +51,7 @@ public struct DeepSeekExport: Sendable, Equatable {
     /// single-file layout, only chats that also have no text are skipped.
     public var sessionsWithoutIDCount: Int
     /// How many files could not be read: session files and `conversations.json`
-    /// files (bad JSON, not UTF-8, wrong shape). A `conversations.json` that
+    /// files (bad JSON, wrong shape). A `conversations.json` that
     /// breaks a ZIP safety limit also counts here if session files were read.
     /// They are skipped; the rest of the export is still scanned.
     /// If this is at least 1 and no chat could be read, `DeepSeekExportReader`
@@ -91,6 +91,7 @@ public struct DeepSeekExport: Sendable, Equatable {
 /// - Ids can be numbers or strings; both become strings. A session without
 ///   an `id` is skipped and counted.
 /// - Role: "USER" (any letter case) is the user; anything else is the assistant.
+///   Without a role, a message with only REQUEST fragments is the user's.
 /// - Text = the `content` of REQUEST, RESPONSE and TEMPLATE_RESPONSE fragments.
 /// - THINK fragments (the model's reasoning) become their own assistant
 ///   message, with the id `<message id>#thinking`, right after the answer.
@@ -221,11 +222,13 @@ public enum DeepSeekExportParser {
         _ dict: [String: Any], fallbackID: String, fileIndex: Int, counts: inout DeepSeekExport
     ) -> Node {
         let fragments = readFragments(dict["fragments"], counts: &counts) { fileName($0).map { [$0] } ?? [] }
-        let role: Role = (dict["role"] as? String)?.uppercased() == "USER" ? .user : .assistant
+        // A REQUEST is the user's text, also when the role is missing. With an answer in the same message it is unclear.
+        let isUser = (dict["role"] as? String).map { $0.uppercased() == "USER" }
+            ?? (!fragments.text.isEmpty && fragments.text.allSatisfy(\.isRequest))
         return Node(
             id: idString(dict["id"]) ?? fallbackID,
             parentID: idString(dict["parent_id"]),
-            role: role,
+            role: isUser ? .user : .assistant,
             text: fragments.text.map(\.content).joined(separator: "\n"),
             thinking: fragments.thinking.joined(separator: "\n"),
             date: date(dict["inserted_at"]),
@@ -321,7 +324,7 @@ public enum DeepSeekExportParser {
     /// Accepts ISO 8601 strings with or without a time zone (no zone = UTC),
     /// with "T" or a space between date and time, with or without fractions.
     /// Also accepts a number: seconds, or milliseconds when it is very large.
-    /// Anything else, or a year past 9999, gives nil.
+    /// Anything else, or a year before 2000 or past 9999, gives nil.
     static func date(_ value: Any?) -> Date? {
         if let string = value as? String {
             var text = string.trimmingCharacters(in: .whitespaces)
@@ -336,7 +339,7 @@ public enum DeepSeekExportParser {
         // 100 billion seconds is far in the future, so bigger numbers are milliseconds.
         let seconds = abs(number) >= 100_000_000_000 ? number / 1000 : number
         guard abs(seconds) <= 253_402_300_799 else { return nil }
-        return Date(timeIntervalSince1970: seconds)
+        return ChatDate.real(Date(timeIntervalSince1970: seconds))
     }
 
     /// True when the time part ends with "Z" or has a "+hh:mm" / "-hh:mm" offset.
@@ -372,7 +375,7 @@ public enum DeepSeekExportParser {
     static func decode(_ data: Data) throws -> Any {
         let body = data.starts(with: [0xEF, 0xBB, 0xBF]) ? Data(data.dropFirst(3)) : data
         do {
-            return try JSONSerialization.jsonObject(with: body, options: .fragmentsAllowed)
+            return try LenientJSON.object(with: body)
         } catch {
             throw DeepSeekExportError.invalidJSON
         }
