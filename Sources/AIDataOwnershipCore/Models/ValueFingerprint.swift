@@ -55,8 +55,8 @@ struct ValueFingerprint: Hashable, Sendable {
         case .ssn, .creditCard, .bankAccount, .iban, .passport:
             return String(value.filter { $0.isLetter || $0.isNumber }).uppercased()
         case .email:
-            // "Jane@X.com" and "jane@x.com" are the same address.
-            return value.lowercased()
+            // "Jane@X.com", "jane@x.com" and "jane [at] x [dot] com" are the same address.
+            return EmailDetector.plainAddress(value).lowercased()
         case .phone:
             let digits = String(value.filter(\.isNumber))
             // "12025550143" (with country code 1) is the same as "2025550143".
