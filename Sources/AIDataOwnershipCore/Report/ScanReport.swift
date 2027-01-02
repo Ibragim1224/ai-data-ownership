@@ -209,9 +209,9 @@ extension ScanReport {
         conversationCount = conversations.count
         messageCount = allMessages.count
         userMessageCount = allMessages.filter { $0.role == .user }.count
-        scannedMessageCount = allMessages.filter {
-            $0.role == .user || (includesAssistantMessages && $0.role == .assistant)
-        }.count
+        scannedMessageCount = conversations.reduce(0) { sum, chat in
+            sum + chat.messages.filter(chat.isScanned(includingAssistant: includesAssistantMessages)).count
+        }
         let messageDates = allMessages.compactMap(\.createdAt)
         firstMessageDate = messageDates.min()
         lastMessageDate = messageDates.max()

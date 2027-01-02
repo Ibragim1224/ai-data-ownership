@@ -106,6 +106,32 @@ struct ImportAndScanTests {
         #expect(report.unreadFileCount == 1)
     }
 
+    /// Chats without an id in two files are two chats, and a user who sent only a
+    /// photo is a known user: then the message of an unknown sender is not scanned.
+    @Test func chatsWithoutAnIdAndUsersWithoutText() throws {
+        let temp = try makeTempFolder()
+        defer { try? FileManager.default.removeItem(at: temp) }
+        func write(_ name: String, _ roles: [(String, String)]) throws -> URL {
+            let nodes = roles.enumerated().map { number, message in
+                let parent = number == 0 ? "null" : "\"\(number - 1)\""
+                return #""\#(number)":{"parent":\#(parent),"message":{"author":{"role":"\#(message.0)"},"content":{"parts":[\#(message.1)]}}}"#
+            }
+            let file = temp.appendingPathComponent(name)
+            try Data(#"[{"title":"\#(name)","current_node":"\#(roles.count - 1)","mapping":{\#(nodes.joined(separator: ","))}}]"#.utf8).write(to: file)
+            return file
+        }
+        let secret = #""Fake: my ssn is 234-56-7890""#
+        let first = try write("first", [("user", secret)])
+        let second = try write("second", [("user", secret)])
+        let findings = try ScanEngine.scan(conversationsAt: [first, second]).findings
+        #expect(findings.map(\.conversationTitle) == ["first", "second"])
+        #expect(Set(findings.map(\.conversationId)).count == 2)
+
+        let photo = #"{"content_type":"image_asset_pointer","asset_pointer":"sediment://file_FAKE1"}"#
+        #expect(try ScanEngine.scan(conversationsAt: [try write("photo", [("user", photo), ("someone", secret)])]).findings.isEmpty)
+        #expect(try ScanEngine.scan(conversationsAt: [try write("no user", [("someone", secret)])]).findings.count == 1)
+    }
+
     @Test func ssnAloneInTitleIsMaskedInTheFinalReport() throws {
         // Issue #29: a fake SSN with no context word in the title.
         let temp = try makeTempFolder()

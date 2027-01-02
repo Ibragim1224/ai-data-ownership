@@ -517,11 +517,11 @@ struct DeepSeekSingleFileReaderTests {
         }
     }
 
-    @Test func notUTF8IsBroken() throws {
-        let data = Data(#"[{"id": "a", "title": "caf"#.utf8) + Data([0xE9]) + Data(#""}]"#.utf8)
-        #expect(throws: DeepSeekExportError.invalidJSON) {
-            try withFile(data) { try DeepSeekExportReader.read($0) }
-        }
+    @Test func badLetterIsReplaced() throws {
+        var data = Data(list(smallChat("a", "caf#")).utf8)
+        data[try #require(data.firstIndex(of: UInt8(ascii: "#")))] = 0xE9
+        let export = try withFile(data) { try DeepSeekExportReader.read($0) }
+        #expect(export.conversations.map { $0.messages.map(\.text) } == [["caf\u{FFFD}"]])
     }
 
     /// Valid JSON, but no DeepSeek chat in it.

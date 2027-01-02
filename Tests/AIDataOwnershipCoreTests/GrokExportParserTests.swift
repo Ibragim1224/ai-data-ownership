@@ -76,7 +76,7 @@ struct GrokExportParserTests {
         #expect(!everything.contains("fake-image-card"))
     }
 
-    @Test(arguments: ["human", "Human", "HUMAN", "hUmAn"])
+    @Test(arguments: ["human", "Human", "HUMAN", "hUmAn", "user", "User"])
     func humanSenderInAnyCaseIsTheUser(sender: String) throws {
         let json = #"{"conversations":[{"responses":[{"response":{"message":"hi","sender":"\#(sender)"}}]}]}"#
         #expect(try parse(json).conversations.first?.messages.first?.role == .user)
@@ -125,11 +125,11 @@ struct GrokExportParserTests {
     }
 
     /// `{"$date": true}` must not become 1 ms after 1970 (review feedback on #45).
-    @Test func booleanDateIsRejectedButZeroAndOneAreNumbers() throws {
+    @Test func booleansAndZeroAreNoDates() throws {
         let values = try JSONSerialization.jsonObject(
             with: Data(#"[{"$date":true},{"$date":false},{"$date":0},{"$date":1000}]"#.utf8)) as? [Any]
         let dates = try #require(values).map { GrokExportParser.date($0) }
-        #expect(dates == [nil, nil, at(0), at(1)])
+        #expect(dates == [nil, nil, nil, nil])   // 1970 is no real chat date
 
         let flags = try #require(try JSONSerialization.jsonObject(with: Data("[true, false, 0, 1, 1.5]".utf8)) as? [NSNumber])
         #expect(flags.map(GrokExportParser.isJSONBoolean) == [true, true, false, false, false])

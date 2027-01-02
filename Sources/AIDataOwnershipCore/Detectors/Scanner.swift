@@ -5,6 +5,7 @@ import Foundation
 /// By default only messages written by the **user** are scanned (those are
 /// the ones that leak the user's own data). Set `includeAssistantMessages`
 /// to also scan the AI's replies. System and tool messages are never scanned.
+/// Messages with an unknown sender: see `Conversation.isScanned`.
 ///
 /// Earlier versions of edited messages (`Conversation.earlierMessages`) are
 /// scanned with the same rules, after the visible messages of the same chat.
@@ -44,8 +45,9 @@ public struct Scanner: Sendable {
     private func scan(_ conversation: Conversation) -> [Finding] {
         // First the visible messages, then the earlier versions.
         var scanned: [ScannedMessage] = []
+        let isScanned = conversation.isScanned(includingAssistant: includeAssistantMessages)
         for (messages, isEarlier) in [(conversation.messages, false), (conversation.earlierMessages, true)] {
-            for message in messages where shouldScan(message) {
+            for message in messages where isScanned(message) {
                 let found = scan(message, in: conversation, fromEarlierVersion: isEarlier)
                 scanned.append(ScannedMessage(message: message, fromEarlierVersion: isEarlier, found: found, reported: []))
             }
@@ -210,14 +212,6 @@ public struct Scanner: Sendable {
             fromEarlierVersion: fromEarlierVersion,
             valueFingerprint: ValueFingerprint(value, kind: match.kind)
         )
-    }
-
-    private func shouldScan(_ message: Message) -> Bool {
-        switch message.role {
-        case .user: true
-        case .assistant: includeAssistantMessages
-        case .system, .tool, .unknown: false
-        }
     }
 
     // MARK: - Values named in the AI's answers

@@ -93,6 +93,9 @@ public enum ClaudeExportParser {
     /// Calls `body` once per conversation, in file order. Returns the number of
     /// skipped (non-text) blocks.
     ///
+    /// Chats without an id are called "conversation-0", "conversation-1", … in every
+    /// file. `ClaudeExportReader` gives them a new number when it reads several files.
+    ///
     /// If the data is broken near the end, or a later chat turns out to be from
     /// DeepSeek, `body` may already have been called for the conversations
     /// before it when the error is thrown.
@@ -116,9 +119,15 @@ public enum ClaudeExportParser {
         }
 
         var skipped = 0
+        var number = 0
         for range in elementRanges {
-            let conversation = try withObjectPool { try parseConversation(data[range], skipped: &skipped) }
-            if let conversation { try body(conversation) }
+            let conversation = try withObjectPool {
+                try parseConversation(data[range], fallbackID: "conversation-\(number)", skipped: &skipped)
+            }
+            if let conversation {
+                number += 1
+                try body(conversation)
+            }
         }
         return skipped
     }
@@ -127,7 +136,7 @@ public enum ClaudeExportParser {
 
     /// Decodes one conversation. Returns nil for array entries that are not
     /// objects (they are skipped, like in the ChatGPT parser).
-    private static func parseConversation(_ bytes: Data, skipped: inout Int) throws -> Conversation? {
+    private static func parseConversation(_ bytes: Data, fallbackID: String, skipped: inout Int) throws -> Conversation? {
         let members: [(key: Range<Data.Index>, value: Range<Data.Index>)]
         do {
             members = try JSONArraySplitter.memberRanges(in: bytes)
@@ -155,8 +164,10 @@ public enum ClaudeExportParser {
             throw ClaudeExportParserError.notAConversationList
         }
 
-        let id = (fields["uuid"] as? String) ?? ""
+        // Chats without an id get their own one. Else they would all be one chat in the report.
+        let id = (fields["uuid"] as? String).flatMap { $0.isEmpty ? nil : $0 } ?? fallbackID
         var messages: [Message] = []
+        var hasUser = false
         if let messagesRange {
             let list = bytes[messagesRange]
             let ranges: [Range<Data.Index>]
@@ -172,6 +183,7 @@ public enum ClaudeExportParser {
                 // One message at a time, so a huge chat never sits in memory as one object tree.
                 let message: Message? = try withObjectPool {
                     guard let dict = try decode(list[range]) as? [String: Any] else { return nil }
+                    if role(dict["sender"]) == .user { hasUser = true }   // also when it has no text
                     return parseMessage(dict, fallbackID: "message-\(index)", skipped: &skipped)
                 }
                 if let message { messages.append(message) }
@@ -183,7 +195,8 @@ public enum ClaudeExportParser {
             title: (fields["name"] as? String) ?? "",
             createdAt: date(fields["created_at"]),
             updatedAt: date(fields["updated_at"]),
-            messages: messages
+            messages: messages,
+            hasUser: hasUser
         )
     }
 
@@ -208,7 +221,7 @@ public enum ClaudeExportParser {
         for attachment in (dict["attachments"] as? [Any]) ?? [] {
             guard let pasted = (attachment as? [String: Any])?["extracted_content"] as? String else { continue }
             let trimmed = pasted.trimmingCharacters(in: .whitespacesAndNewlines)
-            if trimmed.isEmpty || text.contains(trimmed) { continue }
+            if trimmed.isEmpty || TextSearch.contains(trimmed, in: text) { continue }
             text = text.isEmpty ? trimmed : text + "\n" + trimmed
         }
 
@@ -222,11 +235,13 @@ public enum ClaudeExportParser {
         )
     }
 
-    /// "human" -> user, "assistant" -> assistant (any letter case); anything else is unknown.
+    /// "human" -> user, the other known senders (any letter case) -> themselves; anything else is unknown.
     private static func role(_ value: Any?) -> Role {
         switch (value as? String)?.lowercased() {
         case "human", "user": .user
         case "assistant": .assistant
+        case "system": .system
+        case "tool": .tool
         default: .unknown
         }
     }
@@ -245,14 +260,14 @@ public enum ClaudeExportParser {
 
     private static func decode(_ bytes: Data) throws -> Any {
         do {
-            return try JSONSerialization.jsonObject(with: bytes, options: .fragmentsAllowed)
+            return try LenientJSON.object(with: bytes)
         } catch {
             throw ClaudeExportParserError.invalidJSON
         }
     }
 
     private static func decodeKey(_ bytes: Data) throws -> String {
-        guard let key = try decode(bytes) as? String else { throw ClaudeExportParserError.invalidJSON }
+        guard let key = try? LenientJSON.name(with: bytes) else { throw ClaudeExportParserError.invalidJSON }
         return key
     }
 
@@ -271,7 +286,7 @@ public enum ClaudeExportParser {
     /// Parses dates like "2025-03-01T10:00:00.123456Z". The fraction (any
     /// number of digits) is cut off and added back by hand, because date
     /// formatters differ between platforms on more than 3 digits.
-    /// Missing, null, or bad values give nil.
+    /// Missing, null, or bad values give nil, and so do years before 2000.
     static func date(_ value: Any?) -> Date? {
         guard let string = value as? String, !string.isEmpty, string.utf8.count <= 64 else { return nil }
         var base = Substring(string)
@@ -283,7 +298,7 @@ public enum ClaudeExportParser {
             fraction = value
             base = string[..<dot] + string[digitsEnd...]
         }
-        return isoFormatter.date(from: String(base))?.addingTimeInterval(fraction)
+        return ChatDate.real(isoFormatter.date(from: String(base))?.addingTimeInterval(fraction))
     }
 
     /// See `ChatGPTExportParser`: drains Foundation objects per item on Apple platforms.
