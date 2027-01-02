@@ -55,7 +55,8 @@ public struct Scanner: Sendable {
         let named = includeAssistantMessages ? [] : valuesNamedInAnswers(of: conversation)
         replaceKeys(in: &scanned, insidePasswordsOf: named, of: conversation)
         Self.removeAddedEmails(from: &scanned, calledRedIn: named)
-        let otherNames = Self.valuesWithAnotherName(in: scanned, named: named)
+        // "passport K1234567 [at] …" stays a passport when the AI repeats the written-out address.
+        let otherNames = Self.valuesWithAnotherName(in: scanned, named: named.filter { !EmailDetector.isWrittenOut($0) })
         Self.removePassports(from: &scanned, calledSomethingElseIn: otherNames)
 
         // An edit usually keeps most of the text, so a value that is

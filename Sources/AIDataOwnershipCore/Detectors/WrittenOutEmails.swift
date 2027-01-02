@@ -40,6 +40,8 @@ extension EmailDetector {
     private static let mailServices: Set<String> = [
         "gmail", "outlook", "hotmail", "yahoo", "icloud", "proton", "protonmail", "yandex",
     ]
+    /// "Visit us (at) booking.com": these words in front of "(at)" are never a name.
+    private static let pronouns: Set<String> = ["me", "us", "him", "her", "them", "it"]
     /// "My email account at yahoo dot com": these words before "at" are no name.
     private static let ordinaryWords: Set<String> = [
         "email", "emails", "mail", "mails", "address", "addresses", "account", "accounts", "inbox", "mailbox",
@@ -127,16 +129,34 @@ extension EmailDetector {
               let domainPart = domainPart(startingAt: at.range.upperBound, allowsWords: allowsWords, in: b),
               domainPart.hasSeparator || (at.form == .symbol ? local.hasSeparator : at.form == .brackets),
               let domain = validDomain(domainPart.plain[...]), !isPlaceholder(domain),
+              !isStartOfAnotherName(endingAt: domainPart.range.upperBound, in: b),
+              !(at.form == .symbol && isAfterAtInBrackets(local.range.lowerBound, in: b)),
               let range = standingAlone(local.range.lowerBound..<domainPart.range.upperBound, at: at.range.lowerBound, in: b)
         else { return nil }
 
         let name = local.plain.dropFirst(range.lowerBound - local.range.lowerBound)   // without italic marks
         guard isValidLocal(name) else { return nil }
+        if at.form == .brackets, pronouns.contains(String(decoding: name, as: UTF8.self).lowercased()) { return nil }
         if allowsWords {
             guard isMailService(domain), hasEmailWord(before: range.lowerBound, in: b),
                   !isOrdinaryWord(name, at: range.lowerBound, in: b) else { return nil }
         }
         return range
+    }
+
+    /// "write to me (at) amy.lee+news@fake-mail.com": what looks like the domain
+    /// ("amy.lee") is the start of a normal address. That one wins.
+    private static func isStartOfAnotherName(endingAt end: Int, in b: [UInt8]) -> Bool {
+        // A name has at most 64 characters, so an "@" further away is not its "@".
+        let rest = b[end...].prefix(maxLocalLength).prefix(while: isLocalByte)
+        return rest.endIndex < b.count && b[rest.endIndex] == atSign
+    }
+
+    /// The same seen from the normal address: in "amy [at] fake-mail [dot]
+    /// com+bob@fake-site.org" its name is "com+bob". "fake-mail [dot]" belongs to amy.
+    private static func isAfterAtInBrackets(_ start: Int, in b: [UInt8]) -> Bool {
+        guard let before = separator(from: start, step: -1, in: b) else { return false }
+        return before.symbol == atSign && !before.isWord
     }
 
     private static func localPart(endingAt end: Int, allowsWords: Bool, in b: [UInt8]) -> Part? {
@@ -270,6 +290,11 @@ extension EmailDetector {
         guard at.form == .symbol, let found = address(around: at.range.lowerBound, in: b),
               !isAddedForm(found, in: b) else { return nil }
         return found
+    }
+
+    /// True for an address with a written-out part: "k1234567 [at] fake-mail [dot] com".
+    static func isWrittenOut(_ value: KnownValue) -> Bool {
+        value.kind == .email && plainAddress(value.text) != value.text
     }
 
     // MARK: - The normal form

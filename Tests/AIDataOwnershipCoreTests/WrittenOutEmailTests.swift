@@ -57,7 +57,23 @@ struct WrittenOutEmailTests {
         ("amy [at] fake-mail.com", "amy [at] fake-mail.com"),         // only one of the two is written out
         ("amy@fake-mail [dot] com", "amy@fake-mail [dot] com"),
         ("amy@mail.fake [dot] com", "amy@mail.fake [dot] com"),       // the longer one
-        ("me [at] amylee-fake [dot] com", "me [at] amylee-fake [dot] com"),
+
+        // The text behind "(at)" is the start of a normal address. That one wins.
+        ("write to me (at) amy.lee+news@fake-mail.com", "amy.lee+news@fake-mail.com"),
+        ("contact me [at] amy.lee+work@fake-mail.com", "amy.lee+work@fake-mail.com"),
+        ("amy [at] fake-mail.com%bob@fake-site.org", "fake-mail.com%bob@fake-site.org"),
+        ("write to Bob (at) amy.lee+news@fake-mail.com", "amy.lee+news@fake-mail.com"),
+        ("amy [at] fake-mail [dot] com+bob@fake-site.org", "com+bob@fake-site.org"),
+        ("write to me at amy [dot] lee@fake-mail.com", "amy [dot] lee@fake-mail.com"),     // an ordinary "at"
+        ("my email is amy at gmail dot com+bob@fake-site.org", "com+bob@fake-site.org"),
+        ("Bob (at) amy.lee+" + String(repeating: "x", count: 56) + "@fake-mail.com",     // a name with 64 characters
+         "amy.lee+" + String(repeating: "x", count: 56) + "@fake-mail.com"),
+        // Here the "@" belongs to something else.
+        ("amy [at] fake-mail.com, bob@home", "amy [at] fake-mail.com"),
+        ("amy [at] fake-mail.com+" + String(repeating: "x", count: 64) + "@home", "amy [at] fake-mail.com"),
+        // "me" and "us" are no names, but they can be a part of one.
+        ("write to me (at) amy [at] fake-mail [dot] com", "amy [at] fake-mail [dot] com"),
+        ("me.lee [at] fake-mail [dot] com", "me.lee [at] fake-mail [dot] com"),
 
         // Words, with an email word and a common mail service.
         ("my email is amy at gmail dot com", "amy at gmail dot com"),
@@ -92,6 +108,11 @@ struct WrittenOutEmailTests {
         ("email " + String(repeating: "谢", count: 38) + " amy at gmail dot com", "amy at gmail dot com"),
         // The longest gap and the longest name that count.
         ("my email is amy   at gmail dot com", "amy   at gmail dot com"),
+        // The address is complete, the next "dot" ends the sentence.
+        ("my email is amy at yahoo dot co dot uk dot we met", "amy at yahoo dot co dot uk"),
+        ("my email is amy at yandex dot ru dot ok", "amy at yandex dot ru"),
+        // A dot inside a word does not end a sentence.
+        ("my mail (work.only) amy at gmail dot com", "amy at gmail dot com"),
         (String(repeating: "a", count: 64) + " [at] fake-mail [dot] com", String(repeating: "a", count: 64) + " [at] fake-mail [dot] com"),
     ]
 
@@ -124,6 +145,10 @@ struct WrittenOutEmailTests {
         "email " + String(repeating: "谢", count: 39) + " amy at gmail dot com",
         "I read my mail. Amy at yahoo dot com was there", "Did you mail? Amy at yahoo dot com",
         "gmail is amy at gmail dot com", "mailing amy at gmail dot com", "voicemail amy at gmail dot com",
+        "Check your mail! Bob at yahoo dot com",
+        // These words are never the name.
+        "Visit us (at) booking.com", "Visit US [at] booking [dot] com", "me [at] amylee-fake [dot] com",
+        "find him (at) booking.com", "find her (at) booking.com", "find them {at} booking.com", "book it (at) booking.com",
         // Not a mail service.
         "my email is amy at google dot com", "my email is amy at fake-mail dot com", "email amy at work dot com",
         "my email is amy at gmail dot", "my email is amy at gmail", "my email is amy at gmail dot 5",
@@ -141,6 +166,8 @@ struct WrittenOutEmailTests {
         "cat[at] a [dot] com@", "amy [that] fake-mail [dot] com",
         String(repeating: "a", count: 65) + " [at] fake-mail [dot] com",
         String(repeating: "a", count: 40) + " [dot] " + String(repeating: "a", count: 40) + " [at] fake-mail [dot] com",
+        // The domain is longer than 253 characters.
+        "x [at] " + Array(repeating: String(repeating: "a", count: 60), count: 6).joined(separator: " [dot] ") + " [dot] com",
         // Part of something longer.
         "é" + "amy [at] fake-mail [dot] com", "amy [at] fake-mail [dot] comé", "amy [at] fake-mail [dot] com_x",
         "git [at] fakehost [dot] com:team/repo.git",
@@ -189,6 +216,8 @@ struct WrittenOutEmailTests {
         #expect(Masker.maskTitle("Reply to amy [at] fake-mail [dot] com", detectors: []) == "Reply to ***@fake-mail.com")
         #expect(Masker.maskTitle("_amy.lee@fake-mail.com_", detectors: []) == "_***@fake-mail.com_")
         #expect(Masker.maskTitle("邮箱是amy@fake-mail.com谢谢", detectors: []) == "邮箱是***@fake-mail.com谢谢")
+
+        #expect(Masker.maskTitle("write to me (at) amy.lee+news@fake-mail.com", detectors: []) == "write to me (at) ***@fake-mail.com")
 
         // The title has no email word, but the address is known from the message.
         let conversation = chat("c", "my email is amy at gmail dot com", title: "Amy at Gmail dot com login")
@@ -248,6 +277,17 @@ struct WrittenOutEmailTests {
     func redNumberInANewFormStaysRed(index: Int) {
         let (text, expected) = Self.redNumberAsName[index]
         #expect(scan([(.user, text)]) == [expected], "case \(index)")
+    }
+
+    /// The AI repeats the address without the word "passport".
+    @Test func writtenOutAddressInAnAnswerKeepsThePassport() {
+        for answer in ["passport K1234567 [at] fake-mail [dot] com", "I see K1234567 [at] fake-mail [dot] com",
+                       "Write to k1234567 [AT] fake-mail [DOT] com."] {
+            #expect(scan([(.user, "passport K1234567 [at] fake-mail [dot] com"), (.assistant, answer)]) == ["passport K1234567"])
+        }
+        // A passport number and a normal address with the same name are two findings.
+        #expect(scan([(.user, "passport K1234567 or K1234567@fake-mail.com"), (.assistant, "I see K1234567@fake-mail.com")])
+                == ["passport K1234567", "email K1234567@fake-mail.com"])
     }
 
     @Test func redBehindOneLabelKeepsTheOtherAddresses() {
